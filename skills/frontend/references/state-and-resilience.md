@@ -1,0 +1,28 @@
+# State Flows, Dirty-Data Resilience & Review Format
+
+> **Load when**: building data-driven views, forms, async filters, CJK/i18n layouts, or conducting a frontend UI review.
+> **Do NOT load when**: choosing brand colors or writing marketing copy.
+
+## 1. Six-State & Async Race Discipline
+- **All 6 states required**: `idle`, `loading` (layout-matched skeleton with `aria-busy="true"`), `empty` (states what is missing + 1 clear next action), `partial` (graceful per-card degradation), `error` (plain-language cause + retry button, never a dead end), `success`.
+- **Race protection**: every search/filter/tab fetch must cancel superseded requests via an actually observed `AbortController.signal` or discard stale/pre-mutation responses via monotonic version tokens so older responses never overwrite newer reads or local mutations.
+- **URL-as-state**: persist filter, sort, search query, page, and active tab in URL query parameters; Back/Forward and page reload must reproduce the same view.
+- **Draft-then-commit**: keep slider/drag/form edits in local draft state and commit once on explicit save/drop/Enter so Cancel never needs an undo hack.
+
+## 2. Numeric Stability & Dirty-Data Stress Checklist (`break-ui`)
+Before marking any view done, test it against hostile data:
+- **Dynamic numbers**: apply `font-variant-numeric: tabular-nums` to counters, timers, currency, percentages, and table columns so rapid updates never jitter horizontally.
+- **Overflow & CJK/long-URL defense**:
+  - Flex/grid text containers must set `min-width: 0` + `overflow-wrap: anywhere` (or `break-words`) so unbroken 300-char URLs or German/CJK strings never trigger horizontal scroll.
+  - Never use `white-space: nowrap` without pairing `overflow: hidden; text-overflow: ellipsis` or an explicit horizontal scroll wrapper (`overflow-x: auto`).
+- **Cardinality extremes**: verify `0` items, `1` item, and `10,000` items (pagination or virtualization; never render unbounded DOM lists).
+- **Hover bridge**: hover-revealed menus must share parent hover scope with inner padding (no dead gap where moving the cursor closes the menu).
+- **Non-distorting SVG charts**: render axis labels and peak callouts as real HTML outside pure-vector `<svg preserveAspectRatio="none">` plots so typography never stretches across `1440px` and `820px`.
+- **Scrollbar gutter hygiene**: avoid reserving a visible `scrollbar-gutter: stable` notch on full-bleed rows when the list does not overflow; use it only on scrolling containers where layout-shift prevention outweighs edge alignment.
+
+## 3. Mandatory Frontend Review Output Format
+Every UI/frontend review must report concrete changes in this table (no vague praise):
+
+| Before | After | Why |
+|---|---|---|
+| `file:line` — exact defect or metric | exact fix applied | user-visible or measurable impact |

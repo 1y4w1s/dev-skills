@@ -1,0 +1,375 @@
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+VIEWPORT_MATRIX = (
+    {
+        "name": "desktop_1440x900",
+        "width": 1440,
+        "height": 900,
+        "reduced_motion": "no-preference",
+        "check_hit_targets": False,
+    },
+    {
+        "name": "halfscreen_820x900",
+        "width": 820,
+        "height": 900,
+        "reduced_motion": "no-preference",
+        "check_hit_targets": False,
+    },
+    {
+        "name": "mobile_375x812",
+        "width": 375,
+        "height": 812,
+        "reduced_motion": "no-preference",
+        "check_hit_targets": True,
+    },
+    {
+        "name": "mobile_375x812_reduced_motion",
+        "width": 375,
+        "height": 812,
+        "reduced_motion": "reduce",
+        "check_hit_targets": True,
+    },
+)
+
+DOM_AUDIT_JS = """
+(opts) => {
+  const checkHitTargets = Boolean(opts && opts.checkHitTargets);
+  const isReducedMotion = Boolean(opts && opts.isReducedMotion);
+  const toLinear = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const parseRgba = (str) => {
+    const m = (str || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+    if (!m) return null;
+    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+  };
+  const luminance = (rgb) => (
+    0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b)
+  );
+  const contrastRatio = (c1, c2) => {
+    const l1 = luminance(c1);
+    const l2 = luminance(c2);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const resolveBg = (el) => {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+      if (bg && bg.a > 0.05) return bg;
+      cur = cur.parentElement;
+    }
+    return { r: 255, g: 255, b: 255, a: 1 };
+  };
+  const parseMaxSec = (raw) => {
+    return (raw || '0s').split(',').reduce((acc, part) => {
+      const s = part.trim();
+      const val = parseFloat(s) || 0;
+      return Math.max(acc, s.endsWith('ms') ? val / 1000 : val);
+    }, 0);
+  };
+
+  const overflowPx = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+
+  const brokenImages = [];
+  const distortedImages = [];
+  for (const img of document.querySelectorAll('img')) {
+    const rect = img.getBoundingClientRect();
+    if (!img.complete || img.naturalWidth === 0) {
+      brokenImages.push(img.getAttribute('src') || '(empty src)');
+      continue;
+    }
+    const cs = getComputedStyle(img);
+    if (rect.width > 0 && rect.height > 0 && !['cover', 'contain'].includes(cs.objectFit)) {
+      const natRatio = img.naturalWidth / img.naturalHeight;
+      const renRatio = rect.width / rect.height;
+      const diff = Math.abs(natRatio - renRatio) / Math.max(natRatio, renRatio);
+      if (diff > 0.2) {
+        distortedImages.push({
+          src: img.getAttribute('src') || '',
+          naturalRatio: +natRatio.toFixed(2),
+          renderedRatio: +renRatio.toFixed(2),
+        });
+      }
+    }
+  }
+
+  const smallHitTargets = [];
+  if (checkHitTargets) {
+    const sel = 'a, button, input, select, textarea, [role="button"]';
+    for (const el of document.querySelectorAll(sel)) {
+      if (el.closest('[data-density="operate-dense"]')) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.width < 44 || rect.height < 44) {
+        smallHitTargets.push({
+          tag: el.tagName.toLowerCase(),
+          text: (el.textContent || '').trim().slice(0, 30),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      }
+    }
+  }
+
+  const missingTabularNums = [];
+  const numSel = '[data-numeric], [data-counter], .kpi-value, td.num';
+  for (const el of document.querySelectorAll(numSel)) {
+    const fvn = getComputedStyle(el).fontVariantNumeric || '';
+    if (!fvn.includes('tabular-nums')) {
+      missingTabularNums.push({
+        text: (el.textContent || '').trim().slice(0, 30),
+        fontVariantNumeric: fvn || 'normal',
+      });
+    }
+  }
+
+  const lowContrast = [];
+  for (const el of document.querySelectorAll('h1, h2, h3, h4, p, a, button, span, td, th, label')) {
+    if (!el.textContent || !el.textContent.trim()) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+    const fg = parseRgba(cs.color);
+    const bg = resolveBg(el);
+    if (!fg || !bg) continue;
+    const ratio = contrastRatio(fg, bg);
+    const fontSize = parseFloat(cs.fontSize) || 16;
+    const fontWeight = parseInt(cs.fontWeight, 10) || 400;
+    const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+    const threshold = isLarge ? 3.0 : 4.5;
+    if (ratio < threshold) {
+      lowContrast.push({
+        tag: el.tagName.toLowerCase(),
+        text: el.textContent.trim().slice(0, 24),
+        ratio: +ratio.toFixed(2),
+        threshold,
+      });
+    }
+  }
+
+  const activeMotionUnderReduced = [];
+  if (isReducedMotion) {
+    for (const el of document.querySelectorAll('*')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const cs = getComputedStyle(el);
+      const tDur = cs.transitionProperty !== 'none' ? parseMaxSec(cs.transitionDuration) : 0;
+      const aDur = cs.animationName !== 'none' ? parseMaxSec(cs.animationDuration) : 0;
+      if (tDur > 0.05 || aDur > 0.05) {
+        activeMotionUnderReduced.push({
+          tag: el.tagName.toLowerCase(),
+          transitionDuration: cs.transitionDuration,
+          animationDuration: cs.animationDuration,
+        });
+      }
+    }
+  }
+
+  return {
+    horizontal_overflow_px: overflowPx,
+    broken_images: brokenImages,
+    distorted_images: distortedImages,
+    small_hit_targets: smallHitTargets,
+    missing_tabular_nums: missingTabularNums,
+    low_contrast: lowContrast.slice(0, 20),
+    active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
+  };
+}
+"""
+
+
+def normalize_target_url(target: str) -> str:
+    if target.startswith(("http://", "https://", "file://")):
+        return target
+    path = Path(target).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Target HTML file not found: {path}")
+    return path.as_uri()
+
+
+def _default_playwright_loader() -> Any | None:
+    try:
+        return importlib.import_module("playwright.sync_api")
+    except ImportError:
+        return None
+
+
+def _attach_error_listeners(
+    page: Any,
+    console_errors: list[str],
+    page_errors: list[str],
+) -> None:
+    def _on_console(msg: Any) -> None:
+        if msg.type == "error":
+            console_errors.append(msg.text)
+
+    def _on_pageerror(err: Any) -> None:
+        page_errors.append(str(err))
+
+    page.on("console", _on_console)
+    page.on("pageerror", _on_pageerror)
+
+
+def probe_target(
+    target: str,
+    playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
+) -> dict[str, Any]:
+    url = normalize_target_url(target)
+    pw_mod = playwright_loader()
+    if pw_mod is None:
+        return {
+            "status": "SKIPPED_MISSING_RUNTIME",
+            "passed": None,
+            "target": url,
+            "reason": (
+                "Python package 'playwright' is not installed; install playwright "
+                "and Chromium to run live DOM probes."
+            ),
+            "viewports": [],
+        }
+
+    results: list[dict[str, Any]] = []
+    any_fail = False
+    with pw_mod.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(headless=True)
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "SKIPPED_MISSING_RUNTIME",
+                "passed": None,
+                "target": url,
+                "reason": f"Headless Chromium binary unavailable: {exc}",
+                "viewports": [],
+            }
+        try:
+            for vp in VIEWPORT_MATRIX:
+                context = browser.new_context(
+                    viewport={"width": vp["width"], "height": vp["height"]},
+                    reduced_motion=vp["reduced_motion"],
+                )
+                try:
+                    page = context.new_page()
+                    console_errors: list[str] = []
+                    page_errors: list[str] = []
+                    _attach_error_listeners(page, console_errors, page_errors)
+                    page.goto(url, wait_until="load")
+                    dom_metrics = page.evaluate(
+                        DOM_AUDIT_JS,
+                        {
+                            "checkHitTargets": vp["check_hit_targets"],
+                            "isReducedMotion": vp["reduced_motion"] == "reduce",
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return {
+                        "status": "ERROR",
+                        "passed": False,
+                        "target": url,
+                        "reason": f"Page execution failed on {vp['name']}: {exc}",
+                        "viewports": results,
+                    }
+                finally:
+                    context.close()
+
+                reduced_violations = dom_metrics.get("active_motion_under_reduced_motion", [])
+                vp_failed = (
+                    bool(console_errors)
+                    or bool(page_errors)
+                    or dom_metrics["horizontal_overflow_px"] > 0
+                    or bool(dom_metrics["broken_images"])
+                    or bool(dom_metrics["distorted_images"])
+                    or bool(dom_metrics["small_hit_targets"])
+                    or bool(dom_metrics["missing_tabular_nums"])
+                    or bool(dom_metrics["low_contrast"])
+                    or bool(reduced_violations)
+                )
+                if vp_failed:
+                    any_fail = True
+                results.append(
+                    {
+                        "viewport": vp["name"],
+                        "passed": not vp_failed,
+                        "console_errors": console_errors,
+                        "page_errors": page_errors,
+                        **dom_metrics,
+                    }
+                )
+        finally:
+            browser.close()
+
+    return {
+        "status": "FAIL" if any_fail else "PASS",
+        "passed": not any_fail,
+        "target": url,
+        "reason": "" if not any_fail else "One or more viewport checks failed.",
+        "viewports": results,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ui_runtime_probe",
+        description="Live DOM & viewport UI runtime probe.",
+    )
+    parser.add_argument("target", help="URL or local HTML file path to inspect.")
+    parser.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    parser.add_argument(
+        "--require-runtime",
+        action="store_true",
+        help="Exit 3 if Playwright/Chromium is missing instead of returning explicit SKIPPED.",
+    )
+    return parser
+
+
+def main(
+    argv: list[str] | None = None,
+    playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
+) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    try:
+        report = probe_target(args.target, playwright_loader=playwright_loader)
+    except FileNotFoundError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 2
+
+    if args.format == "json":
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        status = report["status"]
+        if status == "SKIPPED_MISSING_RUNTIME":
+            print(f"[SKIPPED_MISSING_RUNTIME] {report['reason']}")
+        elif status == "ERROR":
+            print(f"[ERROR] {report['reason']}")
+        elif status == "PASS":
+            print(f"[PASS] runtime probe clean across {len(report['viewports'])} viewports")
+        else:
+            print(f"[FAIL] runtime probe detected defects on {report['target']}")
+            for vp in report["viewports"]:
+                if not vp["passed"]:
+                    print(
+                        f"  - {vp['viewport']}: overflow={vp['horizontal_overflow_px']}px, "
+                        f"broken_img={len(vp['broken_images'])}, "
+                        f"small_hit={len(vp['small_hit_targets'])}, "
+                        f"no_tabular={len(vp['missing_tabular_nums'])}, "
+                        f"low_contrast={len(vp['low_contrast'])}"
+                    )
+
+    if report["status"] == "SKIPPED_MISSING_RUNTIME":
+        return 3 if args.require_runtime else 0
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

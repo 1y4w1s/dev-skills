@@ -1,0 +1,737 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+ALLOWED_DOC_TYPES = {"architecture", "guide", "decision", "plan", "reference"}
+CURRENT_STATE_DOC_TYPES = {"architecture", "guide", "reference"}
+EXEMPT_LEAF_NAMES = {"index.md", "failures.md"}
+UPDATED_STAMP_RE = re.compile(r"(?i)^\s*>\s*updated\s+20\d{2}-\d{2}-\d{2}\b")
+NEGATED_PLACEHOLDER_PREFIX_RE = re.compile(
+    r"(?i)(?:(?:非|不得(?:再列)?|不再|禁止|无)\s*|\b(?:no|not|never|without)\s+)"
+    r"(?:(?:active|open|remaining)\s+)?$"
+)
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+LEDGER_ROW_RE = re.compile(
+    r"^\|\s*`(?P<fp>[a-f0-9]{8})`\s*\|\s*`(?P<rule>[A-Z0-9_]+)`\s*\|"
+    r"\s*(?P<file>[^|]+?)\s*\|\s*(?P<count>\d+)\s*\|\s*(?P<detail>[^|]+?)\s*\|$"
+)
+DOC_RULE_IDS = (
+    "INDEX_MISSING",
+    "INDEX_TOO_LONG",
+    "FRONTMATTER_MISSING",
+    "INVALID_DOC_TYPE",
+    "BROKEN_SOURCE_FILE",
+    "BROKEN_LINK",
+    "ORPHAN_DOC",
+    "PLACEHOLDER_LEFT",
+    "CHRONICLE_LOG",
+)
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+def normalize_rel_path(raw: str) -> str:
+    norm = raw.strip().strip('"').strip("'").replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    while "//" in norm:
+        norm = norm.replace("//", "/")
+    return norm
+
+
+def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / "locales")
+    target = base / f"{lang}.json"
+    if not target.is_file():
+        available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
+        raise FileNotFoundError(
+            f"Locale '{lang}' not found in {base}. Available: {available}"
+        )
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, Any], int]:
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, 0
+    end_idx = -1
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx == -1:
+        return {}, 0
+
+    meta: dict[str, Any] = {}
+    current_list_key: str | None = None
+    for raw_line in lines[1:end_idx]:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("- ") and current_list_key is not None:
+            meta[current_list_key].append(stripped[2:].strip().strip('"').strip("'"))
+            continue
+        current_list_key = None
+        if ":" not in stripped:
+            continue
+        key, value = stripped.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if not value:
+            meta[key] = []
+            current_list_key = key
+        elif value.startswith("[") and value.endswith("]"):
+            inner = value[1:-1].strip()
+            meta[key] = [
+                item.strip().strip('"').strip("'")
+                for item in inner.split(",")
+                if item.strip()
+            ]
+        else:
+            meta[key] = value.strip('"').strip("'")
+    return meta, end_idx + 1
+
+
+def strip_inline_code(line: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] == "`":
+            j = i
+            while j < n and line[j] == "`":
+                j += 1
+            tick_len = j - i
+            close_pos = line.find("`" * tick_len, j)
+            if close_pos != -1:
+                i = close_pos + tick_len
+                continue
+        out.append(line[i])
+        i += 1
+    return "".join(out)
+
+
+def strip_code_fences(lines: list[str]) -> list[tuple[int, str]]:
+    visible: list[tuple[int, str]] = []
+    fence_char: str | None = None
+    fence_len = 0
+    in_html_comment = False
+
+    for idx, raw_line in enumerate(lines, start=1):
+        if fence_char is not None:
+            stripped = raw_line.lstrip()
+            if stripped.startswith(fence_char * fence_len):
+                rest = stripped.lstrip(fence_char).strip()
+                if not rest:
+                    fence_char = None
+                    fence_len = 0
+            continue
+
+        if not in_html_comment:
+            open_match = FENCE_OPEN_RE.match(raw_line)
+            if open_match:
+                marker = open_match.group(1)
+                if marker[0] == "~" or "`" not in raw_line[open_match.end() :]:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    continue
+
+        cleaned_chars: list[str] = []
+        i = 0
+        n = len(raw_line)
+        while i < n:
+            if in_html_comment:
+                end_pos = raw_line.find("-->", i)
+                if end_pos == -1:
+                    i = n
+                else:
+                    in_html_comment = False
+                    i = end_pos + 3
+            else:
+                if raw_line.startswith("<!--", i):
+                    in_html_comment = True
+                    i += 4
+                else:
+                    cleaned_chars.append(raw_line[i])
+                    i += 1
+
+        cleaned_line = "".join(cleaned_chars)
+        if cleaned_line or not in_html_comment:
+            visible.append((idx, cleaned_line))
+    return visible
+
+
+def _parse_link_destination(text: str, start: int) -> tuple[str | None, int]:
+    n = len(text)
+    i = start
+    while i < n and text[i] in " \t":
+        i += 1
+    if i >= n:
+        return None, start
+
+    if text[i] == "<":
+        end = text.find(">", i + 1)
+        if end == -1:
+            return None, start
+        dest = text[i + 1 : end].strip()
+        close_paren = text.find(")", end + 1)
+        if close_paren == -1:
+            return None, start
+        return dest, close_paren + 1
+
+    dest_chars: list[str] = []
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            dest_chars.append(text[i + 1])
+            i += 2
+            continue
+        if ch == "(":
+            depth += 1
+            dest_chars.append(ch)
+            i += 1
+            continue
+        if ch == ")":
+            if depth == 0:
+                return "".join(dest_chars).strip(), i + 1
+            depth -= 1
+            dest_chars.append(ch)
+            i += 1
+            continue
+        if ch in " \t":
+            close_paren = text.find(")", i)
+            if close_paren == -1:
+                return None, start
+            return "".join(dest_chars).strip(), close_paren + 1
+        dest_chars.append(ch)
+        i += 1
+    return None, start
+
+
+def extract_relative_links(visible_lines: list[tuple[int, str]]) -> list[tuple[int, str, bool]]:
+    links: list[tuple[int, str, bool]] = []
+    for line_no, line in visible_lines:
+        cleaned = strip_inline_code(line)
+        i = 0
+        n = len(cleaned)
+        while i < n:
+            is_image = False
+            if cleaned[i] == "!" and i + 1 < n and cleaned[i + 1] == "[":
+                is_image = True
+                bracket_start = i + 1
+            elif cleaned[i] == "[":
+                bracket_start = i
+            else:
+                i += 1
+                continue
+
+            close_bracket = cleaned.find("]", bracket_start + 1)
+            if (
+                close_bracket == -1
+                or close_bracket + 1 >= n
+                or cleaned[close_bracket + 1] != "("
+            ):
+                i = bracket_start + 1
+                continue
+
+            dest, next_idx = _parse_link_destination(cleaned, close_bracket + 2)
+            if dest is None:
+                i = close_bracket + 1
+                continue
+
+            i = next_idx
+            if not dest or dest.startswith(("http://", "https://", "mailto:", "data:", "#")):
+                continue
+            target_path = dest.split("#", 1)[0].split("?", 1)[0].strip()
+            if target_path:
+                links.append((line_no, target_path, is_image))
+    return links
+
+
+def is_anti_pattern_doc(rel_path: Path) -> bool:
+    return "anti-patterns" in rel_path.parts
+
+
+def _resolve_link_target(doc_dir: Path, raw_target: str) -> Path:
+    return (doc_dir / unquote(raw_target)).resolve()
+
+
+def _resolve_index_path(docs_root: Path) -> Path | None:
+    if not docs_root.is_dir():
+        return None
+    entries = {entry.name: entry for entry in docs_root.iterdir() if entry.is_file()}
+    for candidate in ("INDEX.md", "index.md"):
+        if candidate in entries:
+            return entries[candidate]
+    for name, entry in entries.items():
+        if name.lower() == "index.md":
+            return entry
+    return None
+
+
+def _is_excluded(rel_to_docs: str, rel_to_repo: str, exclude_prefixes: list[str]) -> bool:
+    for prefix in exclude_prefixes:
+        if (
+            rel_to_docs == prefix
+            or rel_to_docs.startswith(prefix + "/")
+            or rel_to_repo == prefix
+            or rel_to_repo.startswith(prefix + "/")
+        ):
+            return True
+    return False
+
+
+def _has_updated_stamp(lines: list[str]) -> bool:
+    return any(UPDATED_STAMP_RE.search(line) for line in lines[:10])
+
+
+def _is_negated_placeholder_mention(text: str, match: re.Match[str]) -> bool:
+    return bool(NEGATED_PLACEHOLDER_PREFIX_RE.search(text[: match.start()]))
+
+
+def check_repo(
+    repo_root: Path,
+    docs_dir: str = "docs",
+    lang: str = "zh-CN",
+    max_index_lines: int = 120,
+    locales_dir: Path | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
+    frontmatter_mode: str = "strict",
+) -> list[Finding]:
+    repo_root = repo_root.resolve()
+    docs_root = repo_root / docs_dir
+    locale = load_locale(lang, locales_dir=locales_dir)
+    messages: dict[str, str] = locale["messages"]
+    findings: list[Finding] = []
+    exclude_prefixes = [
+        normalize_rel_path(p).rstrip("/") for p in exclude_paths if p and p.strip()
+    ]
+
+    index_path = _resolve_index_path(docs_root)
+    index_resolved = index_path.resolve() if index_path is not None else None
+    indexed_targets: set[Path] = set()
+    if index_path is None:
+        findings.append(
+            Finding(
+                "INDEX_MISSING",
+                "error",
+                f"{docs_dir}/INDEX.md",
+                1,
+                messages["INDEX_MISSING"],
+                "docs/INDEX.md",
+            )
+        )
+    else:
+        index_rel = index_path.relative_to(repo_root).as_posix()
+        index_lines = index_path.read_text(encoding="utf-8").splitlines()
+        if len(index_lines) > max_index_lines:
+            findings.append(
+                Finding(
+                    "INDEX_TOO_LONG",
+                    "error",
+                    index_rel,
+                    len(index_lines),
+                    messages["INDEX_TOO_LONG"],
+                    f"{len(index_lines)} > {max_index_lines}",
+                )
+            )
+        for line_no, link_target, is_image in extract_relative_links(
+            strip_code_fences(index_lines)
+        ):
+            resolved = _resolve_link_target(index_path.parent, link_target)
+            if resolved.exists():
+                if not is_image:
+                    indexed_targets.add(resolved)
+            else:
+                findings.append(
+                    Finding(
+                        "BROKEN_LINK",
+                        "error",
+                        index_rel,
+                        line_no,
+                        messages["BROKEN_LINK"],
+                        link_target,
+                    )
+                )
+
+    if not docs_root.is_dir():
+        return findings
+
+    placeholder_res = [re.compile(p) for p in locale.get("placeholder_patterns", [])]
+    heading_res = [
+        re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_heading_patterns", [])
+    ]
+    phrase_res = [
+        re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])
+    ]
+
+    for md_path in sorted(docs_root.rglob("*.md")):
+        if index_resolved is not None and md_path.resolve() == index_resolved:
+            continue
+        rel_to_repo = md_path.relative_to(repo_root)
+        rel_str = rel_to_repo.as_posix()
+        rel_to_docs = md_path.relative_to(docs_root).as_posix()
+        if _is_excluded(rel_to_docs, rel_str, exclude_prefixes):
+            continue
+
+        if index_resolved is not None and md_path.resolve() not in indexed_targets:
+            findings.append(
+                Finding("ORPHAN_DOC", "error", rel_str, 1, messages["ORPHAN_DOC"], rel_str)
+            )
+
+        content = md_path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        meta, body_start = parse_frontmatter(content)
+        visible_lines = strip_code_fences(lines)
+
+        for line_no, link_target, _is_image in extract_relative_links(visible_lines):
+            resolved = _resolve_link_target(md_path.parent, link_target)
+            if not resolved.exists():
+                findings.append(
+                    Finding(
+                        "BROKEN_LINK",
+                        "error",
+                        rel_str,
+                        line_no,
+                        messages["BROKEN_LINK"],
+                        link_target,
+                    )
+                )
+
+        exempt_meta = (
+            md_path.name.lower() in EXEMPT_LEAF_NAMES or is_anti_pattern_doc(rel_to_repo)
+        )
+        if not exempt_meta:
+            missing = [k for k in ("doc_type", "status", "source_files") if k not in meta]
+            if missing:
+                require_frontmatter = (
+                    frontmatter_mode == "strict"
+                    or (frontmatter_mode == "compat" and not _has_updated_stamp(lines))
+                )
+                if require_frontmatter:
+                    findings.append(
+                        Finding(
+                            "FRONTMATTER_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["FRONTMATTER_MISSING"],
+                            ",".join(missing),
+                        )
+                    )
+            else:
+                doc_type = str(meta["doc_type"]).strip()
+                if doc_type not in ALLOWED_DOC_TYPES:
+                    findings.append(
+                        Finding(
+                            "INVALID_DOC_TYPE",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["INVALID_DOC_TYPE"],
+                            doc_type,
+                        )
+                    )
+                raw_srcs = meta["source_files"]
+                src_files = raw_srcs if isinstance(raw_srcs, list) else [raw_srcs]
+                for raw_src in src_files:
+                    norm_src = normalize_rel_path(str(raw_src))
+                    if not (repo_root / norm_src).exists():
+                        findings.append(
+                            Finding(
+                                "BROKEN_SOURCE_FILE",
+                                "error",
+                                rel_str,
+                                1,
+                                messages["BROKEN_SOURCE_FILE"],
+                                norm_src,
+                            )
+                        )
+
+        if is_anti_pattern_doc(rel_to_repo) or md_path.name == "failures.md":
+            continue
+
+        body_visible = [
+            (ln, strip_inline_code(txt)) for ln, txt in visible_lines if ln > body_start
+        ]
+        for line_no, txt in body_visible:
+            for pattern in placeholder_res:
+                match = pattern.search(txt)
+                if match and not _is_negated_placeholder_mention(txt, match):
+                    findings.append(
+                        Finding(
+                            "PLACEHOLDER_LEFT",
+                            "error",
+                            rel_str,
+                            line_no,
+                            messages["PLACEHOLDER_LEFT"],
+                            txt.strip()[:80],
+                        )
+                    )
+                    break
+
+        doc_type_val = str(meta.get("doc_type", "")).strip()
+        if doc_type_val in CURRENT_STATE_DOC_TYPES:
+            for line_no, txt in body_visible:
+                if any(p.search(txt) for p in heading_res) or any(
+                    p.search(txt) for p in phrase_res
+                ):
+                    findings.append(
+                        Finding(
+                            "CHRONICLE_LOG",
+                            "error",
+                            rel_str,
+                            line_no,
+                            messages["CHRONICLE_LOG"],
+                            txt.strip()[:80],
+                        )
+                    )
+
+    return findings
+
+
+def find_affected_docs(
+    repo_root: Path,
+    changed_files: list[str],
+    docs_dir: str = "docs",
+) -> list[str]:
+    repo_root = repo_root.resolve()
+    docs_root = repo_root / docs_dir
+    if not docs_root.is_dir():
+        return []
+    changed_norm = {normalize_rel_path(p) for p in changed_files if p.strip()}
+    affected: list[str] = []
+    for md_path in sorted(docs_root.rglob("*.md")):
+        meta, _ = parse_frontmatter(md_path.read_text(encoding="utf-8"))
+        src_files = meta.get("source_files")
+        if not src_files:
+            continue
+        entries = src_files if isinstance(src_files, list) else [src_files]
+        norm_entries = {normalize_rel_path(str(item)) for item in entries}
+        if norm_entries & changed_norm:
+            affected.append(md_path.relative_to(repo_root).as_posix())
+    return affected
+
+
+def fingerprint_finding(item: dict[str, Any]) -> str:
+    key = f"{item['rule_id']}|{item['file']}|{item['detail']}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
+
+
+def record_failures(
+    ledger_path: Path,
+    findings: list[dict[str, Any]],
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    rows: dict[str, dict[str, Any]] = {}
+    existing_events: list[str] = []
+    in_events = False
+
+    if ledger_path.is_file():
+        for line in ledger_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped == "## Event History":
+                in_events = True
+                continue
+            if in_events:
+                if stripped.startswith("- "):
+                    existing_events.append(stripped)
+                continue
+            match = LEDGER_ROW_RE.match(stripped)
+            if match:
+                fp = match.group("fp")
+                rows[fp] = {
+                    "fp": fp,
+                    "rule_id": match.group("rule"),
+                    "file": match.group("file").strip(),
+                    "count": int(match.group("count")),
+                    "detail": match.group("detail").strip(),
+                }
+
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    updated = 0
+    tripped: list[dict[str, Any]] = []
+    for item in findings:
+        fp = fingerprint_finding(item)
+        raw_detail = str(item.get("detail", ""))
+        safe_detail = raw_detail.replace("|", "/").replace("\n", " ").strip()[:100]
+        if fp in rows:
+            rows[fp]["count"] += 1
+        else:
+            rows[fp] = {
+                "fp": fp,
+                "rule_id": item["rule_id"],
+                "file": item["file"],
+                "count": 1,
+                "detail": safe_detail,
+            }
+        hit_n = rows[fp]["count"]
+        existing_events.append(
+            f"- `{ts}` `{fp}` `{item['rule_id']}` {item['file']} (hit #{hit_n}): {safe_detail}"
+        )
+        if hit_n > max_retries:
+            tripped.append(rows[fp])
+        updated += 1
+
+    header = [
+        "# Failure Ledger / 门禁失败教训库",
+        "",
+        "Deduplicated gate failures recorded by `scripts/doc_gate.py record-failure`.",
+        "",
+        "| Fingerprint | Rule | File | Hits | Detail |",
+        "|---|---|---|---|---|",
+    ]
+    sorted_rows = sorted(rows.values(), key=lambda r: (-r["count"], r["rule_id"], r["file"]))
+    body = [
+        f"| `{r['fp']}` | `{r['rule_id']}` | {r['file']} | {r['count']} | {r['detail']} |"
+        for r in sorted_rows
+    ]
+    events_section = ["", "## Event History", ""] + existing_events if existing_events else []
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text("\n".join(header + body + events_section) + "\n", encoding="utf-8")
+    return {
+        "recorded": updated,
+        "max_retries": max_retries,
+        "circuit_breaker_tripped": len(tripped) > 0,
+        "tripped": tripped,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="doc_gate",
+        description="Deterministic documentation quality gate.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    check_p = sub.add_parser("check", help="Validate repository docs against structural rules.")
+    check_p.add_argument("repo_root", nargs="?", default=".", help="Path to repository root.")
+    check_p.add_argument("--docs-dir", default="docs", help="Docs directory relative to repo_root.")
+    check_p.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
+    check_p.add_argument("--max-index-lines", type=int, default=120, help="Max lines in INDEX.md.")
+    check_p.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="Repeatable archive/frozen path prefix relative to docs_dir or repo_root to exclude.",
+    )
+    check_p.add_argument(
+        "--frontmatter-mode",
+        choices=["strict", "compat", "off"],
+        default="strict",
+        help="Frontmatter mode: strict (YAML), compat (accept '> updated YYYY-MM-DD'), off.",
+    )
+    check_p.add_argument(
+        "--format",
+        choices=["text", "json"],
+        default="text",
+        help="Output format.",
+    )
+
+    aff_p = sub.add_parser("affected", help="Find docs affected by changed source files.")
+    aff_p.add_argument("repo_root", nargs="?", default=".", help="Path to repository root.")
+    aff_p.add_argument("--docs-dir", default="docs", help="Docs directory relative to repo_root.")
+    aff_p.add_argument("--changed", nargs="+", required=True, help="Changed source file paths.")
+    aff_p.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+
+    rec_p = sub.add_parser(
+        "record-failure",
+        help="Deduplicate and record gate failures with retry circuit breaker.",
+    )
+    rec_p.add_argument("repo_root", nargs="?", default=".", help="Path to repository root.")
+    rec_p.add_argument("--input", required=True, help="JSON report from `doc_gate check`.")
+    rec_p.add_argument("--ledger", default="docs/failures.md", help="Failure ledger path.")
+    rec_p.add_argument(
+        "--max-retries",
+        type=int,
+        default=2,
+        help="Trip circuit breaker (exit 2) when hits exceed this limit.",
+    )
+    rec_p.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    repo_root = Path(args.repo_root).resolve()
+
+    if args.command == "check":
+        findings = check_repo(
+            repo_root=repo_root,
+            docs_dir=args.docs_dir,
+            lang=args.lang,
+            max_index_lines=args.max_index_lines,
+            exclude_paths=args.exclude,
+            frontmatter_mode=args.frontmatter_mode,
+        )
+        payload = {
+            "passed": len(findings) == 0,
+            "count": len(findings),
+            "findings": [asdict(f) for f in findings],
+        }
+        if args.format == "json":
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            if not findings:
+                print(f"[PASS] docs gate clean ({args.lang})")
+            else:
+                for f in findings:
+                    print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+                print(f"Total findings: {len(findings)}")
+        return 0 if not findings else 1
+
+    if args.command == "affected":
+        docs = find_affected_docs(
+            repo_root=repo_root,
+            changed_files=args.changed,
+            docs_dir=args.docs_dir,
+        )
+        if args.format == "json":
+            print(json.dumps({"affected_docs": docs}, ensure_ascii=False, indent=2))
+        else:
+            for doc in docs:
+                print(doc)
+        return 0
+
+    if args.command == "record-failure":
+        report = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        items = report.get("findings", [])
+        ledger_path = repo_root / args.ledger
+        result = record_failures(ledger_path, items, max_retries=args.max_retries)
+        if args.format == "json":
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"Recorded {result['recorded']} finding(s) into {ledger_path}")
+            if result["circuit_breaker_tripped"]:
+                count_t = len(result["tripped"])
+                print(
+                    f"[CIRCUIT_BREAKER_TRIPPED] {count_t} failure(s) "
+                    f"exceeded max_retries={args.max_retries}"
+                )
+        return 2 if result["circuit_breaker_tripped"] else 0
+
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

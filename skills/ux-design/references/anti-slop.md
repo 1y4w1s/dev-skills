@@ -1,0 +1,20 @@
+# Anti-AI-Slop & Real Visual Asset Discipline
+
+> **Load when**: designing or auditing landing pages, enterprise sites, dashboards, or card grids to strip AI-generated visual clichés.
+> **Do NOT load when**: writing non-visual state logic or backend code.
+
+## 1. High-Frequency AI-Slop Tells to Eliminate
+- **Eyebrow & numbering clutter**: remove decorative `01 //`, `FEATURED`, or uppercase pill kickers above every heading unless they carry real taxonomy.
+- **Subtitle & botsplaining reflex**: cut redundant 2-line filler paragraphs that merely restate the heading, and never leak internal design notes (`"Clean modern card layout"`) into copy.
+- **Fake status & pulsing dots**: never put `animate-pulse` on static `"System Operational"` / `"Live"` badges; reserve pulse exclusively for genuine `aria-busy` loading skeletons.
+- **Stateless decoration**: remove decorative emojis in headings, tinted square icon boxes repeated identically across 3 equal cards, thick colored left-border stripes without semantic state, and hue-to-hue neon gradients (`from-purple-500 to-cyan-400`) or gradient text on body headings.
+- **Equal 3-stat card reflex**: if one metric matters most, make it visually primary and demote secondary context instead of forcing 3 identical KPI boxes.
+- **Chartjunk**: drop 3D effects, heavy gridlines, redundant legends, and decorative sparklines with no scale or unit.
+- **Generic AI-admin skin**: on dense `Operate` tools, avoid the boilerplate `28px` dashboard H1 + filler subtitle + `12px` puffy white cards + unrequested forest-green/indigo accent; keep headers compact (`16–18px`), panel radii sharp (`6–8px`), and default unbranded primary actions to neutral graphite.
+- **Off-scale magic spacing**: snap layout spacing (`padding`/`margin`/`gap`) to the 4px scale (`4/8/12/16/20/24/32/40/48/64`); optical tokens (font size, radius, border, control height, breakpoints) follow `color-and-type.md` §3.
+
+## 2. Real Visual Assets (Eliminating Plastic Feel)
+No typography or CSS polish can rescue a corporate or marketing page built on empty gradient boxes:
+- **Prefer real evidence**: actual cropped product UI screenshots, real photography with natural lighting and consistent aspect ratio (`object-fit: cover`), or clean schematic diagrams.
+- **Asset hygiene**: every `<img>` must declare `alt` (`alt=""` for purely decorative images), preserve intrinsic aspect ratio (no stretched/squashed photos), and never ship broken URLs (`naturalWidth === 0`).
+- **When real photos are unavailable**: use authentic UI previews, structured data tables, or typographic editorial layouts rather than synthetic purple-glow blobs or fabricated portraits.

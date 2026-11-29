@@ -1,0 +1,38 @@
+# dev-skills
+
+[中文说明 (README.zh-CN.md)](README.zh-CN.md)
+
+**Modular, auto-routed Agent Skills + zero-dependency Python deterministic quality gates (11-domain engineering roadmap; 3 domains active today: Docs, UI/UX Design, Frontend).**
+
+## Core Architecture
+
+- **Automatic Task Router (`skills/router/SKILL.md`)**: Loads only the 1–2 active domain skills matching the current task so rules stay sharp and never conflict.
+- **Zero-Dependency Deterministic Gates (`scripts/doc_gate.py`, `scripts/ui_gate.py`)**: Parser/lexer-based Python 3.10+ stdlib checks with bilingual rule packs (`locales/zh-CN.json`, `locales/en.json`), executable retry circuit breaker (`record-failure --max-retries 2`, exit `2` when tripped), and a single-writer event-preserving deduplicated failure ledger (`docs/failures.md`).
+- **Optional Live DOM Probe (`scripts/ui_runtime_probe.py`)**: 4-state contract (`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`) inspecting desktop (`1440x900`), mobile (`375x812`), and `prefers-reduced-motion: reduce` via Playwright; page crashes return `ERROR` (exit `1`), while missing Playwright/Chromium explicitly returns `SKIPPED_MISSING_RUNTIME` (exit `3` with `--require-runtime`).
+
+## 11-Domain Lifecycle Status (3 / 11 Active)
+
+| Status | Domains |
+|---|---|
+| **Active (3)** | **2. UI/UX Design** (`skills/ux-design/`) · **4. Frontend** (`skills/frontend/`, `scripts/ui_gate.py`, `scripts/ui_runtime_probe.py`, `examples/ui-slop-before\|after/`) · **11. Docs & Knowledge Ops** (`skills/docs-*`, `scripts/doc_gate.py`) |
+| **Planned (8)** | 1. PRD · 3. Architecture · 5. Backend & Concurrency · 6. Database & Storage · 7. AI/RAG · 8. Security · 9. QA & Testing · 10. DevOps & Release |
+
+## Quickstart
+
+```bash
+# Deterministic docs gate (zh-CN and en)
+python scripts/doc_gate.py check . --lang zh-CN
+python scripts/doc_gate.py check . --lang en --format json
+
+# Deterministic UI static gate (red on before, green on after)
+python scripts/ui_gate.py check examples/ui-slop-before --lang zh-CN
+python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN
+
+# Live DOM runtime probe (explicit SKIPPED_MISSING_RUNTIME if Playwright is absent; --require-runtime exits 3)
+python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
+
+# Run full unit test suite (zero external dependencies)
+python -m unittest discover -s tests -v
+```
+
+See [docs/INDEX.md](docs/INDEX.md) for the complete documentation map.

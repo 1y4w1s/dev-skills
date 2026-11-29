@@ -1,0 +1,40 @@
+{
+  "lang": "zh-CN",
+  "placeholder_patterns": [
+    "\\bTBD\\b",
+    "\\bTODO\\b",
+    "\\[待补\\]",
+    "\\[待补充\\]",
+    "\\[待完善\\]"
+  ],
+  "chronicle_heading_patterns": [
+    "^#{1,6}\\s+20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b",
+    "^#{1,6}\\s+第\\s*[一二三四五六七八九十\\d]+\\s*(步|阶段|天|次).*记录"
+  ],
+  "chronicle_phrase_patterns": [
+    "今天我们(做了|修改了|排查了|完成了)",
+    "接下来我们(又|继续|打算)",
+    "后来(又改了|发现不行|重新写了)",
+    "踩坑流水账"
+  ],
+  "messages": {
+    "INDEX_MISSING": "缺少主索引文件 docs/INDEX.md",
+    "INDEX_TOO_LONG": "主索引超过行数上限，请将正文下沉到单主题叶文档",
+    "FRONTMATTER_MISSING": "叶文档缺少必需元数据（doc_type / status / source_files）",
+    "INVALID_DOC_TYPE": "doc_type 不在允许范围内",
+    "BROKEN_SOURCE_FILE": "source_files 中引用的源码路径不存在",
+    "BROKEN_LINK": "内部相对链接或本地图片目标不存在",
+    "ORPHAN_DOC": "文档未被 docs/INDEX.md 收录（孤儿文档）",
+    "PLACEHOLDER_LEFT": "文档残留未清理的占位符",
+    "CHRONICLE_LOG": "现状文档中出现流水账式日期日志或过程叙事",
+    "UI_TRANSITION_ALL": "禁止使用 transition: all / transition-all，请显式列出 transform 或 opacity",
+    "UI_SCALE_ZERO": "禁止从 scale(0) / scale-0 出发做 UI 动效，请改用 scale(0.95) + opacity",
+    "UI_REFLOW_ANIMATION": "禁止对触发重排的属性（width/height/top/left/margin/padding/grid-template-* 等）做过渡动画",
+    "UI_IMG_MISSING_ALT": "<img> 缺少 alt 属性（纯装饰图请显式声明 alt=\"\"）",
+    "UI_OFF_SCALE_SPACING": "Tailwind 任意像素间距偏离 4px 栅格，请对齐标准间距尺度",
+    "UI_UNSAFE_NOWRAP": "white-space: nowrap / whitespace-nowrap 未配合 overflow 截断或横向滚动，中文长句与长 URL 易撑破容器",
+    "UI_DIV_CLICK_NO_SEMANTICS": "禁止在裸 <div>/<span> 上绑定点击事件而缺少 role 与 tabindex，请优先改用原生 <button>",
+    "UI_DANGER_AUTOFOCUS": "禁止对危险/删除类按钮设置 autofocus，确认弹窗默认焦点应落在取消按钮或确认输入框",
+    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "同一 <img>/<iframe> 禁止同时声明 loading=\"lazy\" 与 fetchpriority=\"high\"（首屏 LCP 资源用 fetchpriority=\"high\" 且去掉 lazy，首屏以下仅用 lazy）"
+  }
+}

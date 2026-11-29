@@ -1,0 +1,37 @@
+{
+  "lang": "en",
+  "placeholder_patterns": [
+    "\\bTBD\\b",
+    "\\bTODO\\b",
+    "\\[INSERT\\s+[^\\]]+\\]"
+  ],
+  "chronicle_heading_patterns": [
+    "^#{1,6}\\s+20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b",
+    "^#{1,6}\\s+(Day|Session|Attempt)\\s+\\d+\\b"
+  ],
+  "chronicle_phrase_patterns": [
+    "today we (tried|changed|fixed|worked on)",
+    "then we decided to",
+    "after that we tried"
+  ],
+  "messages": {
+    "INDEX_MISSING": "Missing master index docs/INDEX.md",
+    "INDEX_TOO_LONG": "Master index exceeds line budget; move prose into leaf docs",
+    "FRONTMATTER_MISSING": "Leaf doc missing required metadata (doc_type, status, source_files)",
+    "INVALID_DOC_TYPE": "doc_type is not in the allowed set",
+    "BROKEN_SOURCE_FILE": "Referenced path in source_files does not exist",
+    "BROKEN_LINK": "Relative Markdown link or local image target does not exist",
+    "ORPHAN_DOC": "Document is not linked from docs/INDEX.md",
+    "PLACEHOLDER_LEFT": "Unresolved placeholder found in document",
+    "CHRONICLE_LOG": "Chronicle/diary-style narrative found in current-state document",
+    "UI_TRANSITION_ALL": "Avoid transition: all / transition-all; list explicit compositor properties (transform, opacity)",
+    "UI_SCALE_ZERO": "Never animate UI from scale(0) / scale-0; start from scale(0.95) with opacity",
+    "UI_REFLOW_ANIMATION": "Avoid animating layout-reflow properties (width, height, top, left, margin, padding, grid-template-*)",
+    "UI_IMG_MISSING_ALT": "<img> is missing an alt attribute (use alt=\"\" for decorative images)",
+    "UI_OFF_SCALE_SPACING": "Tailwind arbitrary pixel spacing is off the 4px scale; snap to the standard spacing scale",
+    "UI_UNSAFE_NOWRAP": "white-space: nowrap / whitespace-nowrap without overflow truncation or horizontal scroll risks CJK/long-URL overflow",
+    "UI_DIV_CLICK_NO_SEMANTICS": "Avoid click handlers on bare <div>/<span> without role and tabindex; prefer native <button>",
+    "UI_DANGER_AUTOFOCUS": "Never put autofocus on destructive/danger buttons; focus Cancel or the confirmation input by default",
+    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "Never combine loading=\"lazy\" and fetchpriority=\"high\" on the same <img>/<iframe> (use fetchpriority=\"high\" without lazy for LCP media, or lazy only below the fold)"
+  }
+}

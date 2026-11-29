@@ -1,0 +1,486 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import doc_gate  # noqa: E402
+import ui_gate  # noqa: E402
+
+
+class TestUiGate(unittest.TestCase):
+    def test_adversarial_clean_corpus_zero_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "clean.css").write_text(
+                "/* transition: all; transform: scale(0); font-weight: 900; */\n"
+                "// transition: width 200ms ease-in;\n"
+                "@font-face { font-family: 'Brand'; font-weight: 900; src: url(a.woff2); }\n"
+                ".brand-logo { font-family: Brand, sans-serif; font-weight: 900; }\n"
+                ".btn::after { content: 'transition: all scale(0)'; }\n"
+                ".card { transition: transform 180ms ease-out; font-weight: 600; }\n"
+                ".button:hover { transition: opacity 120ms ease-in; }\n"
+                ".button:focus-visible { transition: box-shadow 120ms ease-in; }\n"
+                "@media (hover: hover) and (pointer: fine) {\n"
+                "  .button { transition: opacity 120ms ease-in; }\n"
+                "}\n"
+                ".toast-hide { transition: opacity 120ms ease-in; }\n"
+                ".panel-dismiss { transition: opacity 120ms ease-in; }\n"
+                ".toast-hide[data-state='closed'] { transition: opacity 120ms ease-in; }\n"
+                ".ellipsis-title { white-space: nowrap; overflow: hidden; }\n"
+                ".clipped-title { white-space: nowrap; overflow: clip; }\n"
+                ".spinner { animation: spin 1s ease-in infinite; }\n"
+                "@media (prefers-reduced-motion: reduce) {\n"
+                "  * { transition: all 0s !important; }\n"
+                "}\n"
+                ".instant-reset { transition: all 0.01ms; }\n"
+                ".instant-width { transition: width 0.01ms; }\n"
+                ".default-width-noop { transition: width; }\n"
+                ".default-all-noop { transition: all; }\n"
+                ".default-prop-width { transition-property: width; }\n"
+                ".default-prop-all { transition-property: all; }\n"
+                ".mixed-width-reset { transition: width 0s, opacity 200ms; }\n"
+                ".mixed-all-reset { transition: all 0s, opacity 200ms; }\n"
+                ".parallel-reset { transition-property: width, opacity; "
+                "transition-duration: 0s, 200ms; }\n"
+                ".horiz-guarded { white-space: nowrap; overflow: hidden visible; }\n"
+                ".scroll-box { overflow-x: auto; }\n"
+                ".scroll-box .row-label { white-space: nowrap; }\n",
+                encoding="utf-8",
+            )
+            (base / "wrap.css").write_text(
+                ".wrap { overflow-x: auto; }\n"
+                ".title { white-space: nowrap; }\n",
+                encoding="utf-8",
+            )
+            (base / "clean.html").write_text(
+                "<!doctype html><html><body>\n"
+                "<!-- <img src='x.png'> <div class='transition-all mt-[13px]'></div> -->\n"
+                "<img src='hero.png' alt='' role='presentation'>\n"
+                "<img [src]='src' [alt]='label'>\n"
+                "<img [src]='src' [attr.alt]='label'>\n"
+                "<div class='transition-all duration-0'></div>\n"
+                "<div class='transition-[width] duration-0'></div>\n"
+                "<div class='transition-all duration-[0.01ms]'></div>\n"
+                "<div class='motion-reduce:transition-none mt-[calc(12px+4px)]'></div>\n"
+                "<span class='brand-logo'>ACME</span>\n"
+                "<div class='wrap'><span class='title'>中文长文本与超长URL</span></div>\n"
+                "<div class='overflow-x-auto'><span class='whitespace-nowrap'>长表格</span></div>\n"
+                "<div class='overflow-x-clip whitespace-nowrap'>裁剪文本</div>\n"
+                "<div class='animate-spin ease-in'></div>\n"
+                "<button class='hover:ease-in peer-focus:ease-in'>Hover</button>\n"
+                "<div role='status' aria-live='polite' class='animate-pulse'>Lädt…</div>\n"
+                "<div role='status' aria-live='polite' class='animate-pulse'>読み込み中…</div>\n"
+                "<div class='w-[calc(100%-2rem)] grid-cols-[240px_1fr] mt-[16px] p-[0px]'>\n"
+                "  <span class='whitespace-nowrap overflow-hidden truncate'>标题</span>\n"
+                "</div>\n"
+                "<script>const tip = 'avoid transition-all scale-0 mt-[13px]';</script>\n"
+                "</body></html>\n",
+                encoding="utf-8",
+            )
+            (base / "CleanCard.tsx").write_text(
+                "import React from 'react';\n"
+                "// <img src='commented.png' /> className='transition-all mt-[13px]'\n"
+                "const DOC = 'avoid transition-all scale-0 font-black mt-[13px]';\n"
+                "export function CleanCard({ props }: { props: Record<string, string> }) {\n"
+                "  return (\n"
+                "    <section className='w-[calc(100%-2rem)] mt-[16px] font-semibold'>\n"
+                "      <img src='/a.png' alt='Dashboard preview' />\n"
+                "    </section>\n"
+                "  );\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "CleanWidget.vue").write_text(
+                "<template>\n"
+                "  <!-- <img src='x.png'> -->\n"
+                "  <div class='p-[8px] font-medium overflow-x-auto'>\n"
+                "    <img :src='src' :alt='label' />\n"
+                "    <p class='whitespace-nowrap'>{{ text }}</p>\n"
+                "  </div>\n"
+                "</template>\n"
+                "<script setup lang='ts'>\n"
+                "const msg = 'transition-all scale-0 mt-[7px]';\n"
+                "</script>\n"
+                "<style scoped>\n"
+                "/* transition: all; */\n"
+                ".box { transition: transform 150ms ease-out; }\n"
+                "</style>\n",
+                encoding="utf-8",
+            )
+            rep_zh = ui_gate.check_path_report(base, lang="zh-CN")
+            rep_en = ui_gate.check_path_report(base, lang="en")
+            rep_single = ui_gate.check_path_report(base / "wrap.css", lang="zh-CN")
+            self.assertEqual(rep_zh.status, "PASS")
+            self.assertEqual(rep_zh.findings, [])
+            self.assertEqual(rep_zh.unknowns, [])
+            self.assertEqual(rep_en.status, "PASS")
+            self.assertEqual(rep_single.status, "PASS")
+
+    def test_css_comment_stripper_preserves_selector_attribute_strings(self) -> None:
+        raw = ".toast[data-state=\"closed\"] { /* comment */ content: 'transition: all'; }"
+        blocks = ui_gate._iter_css_blocks(raw, 1)
+        self.assertEqual(blocks[0].selector, '.toast[data-state="closed"]')
+        self.assertEqual(blocks[0].decls[0], (1, "content", ""))
+
+    def test_detects_every_declared_rule_and_extended_variant_matrix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "bad.css").write_text(
+                ".card {\n"
+                "  transition: all 200ms ease-out;\n"
+                "  transform: scale(0.0);\n"
+                "  scale: 0%;\n"
+                "  white-space: nowrap;\n"
+                "}\n"
+                ".calc-scale { scale: calc(0%); }\n"
+                ".visible-hidden { white-space: nowrap; overflow: visible hidden; }\n"
+                ".visible-clip { white-space: nowrap; overflow: visible clip; }\n"
+                ".ellipsis-only {\n"
+                "  white-space: nowrap;\n"
+                "  text-overflow: ellipsis;\n"
+                "}\n"
+                ".panel {\n"
+                "  transition: max-height 300ms ease-out, grid-template-columns 200ms ease-out;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "bad_tw.html").write_text(
+                "<div class='mt-[13px]! scale-[0.0]! scale-[0%] transition-all! "
+                "motion-reduce:transition-all motion-reduce:transition-[width] "
+                "[&>*]:mt-[13px] data-[state=open]:mt-[13px] mt-[calc(13px+2px)] "
+                "transition-[width] transition-[height] transition-[margin]'></div><div onclick='go()'></div><button class='btn-danger' autofocus>Del</button><img src='h.png' alt='h' loading='lazy' fetchpriority='high'>\n",
+                encoding="utf-8",
+            )
+            (base / "Bad.tsx").write_text(
+                "export function Bad() {\n"
+                "  return (\n"
+                "    <div className='mt-[13px] !mt-[13px] -mt-[13px] gap-[13.5px] "
+                "mt-[calc(13px)] !transition-[all] scale-x-0 scale-[0.0] "
+                "whitespace-nowrap'>\n"
+                "      <img src='/broken.png' />\n"
+                "    </div>\n"
+                "  );\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "Bad.vue").write_text(
+                "<template>\n"
+                "  <div class='gap-[7px]'><img src='/x.png' /></div>\n"
+                "</template>\n"
+                "<style>.v { transition-property: width; transition-duration: 200ms; }</style>\n",
+                encoding="utf-8",
+            )
+            findings = ui_gate.check_path(base, lang="zh-CN")
+            found_rules = {f.rule_id for f in findings}
+            self.assertEqual(found_rules, set(ui_gate.UI_RULE_IDS))
+            details = {f.detail for f in findings}
+            for expected in (
+                "transform: scale(0.0)",
+                "scale: 0%",
+                "scale: calc(0%)",
+                "scale-x-0",
+                "scale-[0.0]",
+                "scale-[0.0]!",
+                "scale-[0%]",
+                "transition: max-height 300ms ease-out",
+                "transition: grid-template-columns 200ms ease-out",
+                "transition-[width]",
+                "transition-[height]",
+                "transition-[margin]",
+                "motion-reduce:transition-all",
+                "motion-reduce:transition-[width]",
+                ".ellipsis-only -> white-space: nowrap",
+                ".visible-hidden -> white-space: nowrap",
+                ".visible-clip -> white-space: nowrap",
+                "gap-[13.5px]",
+                "mt-[calc(13px)]",
+                "mt-[calc(13px+2px)]",
+                "!mt-[13px]",
+                "mt-[13px]!",
+                "[&>*]:mt-[13px]",
+                "data-[state=open]:mt-[13px]",
+                "-mt-[13px]",
+                "!transition-[all]",
+                "transition-all!",
+            ):
+                self.assertIn(expected, details)
+
+    def test_table_driven_property_duration_unit_binding_matrix(self) -> None:
+        cases = [
+            ("css_default_width", "a.css", ".x { transition: width; }", "PASS", []),
+            ("css_default_all", "a.css", ".x { transition: all; }", "PASS", []),
+            ("css_prop_default_width", "a.css", ".x { transition-property: width; }", "PASS", []),
+            ("css_prop_default_all", "a.css", ".x { transition-property: all; }", "PASS", []),
+            ("css_width_0s", "a.css", ".x { transition: width 0s; }", "PASS", []),
+            ("css_width_001ms", "a.css", ".x { transition: width 0.01ms; }", "PASS", []),
+            (
+                "css_mixed_0s_opacity",
+                "a.css",
+                ".x { transition: width 0s, opacity 200ms; }",
+                "PASS",
+                [],
+            ),
+            (
+                "css_mixed_all_0s_opacity",
+                "a.css",
+                ".x { transition: all 0s, opacity 200ms; }",
+                "PASS",
+                [],
+            ),
+            (
+                "css_width_200ms",
+                "a.css",
+                ".x { transition: width 200ms; }",
+                "FAIL",
+                ["UI_REFLOW_ANIMATION"],
+            ),
+            (
+                "css_all_200ms",
+                "a.css",
+                ".x { transition: all 200ms; }",
+                "FAIL",
+                ["UI_TRANSITION_ALL"],
+            ),
+            (
+                "css_omitted_prop_200ms",
+                "a.css",
+                ".x { transition: 200ms ease-out; }",
+                "FAIL",
+                ["UI_TRANSITION_ALL"],
+            ),
+            (
+                "css_prop_width_200ms",
+                "a.css",
+                ".x { transition-property: width; transition-duration: 200ms; }",
+                "FAIL",
+                ["UI_REFLOW_ANIMATION"],
+            ),
+            (
+                "css_overflow_horiz_guard",
+                "a.css",
+                ".x { white-space: nowrap; overflow: hidden visible; }",
+                "PASS",
+                [],
+            ),
+            (
+                "css_overflow_vert_only",
+                "a.css",
+                ".x { white-space: nowrap; overflow: visible hidden; }",
+                "FAIL",
+                ["UI_UNSAFE_NOWRAP"],
+            ),
+            (
+                "css_brand_wordmark_900",
+                "a.css",
+                "@font-face { font-family: Brand; font-weight: 900; src: url(b.woff2); }\n"
+                ".brand-logo { font-family: Brand, sans-serif; font-weight: 900; }",
+                "PASS",
+                [],
+            ),
+            (
+                "css_prop_var_dynamic",
+                "a.css",
+                ".x { transition-property: var(--prop); transition-duration: 200ms; }",
+                "UNKNOWN",
+                ["UI_REFLOW_ANIMATION"],
+            ),
+            (
+                "css_scale_var_dynamic",
+                "a.css",
+                ".x { transform: scale(var(--s)); }",
+                "UNKNOWN",
+                ["UI_SCALE_ZERO"],
+            ),
+            (
+                "css_scale_prop_var_dynamic",
+                "a.css",
+                ".x { scale: var(--s); }",
+                "UNKNOWN",
+                ["UI_SCALE_ZERO"],
+            ),
+            (
+                "css_scale_mixed_calc",
+                "a.css",
+                ".x { scale: calc(0% + 0px); }",
+                "UNKNOWN",
+                ["UI_SCALE_ZERO"],
+            ),
+            (
+                "tw_mixed_calc_spacing",
+                "a.html",
+                "<div class='mt-[calc(13px+1rem)]'></div>",
+                "UNKNOWN",
+                ["UI_OFF_SCALE_SPACING"],
+            ),
+            (
+                "tw_const_calc_spacing_ok",
+                "a.html",
+                "<div class='mt-[calc(12px+4px)]'></div>",
+                "PASS",
+                [],
+            ),
+            (
+                "tw_const_calc_spacing_bad",
+                "a.html",
+                "<div class='mt-[calc(13px+2px)]'></div>",
+                "FAIL",
+                ["UI_OFF_SCALE_SPACING"],
+            ),
+            (
+                "tw_motion_reduce_none",
+                "a.html",
+                "<div class='motion-reduce:transition-none'></div>",
+                "PASS",
+                [],
+            ),
+            (
+                "tw_motion_reduce_all",
+                "a.html",
+                "<div class='motion-reduce:transition-all'></div>",
+                "FAIL",
+                ["UI_TRANSITION_ALL"],
+            ),
+            (
+                "html_img_missing_alt",
+                "a.html",
+                "<img src='a.png'>",
+                "FAIL",
+                ["UI_IMG_MISSING_ALT"],
+            ),
+            (
+                "html_img_v_bind_unknown",
+                "a.html",
+                "<img v-bind='attrs'>",
+                "UNKNOWN",
+                ["UI_IMG_MISSING_ALT"],
+            ),
+            (
+                "jsx_img_spread_unknown",
+                "A.tsx",
+                "export const A = (p: any) => <img {...p} />;",
+                "UNKNOWN",
+                ["UI_IMG_MISSING_ALT"],
+            ),
+        ]
+        for name, filename, content, exp_status, exp_rules in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / filename
+                p.write_text(content, encoding="utf-8")
+                rep = ui_gate.check_path_report(p, lang="zh-CN")
+                self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
+                items = rep.findings if exp_status == "FAIL" else rep.unknowns
+                self.assertEqual([i.rule_id for i in items], exp_rules, msg=name)
+
+    def test_cli_unknown_exit_codes_and_strict_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "dyn.html"
+            p.write_text("<img v-bind='attrs'>\n", encoding="utf-8")
+
+            buf_default = io.StringIO()
+            with redirect_stdout(buf_default):
+                rc_default = ui_gate.main(["check", str(p), "--lang", "zh-CN", "--format", "json"])
+            out_default = json.loads(buf_default.getvalue())
+            self.assertEqual(rc_default, 0)
+            self.assertEqual(out_default["status"], "UNKNOWN")
+            self.assertIsNone(out_default["passed"])
+            self.assertEqual(out_default["unknown_count"], 1)
+
+            buf_strict = io.StringIO()
+            with redirect_stdout(buf_strict):
+                rc_strict = ui_gate.main(
+                    ["check", str(p), "--lang", "zh-CN", "--format", "json", "--strict-unknown"]
+                )
+            out_strict = json.loads(buf_strict.getvalue())
+            self.assertEqual(rc_strict, 1)
+            self.assertEqual(out_strict["status"], "UNKNOWN")
+            self.assertFalse(out_strict["passed"])
+
+            api_items = ui_gate.check_path(p, lang="zh-CN")
+            self.assertEqual(len(api_items), 1)
+            self.assertEqual(api_items[0].severity, "unknown")
+
+    def test_interaction_a11y_rules(self) -> None:
+        cases = [
+            ("html_div_onclick_fail", "a.html", '<div onclick="go()">Open</div>', "FAIL", ["UI_DIV_CLICK_NO_SEMANTICS"]),
+            ("html_div_onclick_role_tabindex_pass", "a.html", '<div onclick="go()" role="button" tabindex="0">Open</div>', "PASS", []),
+            ("jsx_span_onclick_fail", "A.tsx", "export const A = () => <span onClick={go}>Go</span>;", "FAIL", ["UI_DIV_CLICK_NO_SEMANTICS"]),
+            ("html_danger_autofocus_fail", "a.html", '<button class="btn-danger" autofocus>Delete</button>', "FAIL", ["UI_DANGER_AUTOFOCUS"]),
+            ("html_cancel_autofocus_pass", "a.html", '<button class="btn-cancel" autofocus>Cancel</button>', "PASS", []),
+        ]
+        for name, filename, content, exp_status, exp_rules in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / filename
+                p.write_text(content, encoding="utf-8")
+                rep = ui_gate.check_path_report(p, lang="zh-CN")
+                self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
+                self.assertEqual([f.rule_id for f in rep.findings], exp_rules, msg=name)
+
+    def test_perf_loading_rules(self) -> None:
+        cases = [
+            ("html_lazy_high_fail", "a.html", '<img src="hero.png" alt="Hero" loading="lazy" fetchpriority="high">', "FAIL", ["UI_LAZY_HIGH_PRIORITY_CONFLICT"]),
+            ("jsx_lazy_high_fail", "A.tsx", 'export const A = () => <img src="/a.png" alt="A" loading="lazy" fetchPriority="high" />;', "FAIL", ["UI_LAZY_HIGH_PRIORITY_CONFLICT"]),
+            ("html_high_only_pass", "a.html", '<img src="hero.png" alt="Hero" fetchpriority="high">', "PASS", []),
+            ("html_lazy_only_pass", "a.html", '<img src="below.png" alt="Below" loading="lazy">', "PASS", []),
+        ]
+        for name, filename, content, exp_status, exp_rules in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / filename
+                p.write_text(content, encoding="utf-8")
+                rep = ui_gate.check_path_report(p, lang="zh-CN")
+                self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
+                self.assertEqual([f.rule_id for f in rep.findings], exp_rules, msg=name)
+
+    def test_locale_key_parity_and_full_rule_coverage(self) -> None:
+        zh = doc_gate.load_locale("zh-CN")
+        en = doc_gate.load_locale("en")
+        self.assertEqual(set(zh.keys()), set(en.keys()))
+        self.assertEqual(set(zh["messages"].keys()), set(en["messages"].keys()))
+        expected_rules = set(doc_gate.DOC_RULE_IDS) | set(ui_gate.UI_RULE_IDS)
+        self.assertEqual(set(zh["messages"].keys()), expected_rules)
+
+    def test_skill_line_budgets_and_examples_red_to_green(self) -> None:
+        for rel in (
+            "skills/router/SKILL.md",
+            "skills/ux-design/SKILL.md",
+            "skills/frontend/SKILL.md",
+        ):
+            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 80, f"{rel} exceeded 80 lines ({len(lines)})")
+        for ref in sorted((ROOT / "skills").rglob("references/*.md")):
+            lines = ref.read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 150, f"{ref} exceeded 150 lines ({len(lines)})")
+
+        before_dir = ROOT / "examples" / "ui-slop-before"
+        after_dir = ROOT / "examples" / "ui-slop-after"
+        self.assertTrue(before_dir.is_dir(), "examples/ui-slop-before must exist")
+        self.assertTrue(after_dir.is_dir(), "examples/ui-slop-after must exist")
+
+        buf_before = io.StringIO()
+        with redirect_stdout(buf_before):
+            code_before = ui_gate.main(
+                ["check", str(before_dir), "--lang", "zh-CN", "--format", "json"]
+            )
+        self.assertEqual(code_before, 1)
+        before_out = json.loads(buf_before.getvalue())
+        self.assertGreaterEqual(before_out["count"], 5)
+
+        buf_after = io.StringIO()
+        with redirect_stdout(buf_after):
+            code_after = ui_gate.main(
+                ["check", str(after_dir), "--lang", "zh-CN", "--format", "json"]
+            )
+        self.assertEqual(code_after, 0)
+        after_out = json.loads(buf_after.getvalue())
+        self.assertTrue(after_out["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

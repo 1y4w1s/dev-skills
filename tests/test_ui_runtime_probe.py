@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ui_runtime_probe  # noqa: E402
+
+
+class _FakeConsoleMsg:
+    def __init__(self, msg_type: str, text: str) -> None:
+        self.type = msg_type
+        self.text = text
+
+
+class _FakePage:
+    def __init__(
+        self,
+        metrics: dict[str, Any],
+        goto_error: Exception | None = None,
+        console_msgs: list[_FakeConsoleMsg] | None = None,
+        page_errors: list[str] | None = None,
+    ) -> None:
+        self._metrics = metrics
+        self._goto_error = goto_error
+        self._console_msgs = console_msgs or []
+        self._page_errors = page_errors or []
+        self._handlers: dict[str, list[Any]] = {}
+
+    def on(self, event: str, handler: Any) -> None:
+        self._handlers.setdefault(event, []).append(handler)
+
+    def goto(self, _url: str, wait_until: str = "load") -> None:
+        if self._goto_error is not None:
+            raise self._goto_error
+        for msg in self._console_msgs:
+            for fn in self._handlers.get("console", []):
+                fn(msg)
+        for err in self._page_errors:
+            for fn in self._handlers.get("pageerror", []):
+                fn(err)
+
+    def evaluate(self, _script: str, _arg: Any) -> dict[str, Any]:
+        return self._metrics
+
+
+class _FakeContext:
+    def __init__(
+        self,
+        metrics: dict[str, Any],
+        goto_error: Exception | None = None,
+        console_msgs: list[_FakeConsoleMsg] | None = None,
+        page_errors: list[str] | None = None,
+    ) -> None:
+        self._metrics = metrics
+        self._goto_error = goto_error
+        self._console_msgs = console_msgs
+        self._page_errors = page_errors
+
+    def new_page(self) -> _FakePage:
+        return _FakePage(
+            self._metrics,
+            goto_error=self._goto_error,
+            console_msgs=self._console_msgs,
+            page_errors=self._page_errors,
+        )
+
+    def close(self) -> None:
+        return None
+
+
+class _FakeBrowser:
+    def __init__(
+        self,
+        metrics: dict[str, Any],
+        goto_error: Exception | None = None,
+        console_msgs: list[_FakeConsoleMsg] | None = None,
+        page_errors: list[str] | None = None,
+    ) -> None:
+        self._metrics = metrics
+        self._goto_error = goto_error
+        self._console_msgs = console_msgs
+        self._page_errors = page_errors
+
+    def new_context(self, **_kwargs: Any) -> _FakeContext:
+        return _FakeContext(
+            self._metrics,
+            goto_error=self._goto_error,
+            console_msgs=self._console_msgs,
+            page_errors=self._page_errors,
+        )
+
+    def close(self) -> None:
+        return None
+
+
+class _FakePlaywrightModule:
+    def __init__(
+        self,
+        metrics: dict[str, Any],
+        goto_error: Exception | None = None,
+        console_msgs: list[_FakeConsoleMsg] | None = None,
+        page_errors: list[str] | None = None,
+    ) -> None:
+        self._metrics = metrics
+        self._goto_error = goto_error
+        self._console_msgs = console_msgs
+        self._page_errors = page_errors
+
+    def sync_playwright(self) -> Any:
+        metrics = self._metrics
+        goto_error = self._goto_error
+        console_msgs = self._console_msgs
+        page_errors = self._page_errors
+
+        class _Ctx:
+            def __enter__(self_inner) -> Any:
+                class _P:
+                    class chromium:
+                        @staticmethod
+                        def launch(headless: bool = True) -> _FakeBrowser:
+                            return _FakeBrowser(
+                                metrics,
+                                goto_error=goto_error,
+                                console_msgs=console_msgs,
+                                page_errors=page_errors,
+                            )
+
+                return _P()
+
+            def __exit__(self_inner, *_args: Any) -> None:
+                return None
+
+        return _Ctx()
+
+
+CLEAN_METRICS = {
+    "horizontal_overflow_px": 0,
+    "broken_images": [],
+    "distorted_images": [],
+    "small_hit_targets": [],
+    "missing_tabular_nums": [],
+    "low_contrast": [],
+    "active_motion_under_reduced_motion": [],
+}
+
+
+class TestUiRuntimeProbe(unittest.TestCase):
+    def test_missing_runtime_returns_explicit_skipped_never_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "index.html"
+            html.write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code_default = ui_runtime_probe.main(
+                    [str(html), "--format", "json"],
+                    playwright_loader=lambda: None,
+                )
+            self.assertEqual(code_default, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["status"], "SKIPPED_MISSING_RUNTIME")
+            self.assertIsNone(payload["passed"])
+
+            buf_req = io.StringIO()
+            with redirect_stdout(buf_req):
+                code_req = ui_runtime_probe.main(
+                    [str(html), "--format", "json", "--require-runtime"],
+                    playwright_loader=lambda: None,
+                )
+            self.assertEqual(code_req, 3)
+
+    def test_page_navigation_crash_returns_error_not_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "index.html"
+            html.write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = ui_runtime_probe.main(
+                    [str(html), "--format", "json"],
+                    playwright_loader=lambda: _FakePlaywrightModule(
+                        {},
+                        goto_error=RuntimeError("navigation crashed"),
+                    ),
+                )
+            self.assertEqual(code, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["status"], "ERROR")
+            self.assertFalse(payload["passed"])
+            self.assertIn("navigation crashed", payload["reason"])
+
+    def test_console_and_page_errors_captured_by_listeners_trigger_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "index.html"
+            html.write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = ui_runtime_probe.main(
+                    [str(html), "--format", "json"],
+                    playwright_loader=lambda: _FakePlaywrightModule(
+                        CLEAN_METRICS,
+                        console_msgs=[
+                            _FakeConsoleMsg("log", "ignored info"),
+                            _FakeConsoleMsg("error", "Failed to load resource: 404"),
+                        ],
+                        page_errors=["Uncaught TypeError: boom"],
+                    ),
+                )
+            self.assertEqual(code, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["status"], "FAIL")
+            self.assertFalse(payload["passed"])
+            vp0 = payload["viewports"][0]
+            self.assertEqual(vp0["console_errors"], ["Failed to load resource: 404"])
+            self.assertEqual(vp0["page_errors"], ["Uncaught TypeError: boom"])
+
+    def test_runtime_pass_and_fail_paths_including_reduced_motion(self) -> None:
+        failing_metrics = {
+            "horizontal_overflow_px": 48,
+            "broken_images": ["missing.png"],
+            "distorted_images": [],
+            "small_hit_targets": [{"tag": "button", "text": "x", "width": 20, "height": 20}],
+            "missing_tabular_nums": [{"text": "1234", "fontVariantNumeric": "normal"}],
+            "low_contrast": [{"tag": "p", "text": "muted", "ratio": 2.1, "threshold": 4.5}],
+            "active_motion_under_reduced_motion": [
+                {"tag": "div", "transitionDuration": "0.3s", "animationDuration": "0s"}
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "index.html"
+            html.write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+
+            buf_ok = io.StringIO()
+            with redirect_stdout(buf_ok):
+                code_ok = ui_runtime_probe.main(
+                    [str(html), "--format", "json"],
+                    playwright_loader=lambda: _FakePlaywrightModule(CLEAN_METRICS),
+                )
+            self.assertEqual(code_ok, 0)
+            ok_out = json.loads(buf_ok.getvalue())
+            self.assertEqual(ok_out["status"], "PASS")
+            self.assertTrue(ok_out["passed"])
+            self.assertEqual(len(ok_out["viewports"]), 4)
+
+            buf_bad = io.StringIO()
+            with redirect_stdout(buf_bad):
+                code_bad = ui_runtime_probe.main(
+                    [str(html), "--format", "json"],
+                    playwright_loader=lambda: _FakePlaywrightModule(failing_metrics),
+                )
+            self.assertEqual(code_bad, 1)
+            bad_out = json.loads(buf_bad.getvalue())
+            self.assertEqual(bad_out["status"], "FAIL")
+            self.assertFalse(bad_out["passed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

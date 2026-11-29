@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import doc_gate  # noqa: E402
+
+
+def _seed_clean_repo(tmp_path: Path) -> Path:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def run():\n    return True\n", encoding="utf-8")
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text("name: CI\n", encoding="utf-8")
+    (tmp_path / "docs" / "architecture").mkdir(parents=True)
+    (tmp_path / "docs" / "INDEX.md").write_text(
+        "# Index\n\n- [Overview](architecture/overview.md)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "architecture" / "overview.md").write_text(
+        "---\n"
+        "doc_type: architecture\n"
+        "status: active\n"
+        "source_files:\n"
+        "  - src/app.py\n"
+        "  - .github/workflows/ci.yml\n"
+        "---\n\n"
+        "# Overview\n\n"
+        "Current runtime entry lives in `src/app.py`. Syntax: `[label](relative/path.md)`.\n",
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+class TestDocGate(unittest.TestCase):
+    def test_clean_repo_passes_both_locales_and_preserves_dotfile_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            self.assertEqual(
+                doc_gate.normalize_rel_path(".github/workflows/ci.yml"),
+                ".github/workflows/ci.yml",
+            )
+            self.assertEqual(doc_gate.normalize_rel_path("./src\\app.py"), "src/app.py")
+            self.assertEqual(doc_gate.check_repo(repo, lang="zh-CN"), [])
+            self.assertEqual(doc_gate.check_repo(repo, lang="en"), [])
+
+    def test_adversarial_clean_markdown_zero_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / "docs" / "api_(v2).md").write_text(
+                "---\ndoc_type: reference\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n# API v2\n",
+                encoding="utf-8",
+            )
+            (repo / "docs" / "my guide.md").write_text(
+                "---\ndoc_type: guide\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n# My Guide\n",
+                encoding="utf-8",
+            )
+            (repo / "docs" / "INDEX.md").write_text(
+                "# Index\n\n"
+                "- [Overview](architecture/overview.md)\n"
+                "- [API v2](api_(v2).md)\n"
+                "- [My Guide](<my guide.md>)\n"
+                "- [My Guide Encoded](my%20guide.md)\n",
+                encoding="utf-8",
+            )
+            (repo / "docs" / "architecture" / "overview.md").write_text(
+                "---\n"
+                "doc_type: architecture\n"
+                "status: active\n"
+                "source_files:\n"
+                "  - .github/workflows/ci.yml\n"
+                "---\n\n"
+                "# Overview\n\n"
+                "Sentinel is `TBD` by design, and ``nested `TODO` code`` is literal.\n\n"
+                "<!-- [commented link](missing.md) TBD -->\n\n"
+                "~~~\n"
+                "TBD inside tilde fence\n"
+                "[ignored](nope.md)\n"
+                "~~~\n\n"
+                "```\n"
+                "TBD inside backtick fence\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(doc_gate.check_repo(repo, lang="zh-CN"), [])
+            self.assertEqual(doc_gate.check_repo(repo, lang="en"), [])
+
+    def test_detects_missing_local_image_link_and_allows_existing_image(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            img = repo / "docs" / "architecture" / "ok.png"
+            img.write_bytes(b"PNG")
+            overview = repo / "docs" / "architecture" / "overview.md"
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "![ok](ok.png)\n![broken](missing.png)\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(repo, lang="en")
+            self.assertEqual(
+                [(f.rule_id, f.detail) for f in findings],
+                [("BROKEN_LINK", "missing.png")],
+            )
+
+    def test_detects_frontmatter_missing_invalid_doc_type_and_index_too_long(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / "docs" / "no_meta.md").write_text("# No Frontmatter\n", encoding="utf-8")
+            (repo / "docs" / "bad_type.md").write_text(
+                "---\ndoc_type: blogpost\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n# Bad\n",
+                encoding="utf-8",
+            )
+            filler = "\n".join(f"line {i}" for i in range(10))
+            (repo / "docs" / "INDEX.md").write_text(
+                "# Index\n\n"
+                "- [Overview](architecture/overview.md)\n"
+                "- [No Meta](no_meta.md)\n"
+                "- [Bad Type](bad_type.md)\n\n"
+                f"{filler}\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(repo, lang="en", max_index_lines=5)
+            rule_ids = {f.rule_id for f in findings}
+            self.assertEqual(
+                rule_ids,
+                {"INDEX_TOO_LONG", "FRONTMATTER_MISSING", "INVALID_DOC_TYPE"},
+            )
+
+    def test_detects_orphan_broken_source_and_broken_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / "docs" / "orphan.md").write_text(
+                "---\ndoc_type: guide\nstatus: active\n"
+                "source_files: [src/missing.py]\n---\n\n"
+                "See [missing](architecture/nope.md).\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(repo, lang="zh-CN")
+            rule_ids = {f.rule_id for f in findings}
+            self.assertEqual(rule_ids, {"ORPHAN_DOC", "BROKEN_SOURCE_FILE", "BROKEN_LINK"})
+
+    def test_detects_chronicle_log_and_placeholder_per_locale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            overview = repo / "docs" / "architecture" / "overview.md"
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "## 2026-11-27 修改记录\n\n今天我们修改了入口，细节 TBD。\n",
+                encoding="utf-8",
+            )
+            zh_rules = {f.rule_id for f in doc_gate.check_repo(repo, lang="zh-CN")}
+            self.assertIn("CHRONICLE_LOG", zh_rules)
+            self.assertIn("PLACEHOLDER_LEFT", zh_rules)
+
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "## Day 1\n\nToday we tried rewriting the parser.\n",
+                encoding="utf-8",
+            )
+            en_rules = {f.rule_id for f in doc_gate.check_repo(repo, lang="en")}
+            self.assertIn("CHRONICLE_LOG", en_rules)
+
+    def test_affected_maps_windows_and_posix_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            self.assertEqual(
+                doc_gate.find_affected_docs(repo, [r"src\app.py"]),
+                ["docs/architecture/overview.md"],
+            )
+            self.assertEqual(
+                doc_gate.find_affected_docs(repo, [".github/workflows/ci.yml"]),
+                ["docs/architecture/overview.md"],
+            )
+            self.assertEqual(doc_gate.find_affected_docs(repo, ["src/other.py"]), [])
+
+    def test_record_failures_preserves_history_and_trips_circuit_breaker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "docs" / "failures.md"
+            sample = [
+                {
+                    "rule_id": "CHRONICLE_LOG",
+                    "severity": "error",
+                    "file": "docs/architecture/overview.md",
+                    "line": 8,
+                    "message": "chronicle",
+                    "detail": "## 2026-11-27 log",
+                }
+            ]
+            r1 = doc_gate.record_failures(ledger, sample, max_retries=2)
+            r2 = doc_gate.record_failures(ledger, sample, max_retries=2)
+            r3 = doc_gate.record_failures(ledger, sample, max_retries=2)
+            self.assertFalse(r1["circuit_breaker_tripped"])
+            self.assertFalse(r2["circuit_breaker_tripped"])
+            self.assertTrue(r3["circuit_breaker_tripped"])
+            text = ledger.read_text(encoding="utf-8")
+            self.assertIn("| `CHRONICLE_LOG` | docs/architecture/overview.md | 3 |", text)
+            self.assertIn("## Event History", text)
+            self.assertIn("(hit #1):", text)
+            self.assertIn("(hit #3):", text)
+
+    def test_cli_check_json_exits_nonzero_on_violation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / "docs" / "INDEX.md").unlink()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = doc_gate.main(["check", str(repo), "--lang", "en", "--format", "json"])
+            self.assertEqual(code, 1)
+            out = json.loads(buf.getvalue())
+            self.assertFalse(out["passed"])
+            self.assertEqual(out["findings"][0]["rule_id"], "INDEX_MISSING")
+
+    def test_lowercase_index_md_is_recognized_without_self_orphan_or_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            idx_upper = repo / "docs" / "INDEX.md"
+            content = idx_upper.read_text(encoding="utf-8")
+            idx_upper.unlink()
+            (repo / "docs" / "index.md").write_text(
+                content + "- [Missing](missing.md)\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(repo, lang="zh-CN")
+            self.assertEqual(
+                [(f.rule_id, f.file, f.detail) for f in findings],
+                [("BROKEN_LINK", "docs/index.md", "missing.md")],
+            )
+
+    def test_exclude_paths_and_frontmatter_modes_isolate_frozen_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / "docs" / "archive").mkdir()
+            (repo / "docs" / "archive" / "old.md").write_text(
+                "# Old\n\nSee [gone](nope.md) TODO\n",
+                encoding="utf-8",
+            )
+            (repo / "docs" / "legacy_stamped.md").write_text(
+                "# Legacy\n\n> updated 2026-11-29 · abc1234\n\nActive note.\n",
+                encoding="utf-8",
+            )
+            (repo / "docs" / "INDEX.md").write_text(
+                "# Index\n\n"
+                "- [Overview](architecture/overview.md)\n"
+                "- [Legacy](legacy_stamped.md)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                doc_gate.check_repo(
+                    repo,
+                    lang="zh-CN",
+                    exclude_paths=["archive"],
+                    frontmatter_mode="compat",
+                ),
+                [],
+            )
+            strict_rules = {
+                f.rule_id
+                for f in doc_gate.check_repo(
+                    repo,
+                    lang="zh-CN",
+                    exclude_paths=["docs/archive"],
+                    frontmatter_mode="strict",
+                )
+            }
+            self.assertEqual(strict_rules, {"FRONTMATTER_MISSING"})
+
+    def test_negated_placeholder_prose_is_not_flagged_while_real_placeholder_is(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            overview = repo / "docs" / "architecture" / "overview.md"
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "# Overview\n\n"
+                "停手项（非 active TODO）且以下不得再列 active TODO; no active TODO here.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(doc_gate.check_repo(repo, lang="zh-CN"), [])
+            self.assertEqual(doc_gate.check_repo(repo, lang="en"), [])
+
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "# Overview\n\n"
+                "TODO: fill in real architecture.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [f.rule_id for f in doc_gate.check_repo(repo, lang="zh-CN")],
+                ["PLACEHOLDER_LEFT"],
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1571 @@
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import operator
+import re
+import sys
+from dataclasses import asdict, dataclass
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+UI_EXTENSIONS = {".html", ".htm", ".css", ".scss", ".tsx", ".jsx", ".vue"}
+SKIP_DIRS = {
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "__pycache__",
+    ".venv",
+    "venv",
+}
+
+UI_RULE_IDS = (
+    "UI_TRANSITION_ALL",
+    "UI_SCALE_ZERO",
+    "UI_REFLOW_ANIMATION",
+    "UI_IMG_MISSING_ALT",
+    "UI_OFF_SCALE_SPACING",
+    "UI_UNSAFE_NOWRAP",
+    "UI_DIV_CLICK_NO_SEMANTICS",
+    "UI_DANGER_AUTOFOCUS",
+    "UI_LAZY_HIGH_PRIORITY_CONFLICT",
+)
+
+REFLOW_PROPS = {
+    "width",
+    "height",
+    "max-width",
+    "min-width",
+    "max-height",
+    "min-height",
+    "top",
+    "left",
+    "right",
+    "bottom",
+    "inset",
+    "inset-inline",
+    "inset-block",
+    "margin",
+    "padding",
+    "font-size",
+    "line-height",
+    "border-width",
+    "gap",
+    "flex-basis",
+    "grid-template-columns",
+    "grid-template-rows",
+}
+REDUCED_MOTION_RE = re.compile(r"prefers-reduced-motion\s*:\s*reduce", re.IGNORECASE)
+CSS_DURATION_RE = re.compile(r"(?<![a-z0-9_.-])(\d+(?:\.\d+)?|\.\d+)(m?s)\b", re.IGNORECASE)
+TW_DURATION_ARB_RE = re.compile(r"^duration-\[([^\]]+)\]$", re.IGNORECASE)
+OFF_SCALE_TW_BASE_RE = re.compile(
+    r"^-?(?:m|mt|mr|mb|ml|mx|my|p|pt|pr|pb|pl|px|py|"
+    r"gap|gap-x|gap-y|space-x|space-y)-\[([^\]]+)\]$"
+)
+TRANSITION_ARB_TW_RE = re.compile(r"^transition-\[([^\]]+)\]$")
+SCALE_FN_CSS_RE = re.compile(
+    r"\bscale(?:3d|x|y)?\s*\(([^()]*|[^()]*\([^()]*\)[^()]*)\)",
+    re.IGNORECASE,
+)
+SCALE_TW_BASE_RE = re.compile(r"^(?:scale|scale-x|scale-y)-(0|\[([^\]]+)\])$")
+OVERFLOW_GUARD_TW = {
+    "truncate",
+    "overflow-hidden",
+    "overflow-clip",
+    "overflow-x-auto",
+    "overflow-x-scroll",
+    "overflow-x-hidden",
+    "overflow-x-clip",
+    "overflow-auto",
+}
+OVERFLOW_GUARD_VALUES = {"hidden", "clip", "auto", "scroll"}
+CLASS_SELECTOR_RE = re.compile(r"\.([a-zA-Z_-][a-zA-Z0-9_-]*)")
+EXPLICIT_ALT_ATTR_NAMES = {
+    "alt",
+    ":alt",
+    "v-bind:alt",
+    "[alt]",
+    "bind-alt",
+    "[attr.alt]",
+    "attr.alt",
+}
+CSS_TIMING_KEYWORDS = {
+    "ease",
+    "linear",
+    "ease-in",
+    "ease-out",
+    "ease-in-out",
+    "step-start",
+    "step-end",
+    "normal",
+    "allow-discrete",
+    "!important",
+}
+SAFE_BIN_OPS: dict[type[ast.operator], Any] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+SAFE_UNARY_OPS: dict[type[ast.unaryop], Any] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+@dataclass(frozen=True)
+class UiFinding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class UiCheckReport:
+    status: str
+    passed: bool | None
+    findings: list[UiFinding]
+    unknowns: list[UiFinding]
+
+
+@dataclass(frozen=True)
+class CssBlock:
+    selector: str
+    at_context: str
+    decls: list[tuple[int, str, str]]
+
+
+def load_locale_messages(lang: str, locales_dir: Path | None = None) -> dict[str, str]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / "locales")
+    target = base / f"{lang}.json"
+    if not target.is_file():
+        available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
+        raise FileNotFoundError(
+            f"Locale '{lang}' not found in {base}. Available: {available}"
+        )
+    data: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
+    return data["messages"]
+
+
+def strip_css_comments(text: str) -> str:
+    """Strip /* ... */ and // ... comments while preserving selector attribute strings."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str: str | None = None
+    while i < n:
+        ch = text[i]
+        if in_str is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_quoted_strings(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(" ")
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append(" ")
+                    i += 1
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _iter_css_blocks(
+    css_text: str,
+    base_line: int,
+    at_context: str = "",
+) -> list[CssBlock]:
+    cleaned = strip_css_comments(css_text)
+    blocks: list[CssBlock] = []
+    n = len(cleaned)
+    i = 0
+    line = base_line
+    selector_buf: list[str] = []
+
+    while i < n:
+        ch = cleaned[i]
+        if ch == "\n":
+            line += 1
+            selector_buf.append(ch)
+            i += 1
+            continue
+        if ch == "{":
+            selector = "".join(selector_buf).strip()
+            selector_buf = []
+            body_start_line = line
+            depth = 1
+            body_chars: list[str] = []
+            i += 1
+            while i < n and depth > 0:
+                c = cleaned[i]
+                if c == "\n":
+                    line += 1
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        i += 1
+                        break
+                body_chars.append(c)
+                i += 1
+            body_text = "".join(body_chars)
+            if "{" in body_text:
+                nested_ctx = f"{at_context} {selector}".strip()
+                blocks.extend(_iter_css_blocks(body_text, body_start_line, nested_ctx))
+            else:
+                decls: list[tuple[int, str, str]] = []
+                cur_line = body_start_line
+                decl_body = _strip_quoted_strings(body_text)
+                for chunk in decl_body.split(";"):
+                    chunk_stripped = chunk.strip()
+                    if ":" in chunk_stripped:
+                        prop, val = chunk_stripped.split(":", 1)
+                        offset = chunk[: chunk.find(chunk_stripped)].count("\n")
+                        decls.append((cur_line + offset, prop.strip().lower(), val.strip()))
+                    cur_line += chunk.count("\n")
+                blocks.append(CssBlock(selector=selector, at_context=at_context, decls=decls))
+            continue
+        if ch == "}":
+            selector_buf = []
+            i += 1
+            continue
+        selector_buf.append(ch)
+        i += 1
+    return blocks
+
+
+def _eval_ast_num(node: ast.AST) -> float:
+    if isinstance(node, ast.Expression):
+        return _eval_ast_num(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in SAFE_UNARY_OPS:
+        return float(SAFE_UNARY_OPS[type(node.op)](_eval_ast_num(node.operand)))
+    if isinstance(node, ast.BinOp) and type(node.op) in SAFE_BIN_OPS:
+        right = _eval_ast_num(node.right)
+        if isinstance(node.op, ast.Div) and right == 0:
+            raise ZeroDivisionError
+        return float(SAFE_BIN_OPS[type(node.op)](_eval_ast_num(node.left), right))
+    raise ValueError("Unsupported AST node")
+
+
+def _eval_const_expr(raw: str, unit_mode: str) -> float | None:
+    """Evaluate constant CSS numeric/calc() expressions; dynamic values return None."""
+    cleaned = raw.strip().lower().replace("!important", "").strip()
+    if not cleaned or "var(" in cleaned:
+        return None
+    expr = re.sub(r"\bcalc\s*\(", "(", cleaned)
+    if unit_mode == "px":
+        if re.search(r"(?:\d|\.)(?:%|rem|em|vw|vh|vmin|vmax|ch|ex|svh|dvh)\b", expr):
+            return None
+        if "px" not in expr:
+            return None
+        expr = re.sub(r"(\d+(?:\.\d+)?|\.\d+)px\b", r"\1", expr)
+    elif unit_mode == "scale":
+        if re.search(r"(?:\d|\.)(?:px|rem|em|vw|vh|ch)\b", expr):
+            return None
+        expr = re.sub(r"(\d+(?:\.\d+)?|\.\d+)%", r"(\1/100.0)", expr)
+    else:
+        return None
+    if not re.fullmatch(r"[\d.\s+\-*/()]+", expr):
+        return None
+    try:
+        tree = ast.parse(expr, mode="eval")
+        return _eval_ast_num(tree)
+    except (SyntaxError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _is_zero_scale_value(raw: str) -> bool:
+    cleaned = raw.strip().lower().replace("!important", "").strip()
+    if not cleaned:
+        return False
+    parts = [p.strip() for p in _split_top_level_commas(cleaned) if p.strip()]
+    if len(parts) == 1 and " " in parts[0] and "calc" not in parts[0]:
+        parts = parts[0].split()
+    for part in parts:
+        val = _eval_const_expr(part, "scale")
+        if val is not None and abs(val) < 1e-9:
+            return True
+    return False
+
+
+def _has_unresolved_calc(raw: str, unit_mode: str) -> bool:
+    cleaned = raw.strip().lower()
+    if "calc(" not in cleaned:
+        return False
+    return _eval_const_expr(cleaned, unit_mode) is None
+
+
+def _has_dynamic_or_unresolved_scale(raw: str) -> bool:
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return False
+    if "var(" in cleaned:
+        return True
+    return _has_unresolved_calc(cleaned, "scale")
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return parts
+
+
+def _has_css_overflow_guard(decl_map: dict[str, str]) -> bool:
+    if "overflow-x" in decl_map:
+        toks = [t for t in decl_map["overflow-x"].replace("!important", "").split() if t]
+        return bool(toks) and toks[0] in OVERFLOW_GUARD_VALUES
+    if "overflow" in decl_map:
+        toks = [t for t in decl_map["overflow"].replace("!important", "").split() if t]
+        return bool(toks) and toks[0] in OVERFLOW_GUARD_VALUES
+    return False
+
+
+def _collect_scroll_wrapper_classes(blocks: list[CssBlock]) -> set[str]:
+    wrappers: set[str] = set()
+    for block in blocks:
+        decl_map = {prop: val.lower() for _, prop, val in block.decls}
+        if _has_css_overflow_guard(decl_map):
+            for cls in CLASS_SELECTOR_RE.findall(block.selector):
+                wrappers.add(cls)
+    return wrappers
+
+
+def _selector_has_scroll_ancestor(selector: str, scroll_wrappers: set[str]) -> bool:
+    for part in selector.split(","):
+        segments = [seg.strip() for seg in re.split(r"[\s>+~]+", part.strip()) if seg.strip()]
+        if len(segments) >= 2:
+            for ancestor in segments[:-1]:
+                if any(cls in scroll_wrappers for cls in CLASS_SELECTOR_RE.findall(ancestor)):
+                    return True
+    return False
+
+
+def _split_tw_variants(token: str) -> tuple[list[str], str]:
+    """Split a Tailwind token on ':' outside '[...]' brackets."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in token:
+        if ch == "[":
+            depth += 1
+            buf.append(ch)
+        elif ch == "]":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ":" and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    parts.append("".join(buf))
+    return parts[:-1], parts[-1].strip("!")
+
+
+def _first_duration_ms(raw: str) -> float | None:
+    match = CSS_DURATION_RE.search(raw)
+    if match:
+        val = float(match.group(1))
+        return val if match.group(2).lower() == "ms" else val * 1000.0
+    if re.search(r"(?:^|\s)0(?:\s|!important|,|$)", raw):
+        return 0.0
+    return None
+
+
+def _parse_css_duration_or_default(raw: str) -> float | None:
+    """Parse CSS transition-duration; omitted duration defaults to 0.0ms per CSS spec."""
+    cleaned = raw.strip().lower().replace("!important", "").strip()
+    if not cleaned:
+        return 0.0
+    if "var(" in cleaned:
+        return None
+    dur = _first_duration_ms(cleaned)
+    return 0.0 if dur is None else dur
+
+
+def _parse_css_transition_part(part_lower: str) -> tuple[str, float | None]:
+    """Normalize one CSS transition shorthand part to (property_name, duration_ms)."""
+    cleaned = part_lower.replace("!important", "").strip()
+    if not cleaned:
+        return "none", 0.0
+    first_dur = _first_duration_ms(cleaned)
+    dur_ms = None if ("var(" in cleaned and first_dur is None) else (first_dur or 0.0)
+    prop_name = "all"
+    for tok in cleaned.split():
+        if tok == "none":
+            return "none", 0.0
+        if tok.startswith("var("):
+            prop_name = tok
+            break
+        if tok in CSS_TIMING_KEYWORDS or "(" in tok:
+            continue
+        if CSS_DURATION_RE.fullmatch(tok) or tok == "0":
+            continue
+        prop_name = tok
+        break
+    return prop_name, dur_ms
+
+
+def _tw_has_zero_duration(tokens: list[str]) -> bool:
+    for tok in tokens:
+        _variants, base_tok = _split_tw_variants(tok)
+        if base_tok == "duration-0":
+            return True
+        m = TW_DURATION_ARB_RE.match(base_tok)
+        if m:
+            dur = _first_duration_ms(m.group(1))
+            if dur is not None and dur <= 1.0:
+                return True
+    return False
+
+
+def _check_css_text(
+    css_text: str,
+    rel_file: str,
+    base_line: int,
+    messages: dict[str, str],
+    wrapped_classes: set[str] | None = None,
+    extra_scroll_wrappers: set[str] | None = None,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    blocks = _iter_css_blocks(css_text, base_line)
+    scroll_wrappers = _collect_scroll_wrapper_classes(blocks) | (extra_scroll_wrappers or set())
+    wrapped = wrapped_classes or set()
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+
+    for block in blocks:
+        selector = block.selector
+        decl_map = {prop: val.lower() for _, prop, val in block.decls}
+        raw_durs = decl_map.get("transition-duration", "")
+        dur_list = [d.strip() for d in _split_top_level_commas(raw_durs) if d.strip()]
+
+        for line_no, prop, val in block.decls:
+            val_lower = val.lower()
+
+            if prop == "transition-property":
+                props = [p.strip() for p in _split_top_level_commas(val_lower) if p.strip()]
+                for idx, p_name in enumerate(props):
+                    if REDUCED_MOTION_RE.search(block.at_context) or p_name == "none":
+                        continue
+                    paired_dur = dur_list[idx % len(dur_list)] if dur_list else ""
+                    dur_ms = _parse_css_duration_or_default(paired_dur)
+                    if "var(" in p_name:
+                        if dur_ms is None or dur_ms > 1.0:
+                            unknowns.append(
+                                UiFinding(
+                                    "UI_REFLOW_ANIMATION",
+                                    "unknown",
+                                    rel_file,
+                                    line_no,
+                                    messages["UI_REFLOW_ANIMATION"],
+                                    f"{prop}: {p_name}",
+                                )
+                            )
+                        continue
+                    if dur_ms is None:
+                        if p_name == "all" or p_name in REFLOW_PROPS:
+                            rule_id = (
+                                "UI_TRANSITION_ALL" if p_name == "all" else "UI_REFLOW_ANIMATION"
+                            )
+                            unknowns.append(
+                                UiFinding(
+                                    rule_id,
+                                    "unknown",
+                                    rel_file,
+                                    line_no,
+                                    messages[rule_id],
+                                    f"{prop}: {p_name} (dynamic duration)",
+                                )
+                            )
+                        continue
+                    if dur_ms <= 1.0:
+                        continue
+                    if p_name == "all":
+                        findings.append(
+                            UiFinding(
+                                "UI_TRANSITION_ALL",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_TRANSITION_ALL"],
+                                f"{prop}: {p_name}",
+                            )
+                        )
+                    elif p_name in REFLOW_PROPS:
+                        findings.append(
+                            UiFinding(
+                                "UI_REFLOW_ANIMATION",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_REFLOW_ANIMATION"],
+                                f"{prop}: {p_name}",
+                            )
+                        )
+            elif prop == "transition":
+                for raw_part in _split_top_level_commas(val_lower):
+                    part = raw_part.strip()
+                    if not part or REDUCED_MOTION_RE.search(block.at_context):
+                        continue
+                    p_name, dur_ms = _parse_css_transition_part(part)
+                    if p_name == "none":
+                        continue
+                    if "var(" in p_name:
+                        if dur_ms is None or dur_ms > 1.0:
+                            unknowns.append(
+                                UiFinding(
+                                    "UI_REFLOW_ANIMATION",
+                                    "unknown",
+                                    rel_file,
+                                    line_no,
+                                    messages["UI_REFLOW_ANIMATION"],
+                                    f"{prop}: {part}",
+                                )
+                            )
+                        continue
+                    if dur_ms is None:
+                        if p_name == "all" or p_name in REFLOW_PROPS:
+                            rule_id = (
+                                "UI_TRANSITION_ALL" if p_name == "all" else "UI_REFLOW_ANIMATION"
+                            )
+                            unknowns.append(
+                                UiFinding(
+                                    rule_id,
+                                    "unknown",
+                                    rel_file,
+                                    line_no,
+                                    messages[rule_id],
+                                    f"{prop}: {part}",
+                                )
+                            )
+                        continue
+                    if dur_ms <= 1.0:
+                        continue
+                    if p_name == "all":
+                        findings.append(
+                            UiFinding(
+                                "UI_TRANSITION_ALL",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_TRANSITION_ALL"],
+                                f"{prop}: {part}",
+                            )
+                        )
+                    elif p_name in REFLOW_PROPS:
+                        findings.append(
+                            UiFinding(
+                                "UI_REFLOW_ANIMATION",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_REFLOW_ANIMATION"],
+                                f"{prop}: {part}",
+                            )
+                        )
+
+            if prop == "transform":
+                for m in SCALE_FN_CSS_RE.finditer(val_lower):
+                    arg = m.group(1)
+                    if _is_zero_scale_value(arg):
+                        findings.append(
+                            UiFinding(
+                                "UI_SCALE_ZERO",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_SCALE_ZERO"],
+                                f"{prop}: {val}",
+                            )
+                        )
+                        break
+                    if _has_dynamic_or_unresolved_scale(arg):
+                        unknowns.append(
+                            UiFinding(
+                                "UI_SCALE_ZERO",
+                                "unknown",
+                                rel_file,
+                                line_no,
+                                messages["UI_SCALE_ZERO"],
+                                f"{prop}: {val}",
+                            )
+                        )
+                        break
+            elif prop == "scale":
+                if _is_zero_scale_value(val_lower):
+                    findings.append(
+                        UiFinding(
+                            "UI_SCALE_ZERO",
+                            "error",
+                            rel_file,
+                            line_no,
+                            messages["UI_SCALE_ZERO"],
+                            f"{prop}: {val}",
+                        )
+                    )
+                elif _has_dynamic_or_unresolved_scale(val_lower):
+                    unknowns.append(
+                        UiFinding(
+                            "UI_SCALE_ZERO",
+                            "unknown",
+                            rel_file,
+                            line_no,
+                            messages["UI_SCALE_ZERO"],
+                            f"{prop}: {val}",
+                        )
+                    )
+
+            if prop == "white-space" and "nowrap" in val_lower:
+                sel_classes = CLASS_SELECTOR_RE.findall(selector)
+                guarded_by_markup = bool(sel_classes) and all(c in wrapped for c in sel_classes)
+                guarded_by_selector = _selector_has_scroll_ancestor(selector, scroll_wrappers)
+                if (
+                    not _has_css_overflow_guard(decl_map)
+                    and not guarded_by_markup
+                    and not guarded_by_selector
+                ):
+                    findings.append(
+                        UiFinding(
+                            "UI_UNSAFE_NOWRAP",
+                            "error",
+                            rel_file,
+                            line_no,
+                            messages["UI_UNSAFE_NOWRAP"],
+                            f"{selector} -> white-space: nowrap",
+                        )
+                    )
+    return findings, unknowns
+
+
+def _check_class_tokens(
+    tokens: list[str],
+    rel_file: str,
+    line_no: int,
+    messages: dict[str, str],
+    ancestor_has_overflow_guard: bool = False,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+    parsed = [_split_tw_variants(t) for t in tokens]
+    base_tokens = {base for _, base in parsed}
+    has_nowrap_guard = ancestor_has_overflow_guard or bool(base_tokens & OVERFLOW_GUARD_TW)
+    el_zero_duration = _tw_has_zero_duration(tokens)
+
+    for tok, (_variants, base_tok) in zip(tokens, parsed, strict=True):
+        if base_tok in ("transition-all", "transition-[all]"):
+            if not el_zero_duration:
+                findings.append(
+                    UiFinding(
+                        "UI_TRANSITION_ALL",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_TRANSITION_ALL"],
+                        tok,
+                    )
+                )
+        elif SCALE_TW_BASE_RE.match(base_tok):
+            sc_m = SCALE_TW_BASE_RE.match(base_tok)
+            if sc_m:
+                raw_scale = sc_m.group(2) or ""
+                if sc_m.group(1) == "0" or _is_zero_scale_value(raw_scale):
+                    findings.append(
+                        UiFinding(
+                            "UI_SCALE_ZERO",
+                            "error",
+                            rel_file,
+                            line_no,
+                            messages["UI_SCALE_ZERO"],
+                            tok,
+                        )
+                    )
+                elif _has_dynamic_or_unresolved_scale(raw_scale):
+                    unknowns.append(
+                        UiFinding(
+                            "UI_SCALE_ZERO",
+                            "unknown",
+                            rel_file,
+                            line_no,
+                            messages["UI_SCALE_ZERO"],
+                            tok,
+                        )
+                    )
+        elif base_tok == "whitespace-nowrap" and not has_nowrap_guard:
+            findings.append(
+                UiFinding(
+                    "UI_UNSAFE_NOWRAP",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages["UI_UNSAFE_NOWRAP"],
+                    tok,
+                )
+            )
+        else:
+            tr_match = TRANSITION_ARB_TW_RE.match(base_tok)
+            if tr_match:
+                if not el_zero_duration:
+                    raw_props = [p.strip().lower() for p in re.split(r"[,_]+", tr_match.group(1))]
+                    if any(p in REFLOW_PROPS for p in raw_props):
+                        findings.append(
+                            UiFinding(
+                                "UI_REFLOW_ANIMATION",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_REFLOW_ANIMATION"],
+                                tok,
+                            )
+                        )
+                continue
+            m = OFF_SCALE_TW_BASE_RE.match(base_tok)
+            if m:
+                raw_len = m.group(1)
+                px_val = _eval_const_expr(raw_len, "px")
+                if px_val is not None and abs(px_val % 4) > 1e-9:
+                    findings.append(
+                        UiFinding(
+                            "UI_OFF_SCALE_SPACING",
+                            "error",
+                            rel_file,
+                            line_no,
+                            messages["UI_OFF_SCALE_SPACING"],
+                            tok,
+                        )
+                    )
+                elif _has_unresolved_calc(raw_len, "px"):
+                    unknowns.append(
+                        UiFinding(
+                            "UI_OFF_SCALE_SPACING",
+                            "unknown",
+                            rel_file,
+                            line_no,
+                            messages["UI_OFF_SCALE_SPACING"],
+                            tok,
+                        )
+                    )
+    return findings, unknowns
+
+
+def _inline_style_has_overflow_guard(style_val: str | None) -> bool:
+    if not style_val:
+        return False
+    decls: dict[str, str] = {}
+    for chunk in style_val.split(";"):
+        if ":" in chunk:
+            k, v = chunk.split(":", 1)
+            decls[k.strip().lower()] = v.strip().lower()
+    return _has_css_overflow_guard(decls)
+
+
+VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
+class _TemplateCollector(HTMLParser):
+    def __init__(self, base_line: int, scroll_wrapper_classes: set[str] | None = None) -> None:
+        super().__init__(convert_charrefs=False)
+        self.base_line = base_line
+        self.scroll_wrapper_classes = scroll_wrapper_classes or set()
+        self.elements: list[tuple[str, dict[str, str | None], int, bool]] = []
+        self.style_blocks: list[tuple[int, str]] = []
+        self.class_wrap_states: dict[str, list[bool]] = {}
+        self._stack: list[tuple[str, bool]] = []
+        self._in_style = False
+        self._style_start = 1
+        self._style_chunks: list[str] = []
+
+    def _element_is_scroll_wrapper(self, attrs: dict[str, str | None]) -> bool:
+        cls_tokens = {t.split(":")[-1].strip("!") for t in (attrs.get("class") or "").split()}
+        if cls_tokens & OVERFLOW_GUARD_TW:
+            return True
+        if cls_tokens & self.scroll_wrapper_classes:
+            return True
+        return _inline_style_has_overflow_guard(attrs.get("style"))
+
+    def _record_element(
+        self,
+        tag_lower: str,
+        attr_map: dict[str, str | None],
+        line_no: int,
+    ) -> bool:
+        ancestor_guarded = any(guarded for _, guarded in self._stack)
+        self.elements.append((tag_lower, attr_map, line_no, ancestor_guarded))
+        for cls in (attr_map.get("class") or "").split():
+            self.class_wrap_states.setdefault(cls, []).append(ancestor_guarded)
+        return self._element_is_scroll_wrapper(attr_map)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        line_no = self.base_line + self.getpos()[0] - 1
+        tag_lower = tag.lower()
+        attr_map = {k.lower(): v for k, v in attrs}
+        is_wrapper = self._record_element(tag_lower, attr_map, line_no)
+        if tag_lower not in VOID_TAGS:
+            self._stack.append((tag_lower, is_wrapper))
+        if tag_lower == "style":
+            self._in_style = True
+            self._style_start = line_no
+            self._style_chunks = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        line_no = self.base_line + self.getpos()[0] - 1
+        self._record_element(tag.lower(), {k.lower(): v for k, v in attrs}, line_no)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_lower = tag.lower()
+        if tag_lower == "style" and self._in_style:
+            self.style_blocks.append((self._style_start, "".join(self._style_chunks)))
+            self._in_style = False
+            self._style_chunks = []
+        for idx in range(len(self._stack) - 1, -1, -1):
+            if self._stack[idx][0] == tag_lower:
+                del self._stack[idx:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self._style_chunks.append(data)
+
+
+
+CLICK_HANDLER_ATTRS = {"onclick", "@click", "v-on:click", "(click)"}
+ROLE_ATTRS = {"role", ":role", "v-bind:role", "[attr.role]"}
+TABINDEX_ATTRS = {"tabindex", ":tabindex", "v-bind:tabindex", "[tabindex]"}
+DANGER_HINT_RE = re.compile(r"\b(?:danger|destructive|delete|remove|revoke|purge|destroy)\b", re.IGNORECASE)
+
+
+def _check_interaction_attrs(
+    tag: str,
+    attrs: dict[str, str | None],
+    rel_file: str,
+    line_no: int,
+    messages: dict[str, str],
+    has_spread: bool = False,
+) -> list[UiFinding]:
+    out: list[UiFinding] = []
+    keys = set(attrs.keys())
+    if tag in ("div", "span") and not has_spread and "v-bind" not in keys:
+        has_click = any(k in CLICK_HANDLER_ATTRS or k.startswith("@click.") for k in keys)
+        if has_click and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS)):
+            out.append(
+                UiFinding(
+                    "UI_DIV_CLICK_NO_SEMANTICS",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages["UI_DIV_CLICK_NO_SEMANTICS"],
+                    f"<{tag} click>",
+                )
+            )
+    if tag == "button" and "autofocus" in keys:
+        hint_blob = " ".join(
+            str(attrs.get(k) or "")
+            for k in ("class", "classname", "id", "variant", "data-variant", "aria-label")
+        )
+        if DANGER_HINT_RE.search(hint_blob):
+            out.append(
+                UiFinding(
+                    "UI_DANGER_AUTOFOCUS",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages["UI_DANGER_AUTOFOCUS"],
+                    "<button autofocus danger>",
+                )
+            )
+    if tag in ("img", "iframe"):
+        loading_val = str(attrs.get("loading") or "").strip().lower()
+        prio_val = str(attrs.get("fetchpriority") or "").strip().lower()
+        if loading_val == "lazy" and prio_val == "high":
+            out.append(
+                UiFinding(
+                    "UI_LAZY_HIGH_PRIORITY_CONFLICT",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages["UI_LAZY_HIGH_PRIORITY_CONFLICT"],
+                    f"<{tag} loading=lazy fetchpriority=high>",
+                )
+            )
+    return out
+
+
+def _check_template_html(
+    html_text: str,
+    rel_file: str,
+    base_line: int,
+    messages: dict[str, str],
+    extra_scroll_wrappers: set[str] | None = None,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    pre = _TemplateCollector(base_line=base_line)
+    pre.feed(html_text)
+    local_wrappers = set(extra_scroll_wrappers or set())
+    for style_line, css_body in pre.style_blocks:
+        local_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(css_body, style_line))
+
+    collector = _TemplateCollector(base_line=base_line, scroll_wrapper_classes=local_wrappers)
+    collector.feed(html_text)
+    wrapped_classes = {
+        cls for cls, states in collector.class_wrap_states.items() if states and all(states)
+    }
+
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+    for tag, attrs, line_no, ancestor_guarded in collector.elements:
+        findings.extend(_check_interaction_attrs(tag, attrs, rel_file, line_no, messages))
+        if tag == "img" and not (set(attrs.keys()) & EXPLICIT_ALT_ATTR_NAMES):
+            if "v-bind" in attrs:
+                unknowns.append(
+                    UiFinding(
+                        "UI_IMG_MISSING_ALT",
+                        "unknown",
+                        rel_file,
+                        line_no,
+                        messages["UI_IMG_MISSING_ALT"],
+                        "<img v-bind>",
+                    )
+                )
+            else:
+                findings.append(
+                    UiFinding(
+                        "UI_IMG_MISSING_ALT",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_IMG_MISSING_ALT"],
+                        "<img>",
+                    )
+                )
+        class_val = attrs.get("class")
+        if class_val:
+            f_tok, u_tok = _check_class_tokens(
+                class_val.split(),
+                rel_file,
+                line_no,
+                messages,
+                ancestor_has_overflow_guard=ancestor_guarded,
+            )
+            findings.extend(f_tok)
+            unknowns.extend(u_tok)
+        inline_style = attrs.get("style")
+        if inline_style:
+            inline_wrapped = {"__inline__"} if ancestor_guarded else set()
+            f_css, u_css = _check_css_text(
+                f".__inline__ {{ {inline_style} }}",
+                rel_file,
+                line_no,
+                messages,
+                wrapped_classes=inline_wrapped,
+            )
+            findings.extend(f_css)
+            unknowns.extend(u_css)
+    for style_line, css_body in collector.style_blocks:
+        f_css, u_css = _check_css_text(
+            css_body,
+            rel_file,
+            style_line,
+            messages,
+            wrapped_classes=wrapped_classes,
+            extra_scroll_wrappers=local_wrappers,
+        )
+        findings.extend(f_css)
+        unknowns.extend(u_css)
+    return findings, unknowns
+
+
+def _strip_js_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str: str | None = None
+    while i < n:
+        ch = text[i]
+        if in_str is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_jsx_tags(
+    jsx_text: str,
+) -> list[tuple[str, dict[str, str | None], int, bool, bool, bool]]:
+    cleaned = _strip_js_comments(jsx_text)
+    tags: list[tuple[str, dict[str, str | None], int, bool, bool, bool]] = []
+    n = len(cleaned)
+    i = 0
+    line = 1
+    in_str: str | None = None
+
+    while i < n:
+        ch = cleaned[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if in_str is not None:
+            if ch == "\\" and i + 1 < n:
+                if cleaned[i + 1] == "\n":
+                    line += 1
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            i += 1
+            continue
+        if ch == "<" and i + 1 < n and cleaned[i + 1] == "/":
+            j = i + 2
+            while j < n and (cleaned[j].isalnum() or cleaned[j] in ("_", "-", ".", ":")):
+                j += 1
+            close_name = cleaned[i + 2 : j].lower()
+            end_gt = cleaned.find(">", j)
+            if close_name and end_gt != -1:
+                tags.append((close_name, {}, line, True, False, False))
+                i = end_gt + 1
+                continue
+        if ch == "<" and i + 1 < n and (cleaned[i + 1].isalpha() or cleaned[i + 1] == "_"):
+            prev = cleaned[i - 1] if i > 0 else " "
+            if prev.isalnum() or prev in ("_", "$", ")"):
+                i += 1
+                continue
+            tag_line = line
+            j = i + 1
+            while j < n and (cleaned[j].isalnum() or cleaned[j] in ("_", "-", ".", ":")):
+                j += 1
+            tag_name = cleaned[i + 1 : j]
+            attrs: dict[str, str | None] = {}
+            brace_depth = 0
+            self_closing = False
+            has_spread = False
+            k = j
+            while k < n:
+                c = cleaned[k]
+                if c == "\n":
+                    line += 1
+                    k += 1
+                    continue
+                if c == "{":
+                    if brace_depth == 0:
+                        probe = cleaned[k + 1 :].lstrip()
+                        if probe.startswith("..."):
+                            has_spread = True
+                    brace_depth += 1
+                    k += 1
+                    continue
+                if c == "}":
+                    brace_depth = max(0, brace_depth - 1)
+                    k += 1
+                    continue
+                if brace_depth == 0:
+                    if c == ">":
+                        k += 1
+                        break
+                    if c == "/" and k + 1 < n and cleaned[k + 1] == ">":
+                        self_closing = True
+                        k += 2
+                        break
+                    if c.isalpha() or c in ("_", "-"):
+                        a_start = k
+                        while k < n and (cleaned[k].isalnum() or cleaned[k] in ("_", "-", ":")):
+                            k += 1
+                        attr_name = cleaned[a_start:k].lower()
+                        while k < n and cleaned[k] in " \t":
+                            k += 1
+                        if k < n and cleaned[k] == "=":
+                            k += 1
+                            while k < n and cleaned[k] in " \t":
+                                k += 1
+                            if k < n and cleaned[k] in ("'", '"'):
+                                q = cleaned[k]
+                                k += 1
+                                v_start = k
+                                while k < n and cleaned[k] != q:
+                                    if cleaned[k] == "\n":
+                                        line += 1
+                                    k += 1
+                                attrs[attr_name] = cleaned[v_start:k]
+                                k += 1
+                                continue
+                            if k < n and cleaned[k] == "{":
+                                attrs[attr_name] = "{expr}"
+                                continue
+                        else:
+                            attrs[attr_name] = ""
+                            continue
+                k += 1
+            tags.append((tag_name.lower(), attrs, tag_line, False, self_closing, has_spread))
+            i = k
+            continue
+        i += 1
+    return tags
+
+
+def _check_jsx_file(
+    text: str,
+    rel_file: str,
+    messages: dict[str, str],
+    extra_scroll_wrappers: set[str] | None = None,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+    wrappers = extra_scroll_wrappers or set()
+    stack: list[tuple[str, bool]] = []
+    for tag, attrs, line_no, is_close, self_closing, has_spread in _extract_jsx_tags(text):
+        if is_close:
+            for idx in range(len(stack) - 1, -1, -1):
+                if stack[idx][0] == tag:
+                    del stack[idx:]
+                    break
+            continue
+        ancestor_guarded = any(g for _, g in stack)
+        findings.extend(_check_interaction_attrs(tag, attrs, rel_file, line_no, messages, has_spread=has_spread))
+        if tag == "img" and "alt" not in attrs:
+            if has_spread:
+                unknowns.append(
+                    UiFinding(
+                        "UI_IMG_MISSING_ALT",
+                        "unknown",
+                        rel_file,
+                        line_no,
+                        messages["UI_IMG_MISSING_ALT"],
+                        "<img {...spread}>",
+                    )
+                )
+            else:
+                findings.append(
+                    UiFinding(
+                        "UI_IMG_MISSING_ALT",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_IMG_MISSING_ALT"],
+                        "<img>",
+                    )
+                )
+        class_val = attrs.get("classname") or attrs.get("class")
+        tokens = class_val.split() if class_val and class_val != "{expr}" else []
+        if tokens:
+            f_tok, u_tok = _check_class_tokens(
+                tokens,
+                rel_file,
+                line_no,
+                messages,
+                ancestor_has_overflow_guard=ancestor_guarded,
+            )
+            findings.extend(f_tok)
+            unknowns.extend(u_tok)
+        base_toks = {t.split(":")[-1].strip("!") for t in tokens}
+        is_wrapper = bool(base_toks & (OVERFLOW_GUARD_TW | wrappers))
+        if not self_closing and tag not in VOID_TAGS:
+            stack.append((tag, is_wrapper))
+    return findings, unknowns
+
+
+def _check_vue_file(
+    text: str,
+    rel_file: str,
+    messages: dict[str, str],
+    extra_scroll_wrappers: set[str] | None = None,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+    local_wrappers = set(extra_scroll_wrappers or set())
+    style_blocks: list[tuple[int, str]] = []
+    for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
+        base_line = text[: m.start(1)].count("\n") + 1
+        body = m.group(1)
+        style_blocks.append((base_line, body))
+        local_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(body, base_line))
+
+    class_wrap_states: dict[str, list[bool]] = {}
+    for m in re.finditer(r"<template\b[^>]*>(.*?)</template>", text, re.DOTALL | re.IGNORECASE):
+        base_line = text[: m.start(1)].count("\n") + 1
+        tpl = m.group(1)
+        col = _TemplateCollector(base_line=base_line, scroll_wrapper_classes=local_wrappers)
+        col.feed(tpl)
+        for cls, states in col.class_wrap_states.items():
+            class_wrap_states.setdefault(cls, []).extend(states)
+        f_tpl, u_tpl = _check_template_html(tpl, rel_file, base_line, messages, local_wrappers)
+        findings.extend(f_tpl)
+        unknowns.extend(u_tpl)
+
+    wrapped_classes = {
+        cls for cls, states in class_wrap_states.items() if states and all(states)
+    }
+    for base_line, body in style_blocks:
+        f_css, u_css = _check_css_text(
+            body,
+            rel_file,
+            base_line,
+            messages,
+            wrapped_classes=wrapped_classes,
+            extra_scroll_wrappers=local_wrappers,
+        )
+        findings.extend(f_css)
+        unknowns.extend(u_css)
+    return findings, unknowns
+
+
+def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
+    scroll_wrappers: set[str] = set()
+    for p in files:
+        suffix = p.suffix.lower()
+        text = p.read_text(encoding="utf-8")
+        if suffix in (".css", ".scss"):
+            scroll_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(text, 1))
+        elif suffix in (".html", ".htm"):
+            col = _TemplateCollector(base_line=1)
+            col.feed(text)
+            for s_line, body in col.style_blocks:
+                scroll_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(body, s_line))
+        elif suffix == ".vue":
+            for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
+                scroll_wrappers |= _collect_scroll_wrapper_classes(
+                    _iter_css_blocks(m.group(1), 1)
+                )
+
+    class_wrap_states: dict[str, list[bool]] = {}
+    for p in files:
+        suffix = p.suffix.lower()
+        text = p.read_text(encoding="utf-8")
+        if suffix in (".html", ".htm"):
+            col = _TemplateCollector(base_line=1, scroll_wrapper_classes=scroll_wrappers)
+            col.feed(text)
+            for cls, states in col.class_wrap_states.items():
+                class_wrap_states.setdefault(cls, []).extend(states)
+        elif suffix == ".vue":
+            for m in re.finditer(
+                r"<template\b[^>]*>(.*?)</template>",
+                text,
+                re.DOTALL | re.IGNORECASE,
+            ):
+                col = _TemplateCollector(base_line=1, scroll_wrapper_classes=scroll_wrappers)
+                col.feed(m.group(1))
+                for cls, states in col.class_wrap_states.items():
+                    class_wrap_states.setdefault(cls, []).extend(states)
+        elif suffix in (".tsx", ".jsx"):
+            stack: list[tuple[str, bool]] = []
+            for tag, attrs, _ln, is_close, self_closing, _spread in _extract_jsx_tags(text):
+                if is_close:
+                    for idx in range(len(stack) - 1, -1, -1):
+                        if stack[idx][0] == tag:
+                            del stack[idx:]
+                            break
+                    continue
+                anc = any(g for _, g in stack)
+                cls_val = attrs.get("classname") or attrs.get("class")
+                toks = cls_val.split() if cls_val and cls_val != "{expr}" else []
+                for c in toks:
+                    class_wrap_states.setdefault(c, []).append(anc)
+                base_toks = {t.split(":")[-1].strip("!") for t in toks}
+                is_w = bool(base_toks & (OVERFLOW_GUARD_TW | scroll_wrappers))
+                if not self_closing and tag not in VOID_TAGS:
+                    stack.append((tag, is_w))
+
+    wrapped = {cls for cls, states in class_wrap_states.items() if states and all(states)}
+    return scroll_wrappers, wrapped
+
+
+def _check_file_full(
+    file_path: Path,
+    rel_file: str,
+    messages: dict[str, str],
+    wrapped_classes: set[str] | None = None,
+    extra_scroll_wrappers: set[str] | None = None,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    suffix = file_path.suffix.lower()
+    text = file_path.read_text(encoding="utf-8")
+    if suffix in (".css", ".scss"):
+        return _check_css_text(
+            text,
+            rel_file,
+            1,
+            messages,
+            wrapped_classes=wrapped_classes,
+            extra_scroll_wrappers=extra_scroll_wrappers,
+        )
+    if suffix in (".html", ".htm"):
+        return _check_template_html(text, rel_file, 1, messages, extra_scroll_wrappers)
+    if suffix in (".tsx", ".jsx"):
+        return _check_jsx_file(text, rel_file, messages, extra_scroll_wrappers)
+    if suffix == ".vue":
+        return _check_vue_file(text, rel_file, messages, extra_scroll_wrappers)
+    return [], []
+
+
+def check_file(
+    file_path: Path,
+    rel_file: str,
+    messages: dict[str, str],
+    wrapped_classes: set[str] | None = None,
+    extra_scroll_wrappers: set[str] | None = None,
+) -> list[UiFinding]:
+    findings, _unknowns = _check_file_full(
+        file_path,
+        rel_file,
+        messages,
+        wrapped_classes=wrapped_classes,
+        extra_scroll_wrappers=extra_scroll_wrappers,
+    )
+    return findings
+
+
+def check_path_report(
+    target: Path,
+    lang: str = "zh-CN",
+    locales_dir: Path | None = None,
+) -> UiCheckReport:
+    target = target.resolve()
+    messages = load_locale_messages(lang, locales_dir=locales_dir)
+    if target.is_file():
+        siblings = [
+            p
+            for p in sorted(target.parent.iterdir())
+            if p.is_file() and p.suffix.lower() in UI_EXTENSIONS
+        ]
+        scroll_wrappers, wrapped_classes = _collect_dir_context(siblings)
+        findings, unknowns = _check_file_full(
+            target,
+            target.name,
+            messages,
+            wrapped_classes=wrapped_classes,
+            extra_scroll_wrappers=scroll_wrappers,
+        )
+    else:
+        ui_files = [
+            p
+            for p in sorted(target.rglob("*"))
+            if p.is_file()
+            and p.suffix.lower() in UI_EXTENSIONS
+            and not any(part in SKIP_DIRS for part in p.relative_to(target).parts)
+        ]
+        scroll_wrappers, wrapped_classes = _collect_dir_context(ui_files)
+        findings = []
+        unknowns = []
+        for path in ui_files:
+            rel_str = path.relative_to(target).as_posix()
+            f_file, u_file = _check_file_full(
+                path,
+                rel_str,
+                messages,
+                wrapped_classes=wrapped_classes,
+                extra_scroll_wrappers=scroll_wrappers,
+            )
+            findings.extend(f_file)
+            unknowns.extend(u_file)
+
+    if findings:
+        return UiCheckReport("FAIL", False, findings, unknowns)
+    if unknowns:
+        return UiCheckReport("UNKNOWN", None, findings, unknowns)
+    return UiCheckReport("PASS", True, findings, unknowns)
+
+
+def check_path(
+    target: Path,
+    lang: str = "zh-CN",
+    locales_dir: Path | None = None,
+) -> list[UiFinding]:
+    report = check_path_report(target, lang=lang, locales_dir=locales_dir)
+    return [*report.findings, *report.unknowns]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ui_gate",
+        description="Deterministic static UI quality gate (9 syntax-decidable invariants).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    check_p = sub.add_parser("check", help="Validate UI files (HTML, CSS, Tailwind, TSX, Vue).")
+    check_p.add_argument("target", help="File or directory to scan.")
+    check_p.add_argument(
+        "--lang",
+        default="zh-CN",
+        help="Locale pack name in locales/ (e.g. zh-CN, en).",
+    )
+    check_p.add_argument(
+        "--format",
+        choices=["text", "json"],
+        default="text",
+        help="Output format.",
+    )
+    check_p.add_argument(
+        "--strict-unknown",
+        action="store_true",
+        help="Exit 1 when statically undecidable items (UNKNOWN) are present.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    target = Path(args.target)
+    if not target.exists():
+        print(f"[ERROR] Target not found: {target}", file=sys.stderr)
+        return 2
+
+    report = check_path_report(target, lang=args.lang)
+    passed: bool | None = (
+        False
+        if report.findings or (args.strict_unknown and report.unknowns)
+        else report.passed
+    )
+    payload = {
+        "status": report.status,
+        "passed": passed,
+        "count": len(report.findings),
+        "unknown_count": len(report.unknowns),
+        "findings": [asdict(f) for f in report.findings],
+        "unknowns": [asdict(u) for u in report.unknowns],
+    }
+    if args.format == "json":
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        if report.status == "PASS":
+            print(f"[PASS] ui gate clean ({args.lang})")
+        else:
+            for f in report.findings:
+                print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+            for u in report.unknowns:
+                print(f"[UNKNOWN] {u.rule_id} {u.file}:{u.line} - {u.message} ({u.detail})")
+            if report.findings:
+                print(
+                    f"Total findings: {len(report.findings)} (unknowns: {len(report.unknowns)})"
+                    if report.unknowns
+                    else f"Total findings: {len(report.findings)}"
+                )
+            else:
+                print(
+                    f"[UNKNOWN] ui gate requires L3b/L3c verification "
+                    f"({len(report.unknowns)} unknown, 0 findings, {args.lang})"
+                )
+    return 1 if (report.findings or (args.strict_unknown and report.unknowns)) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

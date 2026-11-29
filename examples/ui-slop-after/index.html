@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>After — Operate Mode Telemetry Workspace</title>
+  <style>
+    :root {
+      --bg-canvas: #f8fafc;
+      --bg-surface: #ffffff;
+      --border-subtle: #e2e8f0;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --accent: #1d4ed8;
+      --accent-fg: #ffffff;
+    }
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+    }
+    .shell {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 24px 16px;
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+    .btn-primary {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 8px 16px;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), opacity 140ms ease-out;
+    }
+    .btn-primary:active {
+      transform: scale(0.97);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-primary:hover {
+        opacity: 0.92;
+      }
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+      margin-top: 24px;
+    }
+    @media (min-width: 768px) {
+      .grid {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+      }
+    }
+    .panel {
+      min-width: 0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .kpi-label {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    .kpi-value {
+      margin: 8px 0 0;
+      font-size: 32px;
+      font-weight: 600;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+    }
+    .url-box {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      font-size: 13px;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+    }
+    .preview-img {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-top: 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border-subtle);
+      object-fit: contain;
+    }
+    .popover-enter {
+      transform: scale(0.95);
+      opacity: 0;
+      transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), opacity 180ms ease-out;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .btn-primary,
+      .popover-enter {
+        transition: none;
+        transform: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div>
+        <h1>请求吞吐与告警回调状态</h1>
+        <p class="subtitle">Operate 模式：低噪中性表面、等宽数字防抖动、长文本与长链接自动换行。</p>
+      </div>
+      <button class="btn-primary" type="button" id="refreshBtn">刷新指标</button>
+    </header>
+
+    <main class="grid">
+      <section class="panel">
+        <p class="kpi-label">实时每秒请求数（QPS）</p>
+        <p class="kpi-value" data-counter="true" id="qps">12,847</p>
+        <p class="url-box">
+          告警回调地址：https://ops.internal.example.com/webhooks/v2/incident/20261128/very-long-unbroken-identifier-without-spaces-that-wraps-cleanly-on-mobile-viewports
+        </p>
+      </section>
+
+      <aside class="panel">
+        <p class="kpi-label">近 7 日延迟分布示意图</p>
+        <img
+          class="preview-img"
+          width="320"
+          height="160"
+          alt="近 7 日 P95 延迟趋势折线图，整体维持在 42ms 至 58ms 区间"
+          src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='320' height='160' viewBox='0 0 320 160'><rect width='320' height='160' fill='%23f8fafc'/><polyline fill='none' stroke='%231d4ed8' stroke-width='3' points='16,120 68,104 120,110 172,84 224,92 276,68 304,74'/></svg>"
+        >
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const qpsEl = document.getElementById("qps");
+    const refreshBtn = document.getElementById("refreshBtn");
+    let current = 12847;
+    refreshBtn.addEventListener("click", () => {
+      current += 13;
+      qpsEl.textContent = current.toLocaleString("en-US");
+    });
+  </script>
+</body>
+</html>
