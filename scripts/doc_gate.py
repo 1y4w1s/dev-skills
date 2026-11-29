@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -307,6 +308,65 @@ def _is_negated_placeholder_mention(text: str, match: re.Match[str]) -> bool:
     return bool(NEGATED_PLACEHOLDER_PREFIX_RE.search(text[: match.start()]))
 
 
+def _git_tracked_files(repo_root: Path) -> set[str]:
+    proc = subprocess.run(
+        ["git", "ls-files"],
+        cwd=repo_root,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return set()
+    return {normalize_rel_path(line.strip()) for line in proc.stdout.splitlines() if line.strip()}
+
+
+def _git_ignored_paths(repo_root: Path, candidates: set[str]) -> set[str]:
+    if not candidates:
+        return set()
+    proc = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--", *sorted(candidates)],
+        cwd=repo_root,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode not in (0, 1):
+        return set()
+    return {normalize_rel_path(line.strip()) for line in proc.stdout.splitlines() if line.strip()}
+
+
+def _is_link_valid(
+    repo_root: Path,
+    resolved: Path,
+    *,
+    tracked_only: bool,
+    tracked_files: set[str],
+    ignore_link_prefixes: list[str],
+    ignored_cache: dict[str, bool],
+) -> bool:
+    try:
+        target_rel = normalize_rel_path(resolved.relative_to(repo_root).as_posix())
+    except ValueError:
+        # Link points outside repository root.
+        return True if tracked_only else resolved.exists()
+    if any(
+        target_rel == pref or target_rel.startswith(pref + "/")
+        for pref in ignore_link_prefixes
+    ):
+        return True
+    if not tracked_only:
+        return resolved.exists()
+    if target_rel in tracked_files or any(t.startswith(target_rel + "/") for t in tracked_files):
+        return True
+    if target_rel not in ignored_cache:
+        ignored = _git_ignored_paths(repo_root, {target_rel})
+        ignored_cache[target_rel] = target_rel in ignored
+    return ignored_cache[target_rel]
+
+
 def check_repo(
     repo_root: Path,
     docs_dir: str = "docs",
@@ -315,6 +375,8 @@ def check_repo(
     locales_dir: Path | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
     frontmatter_mode: str = "strict",
+    tracked_only: bool = False,
+    ignore_link_prefixes: list[str] | tuple[str, ...] = (),
 ) -> list[Finding]:
     repo_root = repo_root.resolve()
     docs_root = repo_root / docs_dir
@@ -324,6 +386,11 @@ def check_repo(
     exclude_prefixes = [
         normalize_rel_path(p).rstrip("/") for p in exclude_paths if p and p.strip()
     ]
+    norm_ignore_links = [
+        normalize_rel_path(p).rstrip("/") for p in ignore_link_prefixes if p and p.strip()
+    ]
+    tracked_files = _git_tracked_files(repo_root) if tracked_only else set()
+    ignored_cache: dict[str, bool] = {}
 
     index_path = _resolve_index_path(docs_root)
     index_resolved = index_path.resolve() if index_path is not None else None
@@ -357,7 +424,14 @@ def check_repo(
             strip_code_fences(index_lines)
         ):
             resolved = _resolve_link_target(index_path.parent, link_target)
-            if resolved.exists():
+            if _is_link_valid(
+                repo_root,
+                resolved,
+                tracked_only=tracked_only,
+                tracked_files=tracked_files,
+                ignore_link_prefixes=norm_ignore_links,
+                ignored_cache=ignored_cache,
+            ):
                 if not is_image:
                     indexed_targets.add(resolved)
             else:
@@ -388,6 +462,8 @@ def check_repo(
             continue
         rel_to_repo = md_path.relative_to(repo_root)
         rel_str = rel_to_repo.as_posix()
+        if tracked_only and rel_str not in tracked_files:
+            continue
         rel_to_docs = md_path.relative_to(docs_root).as_posix()
         if _is_excluded(rel_to_docs, rel_str, exclude_prefixes):
             continue
@@ -404,7 +480,14 @@ def check_repo(
 
         for line_no, link_target, _is_image in extract_relative_links(visible_lines):
             resolved = _resolve_link_target(md_path.parent, link_target)
-            if not resolved.exists():
+            if not _is_link_valid(
+                repo_root,
+                resolved,
+                tracked_only=tracked_only,
+                tracked_files=tracked_files,
+                ignore_link_prefixes=norm_ignore_links,
+                ignored_cache=ignored_cache,
+            ):
                 findings.append(
                     Finding(
                         "BROKEN_LINK",
@@ -640,6 +723,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Frontmatter mode: strict (YAML), compat (accept '> updated YYYY-MM-DD'), off.",
     )
     check_p.add_argument(
+        "--tracked-only",
+        action="store_true",
+        help="Validate docs and links strictly against git ls-files for CI parity.",
+    )
+    check_p.add_argument(
+        "--ignore-link-prefix",
+        action="append",
+        default=[],
+        help="Repeatable repo-relative path prefix (e.g. tmp, research) skipped in link checks.",
+    )
+    check_p.add_argument(
         "--format",
         choices=["text", "json"],
         default="text",
@@ -683,6 +777,8 @@ def main(argv: list[str] | None = None) -> int:
             max_index_lines=args.max_index_lines,
             exclude_paths=args.exclude,
             frontmatter_mode=args.frontmatter_mode,
+            tracked_only=args.tracked_only,
+            ignore_link_prefixes=args.ignore_link_prefix,
         )
         payload = {
             "passed": len(findings) == 0,

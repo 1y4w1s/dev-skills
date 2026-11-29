@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -302,6 +303,65 @@ class TestDocGate(unittest.TestCase):
                 [f.rule_id for f in doc_gate.check_repo(repo, lang="zh-CN")],
                 ["PLACEHOLDER_LEFT"],
             )
+
+    def test_tracked_only_catches_untracked_link_and_respects_gitignore_and_prefixes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / ".gitignore").write_text("docs/local_note.md\n", encoding="utf-8")
+            (repo / "docs" / "local_note.md").write_text("# Local\n", encoding="utf-8")
+            (repo / "research").mkdir()
+            (repo / "research" / "scratch.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "untracked.py").write_text("y = 2\n", encoding="utf-8")
+            overview = repo / "docs" / "architecture" / "overview.md"
+            overview.write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src/app.py]\n---\n\n"
+                "# Overview\n\n"
+                "- [Local](../local_note.md)\n"
+                "- [Research](../../research/scratch.py)\n"
+                "- [Untracked](../../untracked.py)\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "add",
+                    ".gitignore",
+                    "docs/INDEX.md",
+                    "docs/architecture/overview.md",
+                    "src/app.py",
+                ],
+                cwd=repo,
+                check=True,
+            )
+
+            # Default mode checks disk -> all 3 link targets exist -> 0 BROKEN_LINK.
+            default_broken = [
+                f for f in doc_gate.check_repo(repo, lang="zh-CN") if f.rule_id == "BROKEN_LINK"
+            ]
+            self.assertEqual(default_broken, [])
+
+            # --tracked-only catches untracked files while honoring .gitignore.
+            tracked_details = {
+                f.detail
+                for f in doc_gate.check_repo(repo, lang="zh-CN", tracked_only=True)
+                if f.rule_id == "BROKEN_LINK"
+            }
+            self.assertEqual(tracked_details, {"../../research/scratch.py", "../../untracked.py"})
+
+            # --ignore-link-prefix skips research/ while still flagging untracked.py.
+            filtered_details = {
+                f.detail
+                for f in doc_gate.check_repo(
+                    repo,
+                    lang="zh-CN",
+                    tracked_only=True,
+                    ignore_link_prefixes=["research"],
+                )
+                if f.rule_id == "BROKEN_LINK"
+            }
+            self.assertEqual(filtered_details, {"../../untracked.py"})
 
 
 if __name__ == "__main__":

@@ -16,4 +16,5 @@ description: Isolated writer subagent that creates or updates a single assigned 
 4. Always include valid YAML frontmatter: `doc_type`, `status`, `lang`, and `source_files`.
 5. Never write diary/chronicle logs (`## 2026-xx-xx ...`, "today we tried...") or organize current-state/pitfall docs by temporary task IDs in `architecture`, `engineering`, `guide`, or `reference` docs.
 6. Never describe planned or unimplemented capabilities as current behavior; list explicit non-goals instead.
-7. Never leave `TBD`, `TODO`, or `[待补]` placeholders.
+7. **Verification boundary discipline**: Whenever a doc cites tests or checks as PASS, immediately state what remains `NOT_RUN` / `NOT_VERIFIED` (e.g., live E2E, production deploy, cross-task generalization) — never promote scoped unit tests into full-system or release readiness.
+8. Never leave `TBD`, `TODO`, or `[待补]` placeholders.
