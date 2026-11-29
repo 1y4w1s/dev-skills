@@ -11,7 +11,7 @@ Bootstrap a minimal, anti-hallucination documentation tree so a fresh AI session
 ## Steps
 1. Inspect the repository tree, manifest (`pyproject.toml` / `package.json`), entrypoints, and tests before writing any doc.
 2. Confirm the primary doc language (`zh-CN`, `en`, or another locale file in `locales/`).
-3. Create only the folders the repo actually needs under `docs/` (`architecture/`, `guides/`, `decisions/`, `plans/`, `anti-patterns/`).
-4. Create `docs/INDEX.md` (index links + one-line descriptions only, never inlined prose), `docs/anti-patterns/catalog.md`, and `docs/failures.md`.
+3. Create only the folders the repo actually needs under `docs/` (`architecture/`, `engineering/`, `guides/`, `decisions/`, `plans/`, `anti-patterns/`).
+4. Create `docs/INDEX.md` (index links + one-line descriptions only, never inlined prose), `docs/anti-patterns/catalog.md`, and `docs/failures.md` (machine-managed doc-gate failure ledger). For repos with recurring runtime/OS/CI/eval pitfalls, also create `docs/engineering/failure-patterns.md` grouped by stable failure domain (`Symptom | Root Cause | Permanent Guardrail | Anchor`), never by task ID or date, keeping it separate from `docs/failures.md`.
 5. Draft `docs/architecture/overview.md` with YAML frontmatter (`doc_type: architecture`, `status: active`, `lang`, `source_files`) and an explicit "Not Implemented / Out of Scope" section.
 6. Run `python scripts/doc_gate.py check . --lang <lang>` and confirm exit code 0 before reporting done.
