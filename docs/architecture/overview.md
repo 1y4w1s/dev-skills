@@ -18,6 +18,10 @@ source_files:
   - scripts/ui_gate.py
   - scripts/ui_runtime_probe.py
   - scripts/be_gate.py
+  - scripts/native_lint.py
+  - scripts/handoff_gate.py
+  - evals/run_eval.py
+  - evals/tasks.json
   - locales/zh-CN.json
   - locales/en.json
 ---
@@ -42,6 +46,9 @@ source_files:
 | `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 13 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
 | `scripts/ui_runtime_probe.py` | 四态可选 Playwright 实时 DOM 探针（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），覆盖桌面（1440×900）/半屏（820×900）/移动（375×812）/`prefers-reduced-motion` | 页面崩溃必报 `ERROR`（exit `1`）；缺浏览器显式 `SKIPPED_MISSING_RUNTIME` |
 | `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 12 条结构与元数据不变量 | 支持 `--tracked-only` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查 |
+| `scripts/native_lint.py` | 多语言原生 Linter 聚合器（`ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`） | 缺失运行时显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`），不静默跳过 |
+| `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl` 契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
+| `evals/` | 12 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 6 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
 | `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 31 条已声明静态门禁规则（12 条文档 + 13 条 UI + 6 条后端） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 

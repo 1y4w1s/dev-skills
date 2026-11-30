@@ -21,7 +21,7 @@ jobs:
       - name: Install dev tools
         run: python -m pip install -e ".[dev]"
       - name: Lint
-        run: ruff check scripts tests
+        run: ruff check scripts tests evals
       - name: Unit tests
         run: pytest
       - name: Dogfood docs gate (zh-CN & en)
@@ -41,6 +41,11 @@ jobs:
           python scripts/doc_gate.py self-test
           python scripts/ui_gate.py self-test
           python scripts/be_gate.py self-test
+          python scripts/handoff_gate.py self-test
+      - name: Validate eval suite and native linter aggregator
+        run: |
+          python evals/run_eval.py validate
+          python scripts/native_lint.py check .
       - name: Verify UI runtime probe explicit SKIPPED when browser absent
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'examples/ui-slop-after/index.html', '--format', 'json'], capture_output=True, text=True, check=True); d = json.loads(p.stdout); assert d['status'] == 'SKIPPED_MISSING_RUNTIME' and d['passed'] is None, d"

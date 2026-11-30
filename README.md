@@ -11,6 +11,9 @@
 - **Automatic Task Router (`skills/router/SKILL.md`)**: Loads only the 1–2 active domain skills matching the current task phase (with `docs-*` sub-routing, cross-domain precedence, and conflict escalation) so rules stay sharp and never conflict.
 - **Zero-Dependency Deterministic Gates (`scripts/doc_gate.py`, `scripts/ui_gate.py`, `scripts/be_gate.py`)**: Parser/lexer/AST-based Python 3.10+ stdlib checks with bilingual rule packs (`locales/zh-CN.json`, `locales/en.json`, 31 declared rules: 29 static invariants + 2 decode-error rules — 12 docs + 13 UI + 6 Python backend). All three gates support `--write-baseline <file>`, `--baseline <file>` (occurrence-counted & root-bound), and inline `gate-ignore: <RULE_ID>` suppression. `ui_gate.py` also supports `--doctrine` for static `anti-slop.md` warnings (`html/css/scss` only; TSX/JSX/Vue emit `UI_DOCTRINE_UNSUPPORTED_EXT`); a clean `ui_gate.py` run is syntax-only, not visual approval, so L3c review remains required. `doc_gate.py` also provides affected-doc resolution (`affected`), an executable retry circuit breaker (`record-failure --max-retries 2`, exit `2` when tripped), and a single-writer event-preserving deduplicated failure ledger (`docs/failures.md`).
 - **Optional Live DOM Probe (`scripts/ui_runtime_probe.py`)**: 4-state contract (`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`) inspecting desktop (`1440x900`), half-screen (`820x900`), mobile (`375x812`), and `prefers-reduced-motion: reduce` via Playwright; page crashes return `ERROR` (exit `1`), while missing Playwright/Chromium returns `SKIPPED_MISSING_RUNTIME` (meaning L3b did not run and must be disclosed in L3c; exit `3` with `--require-runtime`).
+- **Multi-Language Native Linter Aggregator (`scripts/native_lint.py`)**: Detects Python/TS/Go/Rust files and aggregates native linters (`ruff`, `tsc --noEmit`, `go vet`, `cargo clippy`), explicitly reporting `SKIPPED_MISSING_RUNTIME` when a toolchain binary is absent (`--require-runtime` exits `3`).
+- **Cross-Stage Contract & Staleness Gate (`scripts/handoff_gate.py`)**: Verifies `PRD -> Arch -> Impl` handoff integrity (`CAP-xx`, `BND-xx`, unresolved `OQ-xx` blockers) and SHA256 `stamp` manifest freshness across stages.
+- **Blind A/B Eval Runner (`evals/run_eval.py`, `evals/tasks.json`)**: 12 held-out tasks across all 6 active domains (`validate`, `prepare`, `grade`) to measure `bare` vs `with_skill` pass rates without external API dependencies.
 
 ## 11-Domain Lifecycle Status (6 / 11 Active)
 
@@ -43,6 +46,14 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 # Deterministic Python backend AST gate
 python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown
 python scripts/be_gate.py self-test
+
+# Multi-language native linter aggregator & cross-stage handoff gate
+python scripts/native_lint.py check .
+python scripts/handoff_gate.py self-test
+
+# Blind A/B eval suite validation & workspace preparation
+python evals/run_eval.py validate
+python evals/run_eval.py prepare --out .evals_run1
 
 # Run full unit test suite (zero external dependencies)
 python -m unittest discover -s tests -v
