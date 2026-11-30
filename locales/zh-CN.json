@@ -47,6 +47,9 @@
     "BE_SUBPROCESS_SHELL_TRUE": "禁止在 subprocess 中使用 shell=True，请改用参数列表传参防止命令注入",
     "BE_HARDCODED_SECRET_FALLBACK": "禁止为密钥/Token/密码环境变量提供非空硬编码默认值，生产配置缺失必须启动即失败（Fail-Fast）",
     "BE_MUTABLE_DEFAULT_ARG": "禁止在函数定义中使用可变默认参数（[]/{}/set()），防止跨请求状态污染",
-    "BE_PROD_TEST_MODE_BRANCH": "禁止在非测试生产代码中编写 TESTING/TEST_MODE 环境分支，测试隔离应通过依赖注入实现"
+    "BE_PROD_TEST_MODE_BRANCH": "禁止在非测试生产代码中编写 TESTING/TEST_MODE 环境分支，测试隔离应通过依赖注入实现",
+    "DOC_DECODE_ERROR": "文档不是有效的 UTF-8 编码，无法解析",
+    "DOC_PROFILE_MISSING": "PRD/ADR 文档缺少必需的结构章节或标记",
+    "UI_DECODE_ERROR": "前端文件不是有效的 UTF-8 编码，无法解析"
   }
 }

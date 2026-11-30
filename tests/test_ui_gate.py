@@ -185,6 +185,7 @@ class TestUiGate(unittest.TestCase):
                 "<style>.v { transition-property: width; transition-duration: 200ms; }</style>\n",
                 encoding="utf-8",
             )
+            (base / "bad_gbk.html").write_bytes("<h1>中文</h1>".encode("gbk"))
             findings = ui_gate.check_path(base, lang="zh-CN")
             found_rules = {f.rule_id for f in findings}
             self.assertEqual(found_rules, set(ui_gate.UI_RULE_IDS))
@@ -622,11 +623,18 @@ class TestUiGate(unittest.TestCase):
         self.assertGreaterEqual(len(skill_files), 10)
         for skill_md in skill_files:
             rel = skill_md.relative_to(ROOT).as_posix()
-            lines = skill_md.read_text(encoding="utf-8").splitlines()
+            text = skill_md.read_text(encoding="utf-8")
+            lines = text.splitlines()
             self.assertLessEqual(len(lines), 80, f"{rel} exceeded 80 lines ({len(lines)})")
+            self.assertLessEqual(len(text), 4500, f"{rel} exceeded 4500 chars ({len(text)})")
         for ref in sorted((ROOT / "skills").rglob("references/*.md")):
-            lines = ref.read_text(encoding="utf-8").splitlines()
-            self.assertLessEqual(len(lines), 150, f"{ref} exceeded 150 lines ({len(lines)})")
+            rel = ref.relative_to(ROOT).as_posix()
+            text = ref.read_text(encoding="utf-8")
+            lines = text.splitlines()
+            self.assertLessEqual(len(lines), 150, f"{rel} exceeded 150 lines ({len(lines)})")
+            self.assertLessEqual(len(text), 9000, f"{rel} exceeded 9000 chars ({len(text)})")
+            head_blob = "\n".join(lines[:6])
+            self.assertIn("Load when", head_blob, f"{rel} missing Load when header")
 
         before_dir = ROOT / "examples" / "ui-slop-before"
         after_dir = ROOT / "examples" / "ui-slop-after"
@@ -805,6 +813,40 @@ class TestUiGate(unittest.TestCase):
             tsx_p.write_text("export const Card = () => <h2>🚀 Hi</h2>;", encoding="utf-8")
             rep_tsx = ui_gate.check_path_report(tsx_p, lang="zh-CN", doctrine=True)
             self.assertEqual([w.rule_id for w in rep_tsx.warnings], ["UI_DOCTRINE_UNSUPPORTED_EXT"])
+
+
+    def test_single_file_unsupported_ext_gbk_exclude_and_self_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ts_file = base / "plain.ts"
+            ts_file.write_text("export const x = 1;", encoding="utf-8")
+            rep_ts = ui_gate.check_path_report(ts_file, lang="zh-CN")
+            self.assertEqual(rep_ts.status, "UNKNOWN")
+            self.assertEqual(rep_ts.unknowns[0].rule_id, "UI_NO_SCANNED_FILES")
+
+            gbk_file = base / "gbk.html"
+            gbk_file.write_bytes("<h1>中文</h1>".encode("gbk"))
+            rep_gbk = ui_gate.check_path_report(gbk_file, lang="zh-CN")
+            self.assertEqual(rep_gbk.status, "UNKNOWN")
+            self.assertEqual(rep_gbk.unknowns[0].rule_id, "UI_DECODE_ERROR")
+
+            proj = base / "proj"
+            vendor = proj / "vendor"
+            vendor.mkdir(parents=True)
+            (vendor / "bad.css").write_text(".x{transition:all 200ms}", encoding="utf-8")
+            (proj / "ok.html").write_text("<img src='a.png' alt='a'>", encoding="utf-8")
+            rep_ex = ui_gate.check_path_report(proj, lang="zh-CN", exclude_paths=["./vendor"])
+            self.assertEqual(rep_ex.status, "PASS")
+
+            dot_cache = proj / ".cache"
+            dot_cache.mkdir()
+            (dot_cache / "bad.html").write_text("<img src='a.png'>", encoding="utf-8")
+            rep_dot = ui_gate.check_path_report(
+                proj, lang="zh-CN", exclude_paths=["vendor", "cache"]
+            )
+            self.assertEqual(rep_dot.status, "FAIL")
+
+        self.assertEqual(ui_gate.main(["self-test"]), 0)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 # Expected Behavior Matrix (`PRD-xx`) & `L3C-PRD-01..05`
 
+> **Load when**: writing observable `PRD-xx` flows with the 4 negative columns, state transitions, or running `L3C-PRD-01..05` review (`prd`).
+> **Do NOT load when**: interviewing ambiguous ideas before scope is clear (use `interview-grill.md`) or writing ADRs (`arch`).
+
 ## 1. Observable Business Behavior Matrix
 - Keep rows at the **observable business behavior** level (what actors observe and what invariants hold). Do not specify HTTP retry backoff, SQL isolation levels, or queue mechanics (`arch` owns those).
 - Split all four negative categories into dedicated columns. Use `N/A — <concrete scope reason>` only when genuinely inapplicable (e.g., `N/A — public unauthenticated read`).

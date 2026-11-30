@@ -422,5 +422,72 @@ class TestDocGate(unittest.TestCase):
             )
 
 
+    def test_dir_source_dir_index_gbk_none_mode_profile_and_self_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            docs = base / "docs"
+            sub = docs / "guide"
+            sub.mkdir(parents=True)
+            (base / "src.py").write_text("x = 1\n", encoding="utf-8")
+            (docs / "INDEX.md").write_text("- [Guide](guide/)\n", encoding="utf-8")
+            (sub / "a.md").write_text(
+                "---\ndoc_type: plan\nstatus: draft\nsource_files: [docs/guide]\n---\n"
+                "# Draft PRD\n",
+                encoding="utf-8",
+            )
+            res_dir_src = doc_gate.check_repo(base, lang="zh-CN")
+            self.assertEqual([f.rule_id for f in res_dir_src], ["BROKEN_SOURCE_FILE"])
+
+            res_none = doc_gate.check_repo(base, lang="zh-CN", frontmatter_mode="none")
+            self.assertEqual(res_none, [])
+
+            res_prd = doc_gate.check_repo(
+                base, lang="zh-CN", frontmatter_mode="none", profile="prd"
+            )
+            self.assertTrue(any(f.rule_id == "DOC_PROFILE_MISSING" for f in res_prd))
+
+            (docs / "INDEX.md").write_text("- [Root](./)\n", encoding="utf-8")
+            res_root = doc_gate.check_repo(base, lang="zh-CN", frontmatter_mode="none")
+            self.assertTrue(any(f.rule_id == "ORPHAN_DOC" for f in res_root))
+
+            (docs / "INDEX.md").write_text("- [Guide](guide/)\n", encoding="utf-8")
+            (sub / "a.md").unlink()
+            (sub / "bom.md").write_bytes(
+                (
+                    "\ufeff---\ndoc_type: guide\nstatus: active\n"
+                    "source_files: [src.py]\n---\n# B\n"
+                ).encode(
+                    "utf-8"
+                )
+            )
+            res_bom = doc_gate.check_repo(base, lang="zh-CN")
+            self.assertEqual(res_bom, [])
+
+            (sub / "a.md").write_text(
+                "---\ndoc_type: plan\nstatus: draft\nsource_files: [src.py]\n---\n"
+                "# Incomplete PRD\n",
+                encoding="utf-8",
+            )
+            res_prd_bad = doc_gate.check_repo(base, lang="zh-CN", profile="prd")
+            self.assertTrue(any(f.rule_id == "DOC_PROFILE_MISSING" for f in res_prd_bad))
+
+            ledger = docs / "failures.md"
+            ledger.write_text(
+                "# Failure Ledger\n\n> Owner note: keep this\n", encoding="utf-8"
+            )
+            doc_gate.record_failures(
+                ledger, [{"rule_id": "R1", "file": "a.md", "detail": "d"}], max_retries=2
+            )
+            self.assertIn("> Owner note: keep this", ledger.read_text(encoding="utf-8"))
+
+            bad_json = base / "bad_shape.json"
+            bad_json.write_text("[1, 2, 3]", encoding="utf-8")
+            self.assertEqual(
+                doc_gate.main(["record-failure", str(base), "--input", str(bad_json)]), 2
+            )
+
+        self.assertEqual(doc_gate.main(["self-test"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

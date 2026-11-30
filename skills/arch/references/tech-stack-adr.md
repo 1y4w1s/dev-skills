@@ -1,5 +1,8 @@
 # Tech Stack Selection ADR & NFR / Capacity Baseline
 
+> **Load when**: recording an ADR (`docs/decisions/adr-<nnn>-<slug>.md`), verifying hard-constraint exceptions, or anchoring NFR/SLO capacity baselines (`arch`).
+> **Do NOT load when**: writing single-file personal tools with no ADR or capacity baseline needed.
+
 ## 1. Decision Discipline (Boring Technology & TCO First)
 - Prefer mature, team-familiar technology unless a verified workload or compliance requirement proves it inadequate.
 - Evaluate 3-year TCO: build effort, team onboarding, operational overhead, vendor lock-in, and migration/exit cost.

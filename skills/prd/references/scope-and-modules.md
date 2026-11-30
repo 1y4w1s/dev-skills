@@ -1,5 +1,8 @@
 # Scope, Open Questions, Module Capabilities & RBAC Matrix
 
+> **Load when**: defining problem statement, Non-Goals, `## Open Questions` (`OQ-xx`), `CAP-xx` capability map, or multi-tenant RBAC policy (`prd`).
+> **Do NOT load when**: designing database schemas or transport retry mechanics (`arch` / `backend`).
+
 ## 1. Zero-Fabrication & `## Open Questions` Canonical Schema
 - Never silently assume missing business rules, roles, tenant isolation, pricing/quota limits, compliance rules, or external systems.
 - Isolate every unconfirmed fact in `## Open Questions`. Never write literal `TBD`, `TODO`, or `[待补]` anywhere (including inside this table — write `Unconfirmed` or `待确认` to stay clean under `doc_gate.py`):

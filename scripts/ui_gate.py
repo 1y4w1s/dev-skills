@@ -37,6 +37,7 @@ UI_RULE_IDS = (
     "UI_UNSAFE_TARGET_BLANK",
     "UI_JAVASCRIPT_HREF",
     "UI_ZOOM_DISABLED_VIEWPORT",
+    "UI_DECODE_ERROR",
 )
 
 REFLOW_PROPS = {
@@ -1440,7 +1441,9 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
     scroll_wrappers: set[str] = set()
     for p in files:
         suffix = p.suffix.lower()
-        text = p.read_text(encoding="utf-8")
+        text, _ = _read_text_safely(p)
+        if text is None:
+            continue
         if suffix in (".css", ".scss"):
             scroll_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(text, 1))
         elif suffix in (".html", ".htm"):
@@ -1457,7 +1460,9 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
     class_wrap_states: dict[str, list[bool]] = {}
     for p in files:
         suffix = p.suffix.lower()
-        text = p.read_text(encoding="utf-8")
+        text, _ = _read_text_safely(p)
+        if text is None:
+            continue
         if suffix in (".html", ".htm"):
             col = _TemplateCollector(base_line=1, scroll_wrapper_classes=scroll_wrappers)
             col.feed(text)
@@ -1504,7 +1509,18 @@ def _check_file_full(
     extra_scroll_wrappers: set[str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     suffix = file_path.suffix.lower()
-    text = file_path.read_text(encoding="utf-8")
+    text, err = _read_text_safely(file_path)
+    if text is None:
+        return [], [
+            UiFinding(
+                "UI_DECODE_ERROR",
+                "unknown",
+                rel_file,
+                1,
+                messages["UI_DECODE_ERROR"],
+                err or "decode error",
+            )
+        ]
     if suffix in (".css", ".scss"):
         return _check_css_text(
             text,
@@ -1709,9 +1725,38 @@ class _DoctrineHtmlScanner(HTMLParser):
         self._text_chunks.append(data)
 
 
+def _norm_rel_prefix(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.strip("/")
+
+
+def _read_text_safely(path: Path) -> tuple[str | None, str | None]:
+    last_err = ""
+    for enc in ("utf-8-sig", "utf-8"):
+        try:
+            return path.read_text(encoding=enc), None
+        except UnicodeDecodeError as exc:
+            last_err = str(exc)[:120]
+        except OSError as exc:
+            return None, str(exc)[:120]
+    return None, last_err
+
+
+def _is_ui_excluded(rel_str: str, exclude_prefixes: list[str]) -> bool:
+    norm = _norm_rel_prefix(rel_str)
+    for pref in exclude_prefixes:
+        if norm == pref or norm.startswith(pref + "/"):
+            return True
+    return False
+
+
 def _check_doctrine_file(file_path: Path, rel_file: str) -> list[UiFinding]:
     suffix = file_path.suffix.lower()
-    text = file_path.read_text(encoding="utf-8")
+    text, err = _read_text_safely(file_path)
+    if text is None:
+        return []
     if suffix in (".css", ".scss"):
         return _collect_doctrine_css(text, rel_file, 1)
     if suffix in (".html", ".htm"):
@@ -1740,10 +1785,28 @@ def check_path_report(
     lang: str = "zh-CN",
     locales_dir: Path | None = None,
     doctrine: bool = False,
+    exclude_paths: list[str] | tuple[str, ...] = (),
 ) -> UiCheckReport:
     target = target.resolve()
     messages = load_locale_messages(lang, locales_dir=locales_dir)
+    excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
+        if target.suffix.lower() not in UI_EXTENSIONS:
+            return UiCheckReport(
+                "UNKNOWN",
+                None,
+                [],
+                [
+                    UiFinding(
+                        "UI_NO_SCANNED_FILES",
+                        "unknown",
+                        target.name,
+                        1,
+                        "Unsupported file extension for UI gate",
+                        f"ext={target.suffix or '(none)'}",
+                    )
+                ],
+            )
         siblings = [
             p
             for p in sorted(target.parent.iterdir())
@@ -1765,6 +1828,7 @@ def check_path_report(
             if p.is_file()
             and p.suffix.lower() in UI_EXTENSIONS
             and not any(part in SKIP_DIRS for part in p.relative_to(target).parts)
+            and not _is_ui_excluded(p.relative_to(target).as_posix(), excludes)
         ]
         if not ui_files:
             return UiCheckReport(
@@ -1801,11 +1865,14 @@ def check_path_report(
                 warnings_list.extend(_check_doctrine_file(path, rel_str))
         warnings = tuple(warnings_list)
 
+    findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    unknowns.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    sorted_warnings = tuple(sorted(warnings, key=lambda x: (x.file, x.line, x.rule_id)))
     if findings:
-        return UiCheckReport("FAIL", False, findings, unknowns, warnings)
+        return UiCheckReport("FAIL", False, findings, unknowns, sorted_warnings)
     if unknowns:
-        return UiCheckReport("UNKNOWN", None, findings, unknowns, warnings)
-    return UiCheckReport("PASS", True, findings, unknowns, warnings)
+        return UiCheckReport("UNKNOWN", None, findings, unknowns, sorted_warnings)
+    return UiCheckReport("PASS", True, findings, unknowns, sorted_warnings)
 
 
 def check_path(
@@ -1846,19 +1913,64 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emit non-blocking static anti-slop.md aesthetic warnings.",
     )
+    check_p.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="Repeatable relative path prefix to exclude (e.g. vendor, examples).",
+    )
+    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
+
+
+def run_self_test(lang: str = "zh-CN") -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        bad = base / "bad.html"
+        bad.write_text("<img src='x.png'><div onclick='a()'></div>", encoding="utf-8")
+        good = base / "good.html"
+        good.write_text("<img src='x.png' alt='ok'><button>Go</button>", encoding="utf-8")
+        ts_file = base / "plain.ts"
+        ts_file.write_text("export const x = 1;", encoding="utf-8")
+        gbk_file = base / "gbk.html"
+        gbk_file.write_bytes("<h1>中文</h1>".encode("gbk"))
+        r_bad = check_path_report(bad, lang=lang)
+        r_good = check_path_report(good, lang=lang)
+        r_ts = check_path_report(ts_file, lang=lang)
+        r_gbk = check_path_report(gbk_file, lang=lang)
+        ok = (
+            r_bad.status == "FAIL"
+            and r_good.status == "PASS"
+            and r_ts.status == "UNKNOWN"
+            and r_gbk.status == "UNKNOWN"
+        )
+        print("[PASS] ui_gate self-test OK" if ok else "[FAIL] ui_gate self-test failed")
+        return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
     target = Path(args.target)
     if not target.exists():
         print(f"[ERROR] Target not found: {target}", file=sys.stderr)
         return 2
 
-    report = check_path_report(target, lang=args.lang, doctrine=args.doctrine)
+    try:
+        report = check_path_report(
+            target,
+            lang=args.lang,
+            doctrine=args.doctrine,
+            exclude_paths=args.exclude,
+        )
+    except FileNotFoundError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 2
     passed: bool | None = (
         False
         if report.findings or (args.strict_unknown and report.unknowns)

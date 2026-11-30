@@ -37,6 +37,8 @@ DOC_RULE_IDS = (
     "ORPHAN_DOC",
     "PLACEHOLDER_LEFT",
     "CHRONICLE_LOG",
+    "DOC_DECODE_ERROR",
+    "DOC_PROFILE_MISSING",
 )
 
 
@@ -302,6 +304,18 @@ def _is_excluded(rel_to_docs: str, rel_to_repo: str, exclude_prefixes: list[str]
     return False
 
 
+def _read_text_safely(path: Path) -> tuple[str | None, str | None]:
+    last_err = ""
+    for enc in ("utf-8-sig", "utf-8"):
+        try:
+            return path.read_text(encoding=enc), None
+        except UnicodeDecodeError as exc:
+            last_err = str(exc)[:120]
+        except OSError as exc:
+            return None, str(exc)[:120]
+    return None, last_err
+
+
 def _has_updated_stamp(lines: list[str], body_start: int = 0) -> bool:
     window_end = max(20, body_start + 10)
     return any(UPDATED_STAMP_RE.search(line) for line in lines[:window_end])
@@ -380,6 +394,7 @@ def check_repo(
     frontmatter_mode: str = "strict",
     tracked_only: bool = False,
     ignore_link_prefixes: list[str] | tuple[str, ...] = (),
+    profile: str = "general",
 ) -> list[Finding]:
     repo_root = repo_root.resolve()
     docs_root = repo_root / docs_dir
@@ -411,7 +426,20 @@ def check_repo(
         )
     else:
         index_rel = index_path.relative_to(repo_root).as_posix()
-        index_lines = index_path.read_text(encoding="utf-8").splitlines()
+        index_text, index_err = _read_text_safely(index_path)
+        if index_text is None:
+            findings.append(
+                Finding(
+                    "DOC_DECODE_ERROR",
+                    "error",
+                    index_rel,
+                    1,
+                    messages["DOC_DECODE_ERROR"],
+                    index_err or "decode error",
+                )
+            )
+            return findings
+        index_lines = index_text.splitlines()
         if len(index_lines) > max_index_lines:
             findings.append(
                 Finding(
@@ -436,7 +464,16 @@ def check_repo(
                 ignored_cache=ignored_cache,
             ):
                 if not is_image:
-                    indexed_targets.add(resolved)
+                    if resolved.is_dir():
+                        if resolved != docs_root.resolve():
+                            for sub_md in resolved.rglob("*.md"):
+                                sub_rel = normalize_rel_path(
+                                    sub_md.relative_to(repo_root).as_posix()
+                                )
+                                if not tracked_only or sub_rel in tracked_files:
+                                    indexed_targets.add(sub_md.resolve())
+                    else:
+                        indexed_targets.add(resolved)
             else:
                 findings.append(
                     Finding(
@@ -476,7 +513,19 @@ def check_repo(
                 Finding("ORPHAN_DOC", "error", rel_str, 1, messages["ORPHAN_DOC"], rel_str)
             )
 
-        content = md_path.read_text(encoding="utf-8")
+        content, dec_err = _read_text_safely(md_path)
+        if content is None:
+            findings.append(
+                Finding(
+                    "DOC_DECODE_ERROR",
+                    "error",
+                    rel_str,
+                    1,
+                    messages["DOC_DECODE_ERROR"],
+                    dec_err or "decode error",
+                )
+            )
+            continue
         lines = content.splitlines()
         meta, body_start = parse_frontmatter(content)
         visible_lines = strip_code_fences(lines)
@@ -502,10 +551,12 @@ def check_repo(
                     )
                 )
 
-        exempt_meta = (
-            md_path.name.lower() in EXEMPT_LEAF_NAMES or is_anti_pattern_doc(rel_to_repo)
+        is_exempt_doc = (
+            md_path.name.lower() in EXEMPT_LEAF_NAMES
+            or is_anti_pattern_doc(rel_to_repo)
         )
-        if not exempt_meta:
+        skip_meta = is_exempt_doc or frontmatter_mode in ("off", "none")
+        if not skip_meta:
             missing = [k for k in ("doc_type", "status", "source_files") if k not in meta]
             if missing:
                 require_frontmatter = (
@@ -555,7 +606,7 @@ def check_repo(
                     exists = (
                         norm_src in tracked_files
                         if tracked_only
-                        else (repo_root / norm_src).exists()
+                        else (repo_root / norm_src).is_file()
                     )
                     if not exists:
                         findings.append(
@@ -608,6 +659,35 @@ def check_repo(
                         )
                     )
 
+        if profile == "prd" and not is_exempt_doc and doc_type_val in ("", "plan"):
+            body_text = "\n".join(txt for _, txt in body_visible)
+            for marker in ("Non-Goals", "CAP-", "PRD-", "Open Questions"):
+                if marker.lower() not in body_text.lower():
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            f"profile=prd missing={marker}",
+                        )
+                    )
+        elif profile == "adr" and not is_exempt_doc and doc_type_val in ("", "decision"):
+            body_text = "\n".join(txt for _, txt in body_visible)
+            for marker in ("Context", "Decision", "Alternatives", "Reopen Trigger"):
+                if marker.lower() not in body_text.lower():
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            f"profile=adr missing={marker}",
+                        )
+                    )
+
     return findings
 
 
@@ -623,7 +703,11 @@ def find_affected_docs(
     changed_norm = {normalize_rel_path(p) for p in changed_files if p.strip()}
     affected: list[str] = []
     for md_path in sorted(docs_root.rglob("*.md")):
-        meta, _ = parse_frontmatter(md_path.read_text(encoding="utf-8"))
+        text, err = _read_text_safely(md_path)
+        if text is None:
+            print(f"[WARN] skipped unreadable doc {md_path}: {err}", file=sys.stderr)
+            continue
+        meta, _ = parse_frontmatter(text)
         src_files = meta.get("source_files")
         if not src_files:
             continue
@@ -646,10 +730,14 @@ def record_failures(
 ) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = {}
     existing_events: list[str] = []
+    preserved_notes: list[str] = []
     in_events = False
 
     if ledger_path.is_file():
-        for line in ledger_path.read_text(encoding="utf-8").splitlines():
+        ledger_text, ledger_err = _read_text_safely(ledger_path)
+        if ledger_text is None:
+            raise ValueError(f"Unreadable ledger {ledger_path}: {ledger_err}")
+        for line in ledger_text.splitlines():
             stripped = line.strip()
             if stripped == "## Event History":
                 in_events = True
@@ -657,6 +745,8 @@ def record_failures(
             if in_events:
                 if stripped.startswith("- "):
                     existing_events.append(stripped)
+                elif stripped:
+                    preserved_notes.append(line)
                 continue
             match = LEDGER_ROW_RE.match(stripped)
             if match:
@@ -668,6 +758,14 @@ def record_failures(
                     "count": int(match.group("count")),
                     "detail": match.group("detail").strip(),
                 }
+            elif (
+                stripped
+                and not stripped.startswith("# Failure Ledger")
+                and not stripped.startswith("Deduplicated gate failures")
+                and not stripped.startswith("| Fingerprint |")
+                and not stripped.startswith("|---|")
+            ):
+                preserved_notes.append(line)
 
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     updated = 0
@@ -707,9 +805,11 @@ def record_failures(
         f"| `{r['fp']}` | `{r['rule_id']}` | {r['file']} | {r['count']} | {r['detail']} |"
         for r in sorted_rows
     ]
+    notes_section = ["", *preserved_notes] if preserved_notes else []
     events_section = ["", "## Event History", ""] + existing_events if existing_events else []
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    ledger_path.write_text("\n".join(header + body + events_section) + "\n", encoding="utf-8")
+    full_lines = header + body + notes_section + events_section
+    ledger_path.write_text("\n".join(full_lines) + "\n", encoding="utf-8")
     return {
         "recorded": updated,
         "max_retries": max_retries,
@@ -738,9 +838,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check_p.add_argument(
         "--frontmatter-mode",
-        choices=["strict", "compat", "off"],
+        choices=["strict", "compat", "none", "off"],
         default="strict",
-        help="Frontmatter mode: strict (YAML), compat (accept '> updated YYYY-MM-DD'), off.",
+        help="Frontmatter mode: strict, compat, or none (skip metadata checks).",
+    )
+    check_p.add_argument(
+        "--profile",
+        choices=["general", "prd", "adr"],
+        default="general",
+        help="Optional structural profile check: general, prd, or adr.",
     )
     check_p.add_argument(
         "--tracked-only",
@@ -780,26 +886,55 @@ def build_parser() -> argparse.ArgumentParser:
         help="Trip circuit breaker (exit 2) when hits exceed this limit.",
     )
     rec_p.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
+
+
+def run_self_test(lang: str = "zh-CN") -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        docs = base / "docs"
+        docs.mkdir()
+        (base / "src.py").write_text("x = 1\n", encoding="utf-8")
+        (docs / "INDEX.md").write_text("- [A](a.md)\n", encoding="utf-8")
+        (docs / "a.md").write_text(
+            "---\ndoc_type: guide\nstatus: active\nsource_files: [src.py]\n---\n# A\n",
+            encoding="utf-8",
+        )
+        ok_res = check_repo(base, lang=lang)
+        (docs / "bad_gbk.md").write_bytes("# 中文".encode("gbk"))
+        gbk_res = check_repo(base, lang=lang)
+        ok = (len(ok_res) == 0) and any(f.rule_id == "DOC_DECODE_ERROR" for f in gbk_res)
+        print("[PASS] doc_gate self-test OK" if ok else "[FAIL] doc_gate self-test failed")
+        return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
     repo_root = Path(args.repo_root).resolve()
 
     if args.command == "check":
-        findings = check_repo(
-            repo_root=repo_root,
-            docs_dir=args.docs_dir,
-            lang=args.lang,
-            max_index_lines=args.max_index_lines,
-            exclude_paths=args.exclude,
-            frontmatter_mode=args.frontmatter_mode,
-            tracked_only=args.tracked_only,
-            ignore_link_prefixes=args.ignore_link_prefix,
-        )
+        try:
+            findings = check_repo(
+                repo_root=repo_root,
+                docs_dir=args.docs_dir,
+                lang=args.lang,
+                max_index_lines=args.max_index_lines,
+                exclude_paths=args.exclude,
+                frontmatter_mode=args.frontmatter_mode,
+                tracked_only=args.tracked_only,
+                ignore_link_prefixes=args.ignore_link_prefix,
+                profile=args.profile,
+            )
+        except FileNotFoundError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
         payload = {
             "passed": len(findings) == 0,
             "count": len(findings),
@@ -830,10 +965,23 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "record-failure":
-        report = json.loads(Path(args.input).read_text(encoding="utf-8"))
-        items = report.get("findings", [])
-        ledger_path = repo_root / args.ledger
-        result = record_failures(ledger_path, items, max_retries=args.max_retries)
+        in_text, in_err = _read_text_safely(Path(args.input))
+        if in_text is None:
+            print(f"[ERROR] Cannot read input report: {in_err}", file=sys.stderr)
+            return 2
+        try:
+            report = json.loads(in_text)
+            if not isinstance(report, dict) or not isinstance(report.get("findings", []), list):
+                raise ValueError("Input JSON must be an object with a 'findings' list")
+            items = report.get("findings", [])
+            for item in items:
+                if not isinstance(item, dict) or not {"rule_id", "file"} <= set(item.keys()):
+                    raise ValueError("Each finding must be an object with 'rule_id' and 'file'")
+            ledger_path = repo_root / args.ledger
+            result = record_failures(ledger_path, items, max_retries=args.max_retries)
+        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
         if args.format == "json":
             print(json.dumps(result, ensure_ascii=False, indent=2))
         else:

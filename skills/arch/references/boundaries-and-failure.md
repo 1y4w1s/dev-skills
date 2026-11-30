@@ -1,5 +1,8 @@
 # C4 Boundaries, `BND-xx` Inventory, Cross-Cutting & `L3C-ARCH-01..05`
 
+> **Load when**: defining C4 containers, single-writer table ownership, `BND-xx` remote boundaries, migrations, or running `L3C-ARCH-01..05` review (`arch`).
+> **Do NOT load when**: drafting product scope (`prd`) or implementing handler code without architecture changes (`backend`).
+
 ## 1. C4 Containers/Components, `CAP-xx` Coverage & Single-Writer Ownership
 - Map C4 Context -> Containers -> Components with explicit dependency direction (no circular dependencies). Every `CAP-xx` from the PRD MUST map to >= 1 owning C4 component.
 - **Single-Writer & SoR Rule**: Every mutable table/store has **exactly one** writing component; for external systems (e.g., ERP/CRM), declare the system-level Source of Record (SoR).

@@ -307,5 +307,24 @@ class TestBeGate(unittest.TestCase):
         self.assertEqual(report.status, "PASS", f"Findings: {report.findings}")
 
 
+    def test_exclude_and_self_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            vendor = base / "vendor"
+            vendor.mkdir()
+            (vendor / "bad.py").write_text("import os\nos.system('ls')\n", encoding="utf-8")
+            (base / "ok.py").write_text("x = 1\n", encoding="utf-8")
+            rep = be_gate.check_path_report(base, lang="zh-CN", exclude_paths=["vendor"])
+            self.assertEqual(rep.status, "PASS")
+            dot_cache = base / ".cache"
+            dot_cache.mkdir()
+            (dot_cache / "bad.py").write_text("import os\nos.system('ls')\n", encoding="utf-8")
+            rep_dot = be_gate.check_path_report(
+                base, lang="zh-CN", exclude_paths=["vendor", "cache"]
+            )
+            self.assertEqual(rep_dot.status, "FAIL")
+        self.assertEqual(be_gate.main(["self-test"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

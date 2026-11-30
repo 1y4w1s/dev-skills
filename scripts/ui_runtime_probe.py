@@ -130,7 +130,9 @@ DOM_AUDIT_JS = """
       if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.width < 44 || rect.height < 44) {
+      const isCompact = el.hasAttribute('data-compact-target');
+      const minFloor = isCompact ? 36 : 44;
+      if (rect.width < minFloor || rect.height < minFloor) {
         smallHitTargets.push({
           tag: el.tagName.toLowerCase(),
           text: (el.textContent || '').trim().slice(0, 30),
@@ -143,7 +145,10 @@ DOM_AUDIT_JS = """
 
   const missingTabularNums = [];
   const numSel = '[data-numeric], [data-counter], .kpi-value, td.num';
+  const numericTextRe = /^-?[$€£¥]?\\d[\\d,.\\s/%]*$/;
+  const checkedNumEls = new Set();
   for (const el of document.querySelectorAll(numSel)) {
+    checkedNumEls.add(el);
     const fvn = getComputedStyle(el).fontVariantNumeric || '';
     if (!fvn.includes('tabular-nums')) {
       missingTabularNums.push({
@@ -152,9 +157,38 @@ DOM_AUDIT_JS = """
       });
     }
   }
+  const hasTabularDescendant = (root) => {
+    for (const child of root.querySelectorAll('*')) {
+      if ((child.textContent || '').trim() &&
+          (getComputedStyle(child).fontVariantNumeric || '').includes('tabular-nums')) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const el of document.querySelectorAll('td, [role="cell"]')) {
+    if (checkedNumEls.has(el) || el.querySelector(numSel)) continue;
+    const txt = (el.textContent || '').trim();
+    if (!txt || !numericTextRe.test(txt)) continue;
+    const fvn = getComputedStyle(el).fontVariantNumeric || '';
+    if (!fvn.includes('tabular-nums') && !hasTabularDescendant(el)) {
+      missingTabularNums.push({
+        text: txt.slice(0, 30),
+        fontVariantNumeric: fvn || 'normal',
+      });
+    }
+  }
 
   const lowContrast = [];
-  for (const el of document.querySelectorAll('h1, h2, h3, h4, p, a, button, span, td, th, label')) {
+  const hasDirectText = (el) => Array.from(el.childNodes).some(
+    (n) => n.nodeType === 3 && n.textContent && n.textContent.trim()
+  );
+  const contrastSel = (
+    'h1, h2, h3, h4, p, a, button, span, td, th, label, small, strong, em, code, div, li'
+  );
+  for (const el of document.querySelectorAll(contrastSel)) {
+    const tName = el.tagName.toLowerCase();
+    if ((tName === 'div' || tName === 'li') && !hasDirectText(el)) continue;
     if (!el.textContent || !el.textContent.trim()) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
@@ -344,7 +378,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ui_runtime_probe",
         description="Live DOM & viewport UI runtime probe.",
     )
-    parser.add_argument("target", help="URL or local HTML file path to inspect.")
+    parser.add_argument(
+        "target",
+        help="URL, local HTML file path, or 'self-test' for embedded browser checks.",
+    )
     parser.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
     parser.add_argument(
         "--require-runtime",
@@ -354,6 +391,40 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def run_self_test(
+    playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
+) -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        good = base / "good.html"
+        good.write_text(
+            "<!doctype html><html><body>"
+            "<button data-compact-target style='width:38px;height:38px'>Go</button>"
+            "<table><tr><td style='font-variant-numeric:tabular-nums'>1,234</td></tr></table>"
+            "</body></html>",
+            encoding="utf-8",
+        )
+        bad = base / "bad.html"
+        bad.write_text(
+            "<!doctype html><html><body>"
+            "<button style='width:36px;height:36px'>Sm</button>"
+            "<table><tr><td>1,234</td></tr></table>"
+            "<small style='color:#ccc'>Low</small>"
+            "</body></html>",
+            encoding="utf-8",
+        )
+        r_good = probe_target(str(good), playwright_loader=playwright_loader)
+        if r_good["status"] == "SKIPPED_MISSING_RUNTIME":
+            print("[SKIPPED_MISSING_RUNTIME] ui_runtime_probe self-test skipped")
+            return 0
+        r_bad = probe_target(str(bad), playwright_loader=playwright_loader)
+        ok = r_good["status"] == "PASS" and r_bad["status"] == "FAIL"
+        print("[PASS] ui_runtime_probe self-test OK" if ok else "[FAIL] self-test failed")
+        return 0 if ok else 1
+
+
 def main(
     argv: list[str] | None = None,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
@@ -361,6 +432,8 @@ def main(
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    if args.target == "self-test":
+        return run_self_test(playwright_loader=playwright_loader)
     try:
         report = probe_target(args.target, playwright_loader=playwright_loader)
     except FileNotFoundError as exc:

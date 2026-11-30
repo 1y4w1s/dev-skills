@@ -579,13 +579,30 @@ def _scan_python_file(
     return findings, unknowns
 
 
-def _collect_python_files(target: Path) -> list[tuple[Path, Path]]:
+def _norm_rel_prefix(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.strip("/")
+
+
+def _is_excluded_py(rel: Path, excludes: list[str]) -> bool:
+    norm = _norm_rel_prefix(rel.as_posix())
+    return any(norm == pref or norm.startswith(pref + "/") for pref in excludes)
+
+
+def _collect_python_files(
+    target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
+) -> list[tuple[Path, Path]]:
+    excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
         return [(target, Path(target.name))] if target.suffix == ".py" else []
     files: list[tuple[Path, Path]] = []
     for p in sorted(target.rglob("*.py")):
         rel = p.relative_to(target)
         if any(part in SKIP_DIRS for part in rel.parts[:-1]):
+            continue
+        if _is_excluded_py(rel, excludes):
             continue
         files.append((p, rel))
     return files
@@ -595,6 +612,7 @@ def check_path_report(
     target: Path,
     lang: str = "zh-CN",
     locales_dir: Path | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -610,7 +628,7 @@ def check_path_report(
             ],
         )
 
-    py_files = _collect_python_files(target)
+    py_files = _collect_python_files(target, exclude_paths=exclude_paths)
     if not py_files:
         return GateReport(
             status="UNKNOWN",
@@ -628,6 +646,8 @@ def check_path_report(
         all_findings.extend(f_list)
         all_unknowns.extend(u_list)
 
+    all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
     if all_findings:
         status = "FAIL"
     elif all_unknowns:
@@ -658,16 +678,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero when status is UNKNOWN.",
     )
     chk.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    chk.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="Repeatable relative path prefix to exclude (e.g. vendor).",
+    )
+    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
+
+
+def run_self_test(lang: str = "zh-CN") -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        bad = base / "bad.py"
+        bad.write_text("import requests\nrequests.get('https://x.test')\n", encoding="utf-8")
+        good = base / "good.py"
+        good.write_text(
+            "import requests\nrequests.get('https://x.test', timeout=5)\n", encoding="utf-8"
+        )
+        r_bad = check_path_report(bad, lang=lang)
+        r_good = check_path_report(good, lang=lang)
+        r_miss = check_path_report(base / "missing.py", lang=lang)
+        ok = r_bad.status == "FAIL" and r_good.status == "PASS" and r_miss.status == "ERROR"
+        print("[PASS] be_gate self-test OK" if ok else "[FAIL] be_gate self-test failed")
+        return 0 if ok else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
     if args.command == "check":
         try:
-            report = check_path_report(Path(args.target), lang=args.lang)
+            report = check_path_report(
+                Path(args.target), lang=args.lang, exclude_paths=args.exclude
+            )
         except FileNotFoundError as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2

@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "query": "interview user on ambiguous new product scope and PRD-01 behavior matrix",
+      "expected": "prd",
+      "not_expected": [
+        "ux-design",
+        "backend"
+      ]
+    },
+    {
+      "query": "choose Surface Mode, contrast tokens, CJK typography, and strip AI slop",
+      "expected": "ux-design",
+      "not_expected": [
+        "arch",
+        "backend"
+      ]
+    },
+    {
+      "query": "write tech-stack ADR, C4 boundaries, single-writer table, BND-xx inventory",
+      "expected": "arch",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "fix AbortController race, tabular-nums, ui_gate.py and Playwright probe",
+      "expected": "frontend",
+      "not_expected": [
+        "backend",
+        "prd"
+      ]
+    },
+    {
+      "query": "implement RFC 9457 error contract, idempotency, SSRF guard, be_gate.py",
+      "expected": "backend",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "run doc_gate.py, sync docs/INDEX.md, independent docs-reviewer L3c",
+      "expected": "docs-orchestrator",
+      "not_expected": [
+        "backend",
+        "frontend"
+      ]
+    }
+  ]
+}

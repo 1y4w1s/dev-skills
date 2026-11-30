@@ -31,3 +31,23 @@
 ## AP-5：产生孤儿文档或无主元数据（Orphan / Unlinked Docs）
 - **危害**：没挂进 `docs/INDEX.md` 且没写 `source_files` 的文档，新会话 AI 永远找不到，代码变更时也无法自动触发同步。
 - **正例（Good）**：每篇叶文档必须在顶部声明 `doc_type`、`status`、`source_files`，并在 `docs/INDEX.md` 中登记。
+
+## AP-6：门禁单文件/编码缺守卫导致假绿或 JSON 断链
+- **危害**：门禁只对目录分支做空集/后缀检查，单文件传 `.ts`/`.md` 时静默返回 `PASS`；`read_text(encoding="utf-8")` 遇 GBK 等非 UTF-8 文件直接抛 traceback，导致上游消费 `--format json` 的流水线崩成 `JSONDecodeError`。
+- **正例（Good）**：单文件与目录分支共用扩展名守卫（不支持后缀返回 `UNKNOWN`），文件读取统一经 `_read_text_safely()` 收口为合法 JSON + `*_DECODE_ERROR`。
+
+## AP-7：门禁阈值与 Skill 规范互斥，或依赖未文档化的私有选择器
+- **危害**：`SKILL.md` 允许的例外（如内联 `36×36px` 控件）被探针一刀切 `44px` 判红，或探针依赖文档里从未提及的私有选择器（如 `data-numeric`）导致规则永远零命中假绿。
+- **正例（Good）**：门禁阈值、豁免属性（如 `data-compact-target`）与目标选择器必须双向写进对应 `SKILL.md`/reference，确保按规范写出的页面能稳定通过门禁。
+
+## AP-8：只卡行数不卡总字符数的装饰性预算
+- **危害**：仅检查 `splitlines() <= 150` 时，单行塞满 400+ 字符即可绕过体积限制，导致单个 reference 膨胀到上万字符。
+- **正例（Good）**：体积预算同时约束行数与总字符数上限，超限切片及时按职责拆分。
+
+## AP-9：跨 Skill 路由指向空位（`planned` 域）或缺失交叠仲裁
+- **危害**：把冲突升级或主责边界指派给尚未上线的 `planned` 域（如 `#6 storage` / `#8 security`），或当业务域与 `docs` 域写同一路径时缺少仲裁规则，导致执行期无所适从。
+- **正例（Good）**：未上线域必须写明“暂由何活跃域代管及上线移交条件”；`skills/router/SKILL.md` 对所有路径重叠给出明确优先级。
+
+## AP-10：Mock 替代真实执行与路径类型混淆
+- **危害**：探针单测全程 Mock 页面对象导致真实 `DOM_AUDIT_JS` 未被回归；`source_files` 只查 `.exists()` 放行目录；`docs/INDEX.md` 目录链接未展开而误报孤儿。
+- **正例（Good）**：关键脚本逻辑保留真实运行或 `--self-test` 负控回归，文件引用严格校验 `is_file()`，索引链接正确展开目录下文档。

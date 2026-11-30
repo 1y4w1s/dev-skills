@@ -11,7 +11,7 @@
 
 ## 2. Numeric Stability & Dirty-Data Stress Checklist (`break-ui`)
 Before marking any view done, test it against hostile data:
-- **Dynamic numbers**: apply `font-variant-numeric: tabular-nums` to counters, timers, currency, percentages, and table columns so rapid updates never jitter horizontally.
+- **Dynamic numbers**: apply `font-variant-numeric: tabular-nums` to counters, timers, currency, percentages, and table columns; annotate dynamic elements with `data-numeric`, `data-counter`, `.kpi-value`, or `td.num` (e.g. `<span data-counter style="font-variant-numeric: tabular-nums">1,234</span>`) so `ui_runtime_probe.py` verifies them alongside numeric `td` / `[role="cell"]` cells.
 - **Overflow & CJK/long-URL defense**:
   - Flex/grid text containers must set `min-width: 0` + `overflow-wrap: anywhere` (or `break-words`) so unbroken 300-char URLs or German/CJK strings never trigger horizontal scroll.
   - Never use `white-space: nowrap` without pairing `overflow: hidden; text-overflow: ellipsis` or an explicit horizontal scroll wrapper (`overflow-x: auto`).

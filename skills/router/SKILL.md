@@ -7,15 +7,15 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 
 ## How Routing Works
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
-2. Load **only** the `active` domain skill(s) matching the task (1–2 per phase; never preload unrelated domains). For composite product-to-delivery tasks, execute sequentially by phase (`prd -> arch -> backend -> docs` or `ux -> frontend`) instead of loading all skills at once.
+2. Load **only** 1–2 `active` domain skills per phase; for end-to-end tasks run sequentially (`prd -> ux-design -> arch -> frontend / backend -> docs`).
 3. Read-only lookups that neither change artifacts nor pass judgment load no domain skill.
-4. **Planned-Domain Guard**: Never invoke a `planned` standalone domain skill. For frontend-scoped XSS/CSP, Playwright E2E, or LCP/CLS/INP, route to `skills/frontend/SKILL.md`. For other `planned` domains (`storage`, `ai`, `security`, `testing`, `release`), state the coverage gap explicitly and escalate implementation-specific gaps rather than inventing rules.
+4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains (`storage`, `ai`, `security`, `testing`, `release`), state the gap and escalate rather than inventing rules.
 5. **Cross-Domain Precedence & Conflict Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design decisions; `frontend` owns engineering execution and gates.
    - **Product & Architecture (`prd` + `arch`)**: `Data Integrity & Security Invariants > User & Business Scope & Non-Goals > Architecture Elegance`.
-     - `prd` owns scope, RBAC policy, `CAP-xx`, and observable `PRD-xx`; `arch` owns ADRs, C4, single-writer table ownership, NFRs, and `BND-xx` mechanisms.
-     - On any real conflict between `prd` and `arch`, log a new `OQ-xx`, escalate to the human Owner for ruling, and block downstream implementation until resolved.
+     - `prd` owns scope/RBAC/`CAP-xx`/`PRD-xx`; `arch` owns ADRs/C4/single-writer/NFRs/`BND-xx`. Escalate real conflicts via `OQ-xx` and block until resolved.
    - **Backend (`backend`)**: `Data Integrity & Fail-Closed Security > Tier-Scoped Reliability & Resource Bounds > Clean-Code Subtraction > Micro-Optimization`. Escalate any `backend` vs `arch` invariant conflict via `OQ-xx`.
+   - **Docs vs Business/Arch (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR/arch content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
 
 ## Domain Routing Table (11 Lifecycle Domains — 6 Active, 5 Planned)
 
@@ -26,9 +26,9 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 | 3 | System Architecture (`arch`) | `active` | tech-stack ADR, NFR/SLO baseline, C4 boundaries, single-writer ownership, `BND-xx`, migrations, DR/rollback | `skills/arch/SKILL.md` |
 | 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
 | 5 | Backend & Concurrency (`backend`) | `active` | APIs, RFC 9457, BOPLA/BOLA, locks, idempotency, webhooks, queues, retries, SSRF, `be_gate.py` | `skills/backend/SKILL.md` |
-| 6 | Database & Storage (`storage`) | `planned` | schema, indexes, transactions, migrations, atomic writes | — |
+| 6 | Database & Storage (`storage`) | `planned` | schema, indexes, transactions, migrations, atomic writes | interim: `skills/arch/SKILL.md` |
 | 7 | AI / RAG Engineering (`ai`) | `planned` | chunking, retrieval, context budget, tool-call guardrails, evals | — |
-| 8 | Security & AppSec (`security`) | `planned` | authz, write guards, injection/SSRF/path-traversal, secret redaction | — |
+| 8 | Security & AppSec (`security`) | `planned` | cross-cutting (prd/arch/frontend/backend hold fragments); deep crypto/AppSec planned (escalate `OQ-xx`) | — |
 | 9 | QA & Testing (`testing`) | `planned` | unit/integration tests, fault injection, regression gates | — |
 | 10 | DevOps & Release (`release`) | `planned` | CI/CD, cross-platform builds, SemVer, CHANGELOG, rollback | — |
 | 11 | Docs & Knowledge Ops (`docs`) | `active` | `docs/**`, `README`, `SKILL.md`, doc drift, failure ledger, `doc_gate.py` | See `docs-*` Sub-Routing below |

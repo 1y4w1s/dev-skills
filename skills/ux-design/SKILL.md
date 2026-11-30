@@ -29,6 +29,7 @@ When two rules compete on the same surface, resolve strictly in this order:
 ## Lazy-Loaded References (Load ONLY When Needed)
 - `references/style-matrix.md` — load when recommending or selecting a visual style (`Business Kind × Surface Mode` gate, `Do Not Use For` matrix, and `variance`/`motion`/`density` dials).
 - `references/art-direction-and-iteration.md` — load on flagship pages or redesigns to lock a 4-line Aesthetic Direction Card (reference anchor, color temperature, display voice, hero centerpiece) and run >= 1 real-screenshot critique pass.
-- `references/surface-modes.md` — load when choosing Surface Mode (`Persuade`/`Operate`/`Read`/`Experience`), deciding `Refinement` vs `Redesign`, or building/auditing any verified archetype (`SM-01`–`SM-15`).
+- `references/surface-modes.md` — load when choosing Surface Mode (`Persuade`/`Operate`/`Read`/`Experience`), `Refinement` vs `Redesign`, or building `SM-01`–`SM-08`.
+- `references/surface-modes-dark-and-editorial.md` — load when building or auditing `SM-09`–`SM-15` (analytics, AI/Diff, triage, experience, dark overlays, state matrices, mobile touch).
 - `references/anti-slop.md` — load when auditing or designing marketing pages, dashboards, or cards to eliminate AI-slop tells and enforce real asset discipline.
 - `references/color-and-type.md` — load when defining color tokens, dark/light themes, contrast budgets, or CJK/Latin typography scales.
