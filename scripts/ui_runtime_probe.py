@@ -195,6 +195,7 @@ DOM_AUDIT_JS = """
   }
 
   const lowContrast = [];
+  let skippedContrastCount = 0;
   const hasDirectText = (el) => Array.from(el.childNodes).some(
     (n) => n.nodeType === 3 && n.textContent && n.textContent.trim()
   );
@@ -211,7 +212,10 @@ DOM_AUDIT_JS = """
     if (cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
     const rawFg = parseRgba(cs.color);
     const bg = resolveBg(el);
-    if (!rawFg || !bg) continue;
+    if (!rawFg || !bg) {
+      skippedContrastCount += 1;
+      continue;
+    }
     const fg = rawFg.a < 1 ? compositeOver(rawFg, bg) : rawFg;
     const ratio = contrastRatio(fg, bg);
     const fontSize = parseFloat(cs.fontSize) || 16;
@@ -255,6 +259,7 @@ DOM_AUDIT_JS = """
     small_hit_targets: smallHitTargets,
     missing_tabular_nums: missingTabularNums,
     low_contrast: lowContrast.slice(0, 20),
+    skipped_contrast_count: skippedContrastCount,
     active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
   };
 }
@@ -487,7 +492,9 @@ def main(
         elif status == "ERROR":
             print(f"[ERROR] {report['reason']}")
         elif status == "PASS":
-            print(f"[PASS] runtime probe clean across {len(report['viewports'])} viewports")
+            total_skipped = sum(vp.get("skipped_contrast_count", 0) for vp in report["viewports"])
+            note = f" (skipped_contrast={total_skipped})" if total_skipped else ""
+            print(f"[PASS] runtime probe clean across {len(report['viewports'])} viewports{note}")
         else:
             print(f"[FAIL] runtime probe detected defects on {report['target']}")
             for vp in report["viewports"]:

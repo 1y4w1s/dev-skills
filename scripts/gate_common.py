@@ -20,43 +20,66 @@ def finding_fingerprint(rule_id: str, file: str, detail: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def load_baseline(path: Path) -> set[str]:
+def load_baseline(path: Path, expected_root: str | None = None) -> dict[str, int]:
     if not path.is_file():
         raise FileNotFoundError(f"Baseline file not found: {path}")
     data = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or not isinstance(data.get("fingerprints"), list):
         raise ValueError("Baseline JSON must be an object with a 'fingerprints' list")
-    return {str(fp) for fp in data["fingerprints"] if isinstance(fp, str)}
+    if expected_root is not None and data.get("root") and data.get("root") != expected_root:
+        raise ValueError(
+            f"Baseline root mismatch: expected '{expected_root}', got '{data.get('root')}'"
+        )
+    raw_counts = data.get("counts")
+    if isinstance(raw_counts, dict):
+        return {str(k): int(v) for k, v in raw_counts.items() if isinstance(k, str) and int(v) > 0}
+    return {str(fp): 1 for fp in data["fingerprints"] if isinstance(fp, str)}
 
 
-def write_baseline(path: Path, findings: Sequence[Any]) -> int:
-    seen: dict[str, dict[str, str]] = {}
+def write_baseline(path: Path, findings: Sequence[Any], root_id: str = "") -> int:
+    counts: dict[str, int] = {}
+    items: dict[str, dict[str, Any]] = {}
     for f in findings:
         fp = finding_fingerprint(f.rule_id, f.file, f.detail)
-        if fp not in seen:
-            seen[fp] = {
+        counts[fp] = counts.get(fp, 0) + 1
+        if fp not in items:
+            items[fp] = {
                 "fingerprint": fp,
                 "rule_id": f.rule_id,
                 "file": f.file,
                 "detail": f.detail,
+                "count": 1,
             }
+        else:
+            items[fp]["count"] = counts[fp]
     payload = {
-        "version": 1,
-        "count": len(seen),
-        "fingerprints": sorted(seen.keys()),
-        "items": [seen[k] for k in sorted(seen.keys())],
+        "version": 2,
+        "root": root_id,
+        "count": len(findings),
+        "fingerprints": sorted(counts.keys()),
+        "counts": {k: counts[k] for k in sorted(counts.keys())},
+        "items": [items[k] for k in sorted(items.keys())],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return len(seen)
+    return len(findings)
 
 
-def filter_baseline(findings: Sequence[T], baseline_fps: set[str]) -> tuple[list[T], int]:
+def filter_baseline(
+    findings: Sequence[T], baseline_counts: dict[str, int] | set[str]
+) -> tuple[list[T], int]:
+    remaining = (
+        {fp: 1 for fp in baseline_counts}
+        if isinstance(baseline_counts, set)
+        else dict(baseline_counts)
+    )
     kept: list[T] = []
     suppressed = 0
     for f in findings:
         fp = finding_fingerprint(f.rule_id, f.file, f.detail)
-        if fp in baseline_fps:
+        quota = remaining.get(fp, 0)
+        if quota > 0:
+            remaining[fp] = quota - 1
             suppressed += 1
         else:
             kept.append(f)

@@ -508,6 +508,9 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual(doc_gate.main(["check", str(base), "--baseline", str(bl)]), 0)
             (docs / "c.md").write_text("# New unindexed doc\n", encoding="utf-8")
             self.assertEqual(doc_gate.main(["check", str(base), "--baseline", str(bl)]), 1)
+            self.assertEqual(
+                doc_gate.main(["check", str(base / "nope_root"), "--write-baseline", str(bl)]), 2
+            )
 
 
 if __name__ == "__main__":

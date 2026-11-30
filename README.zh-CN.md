@@ -9,7 +9,7 @@
 ## 核心机制
 
 1. **按任务自动路由（`skills/router/SKILL.md`）**：按当前任务域与阶段仅加载 1~2 个 `active` 领域 Skill（含 `docs-*` 子路由、跨领域仲裁优先级与冲突升级路径），杜绝上下文膨胀和左右脑互搏。
-2. **零依赖确定性门禁（`scripts/doc_gate.py`、`scripts/ui_gate.py`、`scripts/be_gate.py`）**：基于 Python 3.10+ 标准库词法/解析器/AST 执行检查，配套双语规则包（`locales/zh-CN.json`、`locales/en.json`，覆盖 31 条已声明规则：12 条文档 + 13 条 UI + 6 条后端）；`ui_gate.py` 还支持 `--doctrine` 输出 `anti-slop.md` 静态警告（仅覆盖 `html/css/scss`，TSX/JSX/Vue 会输出 `UI_DOCTRINE_UNSUPPORTED_EXT` 须人工核对；静态门禁通过仅代表语法合规，**不代表视觉验收**，UI 交付仍需 L3c 独立审查）；其中 `doc_gate.py` 还支持受影响文档追踪（`affected`）、单写入者事件保留式去重失败台账（`docs/failures.md`）与重试熔断（`record-failure --max-retries 2`，超限返回退出码 `2`）。
+2. **零依赖确定性门禁（`scripts/doc_gate.py`、`scripts/ui_gate.py`、`scripts/be_gate.py`）**：基于 Python 3.10+ 标准库词法/解析器/AST 执行检查，配套双语规则包（`locales/zh-CN.json`、`locales/en.json`，覆盖 31 条已声明规则：29 条静态不变量 + 2 条编码故障规则，共 12 条文档 + 13 条 UI + 6 条后端）；三门禁统一支持 `--write-baseline <file>`、`--baseline <file>`（按出现次数计数并绑定仓库根）与行内 `gate-ignore: <RULE_ID>` 抑制；`ui_gate.py` 还支持 `--doctrine` 输出 `anti-slop.md` 静态警告（仅覆盖 `html/css/scss`，TSX/JSX/Vue 会输出 `UI_DOCTRINE_UNSUPPORTED_EXT` 须人工核对；静态门禁通过仅代表语法合规，**不代表视觉验收**，UI 交付仍需 L3c 独立审查）；其中 `doc_gate.py` 还支持受影响文档追踪（`affected`）、单写入者事件保留式去重失败台账（`docs/failures.md`）与重试熔断（`record-failure --max-retries 2`，超限返回退出码 `2`）。
 3. **可选运行时真实 DOM 探针（`scripts/ui_runtime_probe.py`）**：四态合约（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），基于 Playwright 检查桌面 `1440x900`、半屏 `820x900`、移动 `375x812` 及 `prefers-reduced-motion: reduce` 下的溢出、破图、对比度、热区、等宽数字与减动效抑制；页面崩溃返回 `ERROR`（退出码 `1`），缺少浏览器运行时显式输出 `SKIPPED_MISSING_RUNTIME`（代表 L3b 未执行，必须在 L3c 中披露；加 `--require-runtime` 返回退出码 `3`）。
 
 ## 11 领域建设状态（当前 6 / 11 已上线）

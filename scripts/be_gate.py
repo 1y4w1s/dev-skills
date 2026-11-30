@@ -173,19 +173,31 @@ def _is_inprocess_http_client(
     return False
 
 
+def _has_dynamic_transport(call: ast.Call, inprocess_transports: set[str]) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "transport":
+            if isinstance(kw.value, ast.Name) and kw.value.id not in inprocess_transports:
+                return True
+            if not isinstance(kw.value, ast.Call):
+                return True
+    return False
+
+
 def _collect_bindings(
     tree: ast.AST, aliases: dict[str, str]
-) -> tuple[dict[str, bool], dict[str, bool], set[str], set[str]]:
+) -> tuple[dict[str, bool], dict[str, bool], set[str], set[str], set[str]]:
     """Collect one-hop bindings:
     - http_clients: var_name -> True if ctor has valid timeout or in-process transport
     - bool_vars: var_name -> constant bool value
     - test_env_vars: var_names bound to TESTING/TEST_MODE env vars
     - inprocess_transports: var_names bound to ASGI/WSGI/Mock transports
+    - dynamic_transport_clients: var_names of httpx clients with unresolvable transport=
     """
     http_clients: dict[str, bool] = {}
     bool_vars: dict[str, bool] = {}
     test_env_vars: set[str] = set()
     inprocess_transports: set[str] = set()
+    dynamic_transport_clients: set[str] = set()
 
     def _record_assign(target: ast.AST, value: ast.AST) -> None:
         if not isinstance(target, ast.Name):
@@ -202,6 +214,12 @@ def _collect_bindings(
             if ctor in HTTP_CLIENT_CTORS:
                 has_to, _, _ = _has_non_none_timeout(value)
                 inproc = _is_inprocess_http_client(value, aliases, inprocess_transports)
+                if (
+                    not has_to
+                    and not inproc
+                    and _has_dynamic_transport(value, inprocess_transports)
+                ):
+                    dynamic_transport_clients.add(name)
                 http_clients[name] = (has_to or inproc) if ctor != "requests.Session" else False
                 return
         for sub in ast.walk(value):
@@ -220,7 +238,13 @@ def _collect_bindings(
             for item in node.items:
                 if item.optional_vars is not None:
                     _record_assign(item.optional_vars, item.context_expr)
-    return http_clients, bool_vars, test_env_vars, inprocess_transports
+    return (
+        http_clients,
+        bool_vars,
+        test_env_vars,
+        inprocess_transports,
+        dynamic_transport_clients,
+    )
 
 
 def _is_broad_exception(exc_type: ast.expr | None) -> bool:
@@ -339,27 +363,38 @@ def _is_http_call(
     aliases: dict[str, str],
     http_clients: dict[str, bool],
     inprocess_transports: set[str],
-) -> tuple[bool, str, bool]:
-    """Return (is_http, label, client_has_default_timeout)."""
+    dynamic_transport_clients: set[str],
+) -> tuple[bool, str, bool, bool]:
+    """Return (is_http, label, client_has_default_timeout, has_dynamic_transport)."""
     dotted = _resolve_dotted(node.func, aliases)
     if dotted is not None:
         parts = dotted.split(".")
         if len(parts) >= 2 and parts[0] in {"requests", "httpx"} and parts[-1] in HTTP_VERBS:
-            return True, dotted, False
+            return True, dotted, False, False
         if dotted in {"urllib.request.urlopen", "urlopen"}:
-            return True, dotted, False
+            return True, dotted, False, False
     if isinstance(node.func, ast.Attribute) and node.func.attr in HTTP_VERBS:
         recv = node.func.value
         if isinstance(recv, ast.Name) and recv.id in http_clients:
-            return True, f"{recv.id}.{node.func.attr}", http_clients[recv.id]
+            return (
+                True,
+                f"{recv.id}.{node.func.attr}",
+                http_clients[recv.id],
+                recv.id in dynamic_transport_clients,
+            )
         if isinstance(recv, ast.Call):
             ctor = _resolve_dotted(recv.func, aliases)
             if ctor in HTTP_CLIENT_CTORS:
                 has_to, _, _ = _has_non_none_timeout(recv)
                 inproc = _is_inprocess_http_client(recv, aliases, inprocess_transports)
+                dyn_t = (
+                    not has_to
+                    and not inproc
+                    and _has_dynamic_transport(recv, inprocess_transports)
+                )
                 default_ok = (has_to or inproc) if ctor != "requests.Session" else False
-                return True, f"{ctor}().{node.func.attr}", default_ok
-    return False, "", False
+                return True, f"{ctor}().{node.func.attr}", default_ok, dyn_t
+    return False, "", False, False
 
 
 def _check_test_expr(
@@ -394,9 +429,13 @@ def _scan_python_file(
 
     is_test = _is_test_file(rel_path, root_is_test_dir)
     aliases = _build_import_map(tree)
-    http_clients, bool_vars, test_env_vars, inprocess_transports = _collect_bindings(
-        tree, aliases
-    )
+    (
+        http_clients,
+        bool_vars,
+        test_env_vars,
+        inprocess_transports,
+        dynamic_transport_clients,
+    ) = _collect_bindings(tree, aliases)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler):
@@ -457,8 +496,8 @@ def _scan_python_file(
 
         elif isinstance(node, ast.Call):
             # 1. HTTP client calls missing explicit non-None timeout
-            is_http, http_label, client_has_to = _is_http_call(
-                node, aliases, http_clients, inprocess_transports
+            is_http, http_label, client_has_to, dyn_transport = _is_http_call(
+                node, aliases, http_clients, inprocess_transports, dynamic_transport_clients
             )
             if is_http:
                 has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
@@ -482,7 +521,16 @@ def _scan_python_file(
                         )
                     )
                 elif not client_has_to and not has_to and not has_pos_to:
-                    if has_kwargs:
+                    if dyn_transport:
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_HTTP_DYNAMIC_TRANSPORT",
+                                rel_str,
+                                node.lineno,
+                                f"{http_label}(...) uses dynamic transport= not statically known",
+                            )
+                        )
+                    elif has_kwargs:
                         unknowns.append(
                             UnknownItem(
                                 "BE_HTTP_DYNAMIC_KWARGS",
@@ -705,7 +753,7 @@ def check_path_report(
     )
     if baseline_path is not None:
         all_findings, _ = gate_common.filter_baseline(
-            all_findings, gate_common.load_baseline(baseline_path)
+            all_findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
         )
     all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
@@ -794,8 +842,18 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         if args.write_baseline is not None:
-            written = gate_common.write_baseline(args.write_baseline, report.findings)
-            print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+            if report.status == "ERROR":
+                for u in report.unknowns:
+                    print(f"[ERROR] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+                return 2
+            if report.status == "UNKNOWN" and args.strict_unknown:
+                for u in report.unknowns:
+                    print(f"[UNKNOWN] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+                return 1
+            written = gate_common.write_baseline(
+                args.write_baseline, report.findings, root_id=Path(args.target).resolve().name
+            )
+            print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
             return 0
 
         if report.status == "UNKNOWN":

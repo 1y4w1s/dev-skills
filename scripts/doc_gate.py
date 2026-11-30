@@ -696,7 +696,7 @@ def check_repo(
     )
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
-            findings, gate_common.load_baseline(baseline_path)
+            findings, gate_common.load_baseline(baseline_path, expected_root=repo_root.name)
         )
     return findings
 
@@ -937,6 +937,9 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = Path(args.repo_root).resolve()
 
     if args.command == "check":
+        if not repo_root.is_dir():
+            print(f"[ERROR] Repo root not found: {repo_root}", file=sys.stderr)
+            return 2
         try:
             findings = check_repo(
                 repo_root=repo_root,
@@ -954,8 +957,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
         if args.write_baseline is not None:
-            written = gate_common.write_baseline(args.write_baseline, findings)
-            print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+            written = gate_common.write_baseline(
+                args.write_baseline, findings, root_id=repo_root.name
+            )
+            print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
             return 0
         payload = {
             "passed": len(findings) == 0,

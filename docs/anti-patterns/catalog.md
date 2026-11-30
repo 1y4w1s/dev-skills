@@ -51,3 +51,15 @@
 ## AP-10：Mock 替代真实执行与路径类型混淆
 - **危害**：探针单测全程 Mock 页面对象导致真实 `DOM_AUDIT_JS` 未被回归；`source_files` 只查 `.exists()` 放行目录；`docs/INDEX.md` 目录链接未展开而误报孤儿。
 - **正例（Good）**：关键脚本逻辑保留真实运行或 `--self-test` 负控回归，文件引用严格校验 `is_file()`，索引链接正确展开目录下文档。
+
+## AP-11：Baseline 指纹去重吞并同文件新增同型违规（False Green on Repeat Violations）
+- **危害**：基线只存去重后的 `rule_id|file|detail` 集合，当文件已有 2 处相同违规并写入基线后，新增第 3 处相同违规会被同一指纹静默吞掉并返回 `PASS`。
+- **正例（Good）**：基线记录每个指纹的出现次数（`counts`），过滤时按配额逐条扣减，超额的新增违规必须立即 `FAIL`。
+
+## AP-12：`--write-baseline` 在 `ERROR` / 错路径上铸出跨仓致盲基线
+- **危害**：`--write-baseline` 在检查状态判定前无条件返回 `0` 且不绑定仓库根目录身份，导致拼错路径时把 `INDEX_MISSING` 写进基线并跨仓误压真实缺口。
+- **正例（Good）**：`--write-baseline` 严格 Fail-Closed（`ERROR` 退出 `2`、`--strict-unknown` 下 `UNKNOWN` 退出 `1`），并在基线 JSON 中绑定 `root` 标识，加载时校验不匹配即报错。
+
+## AP-13：运行时探针遇 `backgroundImage` 静默跳过对比度检测
+- **危害**：`resolveBg` 遇到渐变或背景图返回 `null` 后直接 `continue` 且无计数上报，导致渐变底上的低对比度文字静默返回 `PASS`。
+- **正例（Good）**：显式累计并输出 `skipped_contrast_count`，让人工或 L3c 复审知道有多少文本节点未能静态解析背景。

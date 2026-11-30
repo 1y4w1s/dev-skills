@@ -1877,7 +1877,7 @@ def check_path_report(
     )
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
-            findings, gate_common.load_baseline(baseline_path)
+            findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
         )
     findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     unknowns.sort(key=lambda x: (x.file, x.line, x.rule_id))
@@ -1994,8 +1994,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
     if args.write_baseline is not None:
-        written = gate_common.write_baseline(args.write_baseline, report.findings)
-        print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+        if report.status == "UNKNOWN" and args.strict_unknown:
+            for u in report.unknowns:
+                print(f"[UNKNOWN] {u.rule_id} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+            return 1
+        written = gate_common.write_baseline(
+            args.write_baseline, report.findings, root_id=target.resolve().name
+        )
+        print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
         return 0
     passed: bool | None = (
         False

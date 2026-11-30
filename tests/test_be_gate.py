@@ -371,6 +371,47 @@ class TestBeGate(unittest.TestCase):
             )
             self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 1)
 
+            # Occurrence counting: 2 identical violations in baseline must catch a 3rd new one
+            dup = base / "dup.py"
+            dup.write_text(
+                "import requests\n"
+                "requests.get('https://a.test')\n"
+                "requests.get('https://a.test')\n",
+                encoding="utf-8",
+            )
+            bl2 = base / "bl2.json"
+            self.assertEqual(be_gate.main(["check", str(dup), "--write-baseline", str(bl2)]), 0)
+            self.assertEqual(be_gate.main(["check", str(dup), "--baseline", str(bl2)]), 0)
+            dup.write_text(
+                "import requests\n"
+                "requests.get('https://a.test')\n"
+                "requests.get('https://a.test')\n"
+                "requests.get('https://a.test')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.main(["check", str(dup), "--baseline", str(bl2)]), 1)
+
+            # Cross-root baseline mismatch -> exit 2; missing target --write-baseline -> exit 2
+            other = base / "other.py"
+            other.write_text("import requests\nrequests.get('https://a.test')\n", encoding="utf-8")
+            self.assertEqual(be_gate.main(["check", str(other), "--baseline", str(bl2)]), 2)
+            self.assertEqual(
+                be_gate.main(["check", str(base / "nope"), "--write-baseline", str(bl2)]), 2
+            )
+
+            # Dynamic transport parameter -> UNKNOWN (not FAIL)
+            dyn = base / "dyn.py"
+            dyn.write_text(
+                "import httpx\n"
+                "def call(transport):\n"
+                "    c = httpx.AsyncClient(transport=transport)\n"
+                "    return c.get('/ping')\n",
+                encoding="utf-8",
+            )
+            rep_dyn = be_gate.check_path_report(dyn, lang="en")
+            self.assertEqual(rep_dyn.status, "UNKNOWN")
+            self.assertEqual(rep_dyn.unknowns[0].code, "BE_HTTP_DYNAMIC_TRANSPORT")
+
 
 if __name__ == "__main__":
     unittest.main()
