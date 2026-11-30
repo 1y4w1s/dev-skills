@@ -19,6 +19,7 @@
     "INDEX_TOO_LONG": "Master index exceeds line budget; move prose into leaf docs",
     "FRONTMATTER_MISSING": "Leaf doc missing required metadata (doc_type, status, source_files)",
     "INVALID_DOC_TYPE": "doc_type is not in the allowed set",
+    "INVALID_STATUS": "status is not in the allowed set (draft/proposed/accepted/active/deprecated/superseded)",
     "BROKEN_SOURCE_FILE": "Referenced path in source_files does not exist",
     "BROKEN_LINK": "Relative Markdown link or local image target does not exist",
     "ORPHAN_DOC": "Document is not linked from docs/INDEX.md",

@@ -613,12 +613,11 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
     def test_skill_line_budgets_and_examples_red_to_green(self) -> None:
-        for rel in (
-            "skills/router/SKILL.md",
-            "skills/ux-design/SKILL.md",
-            "skills/frontend/SKILL.md",
-        ):
-            lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+        skill_files = sorted((ROOT / "skills").glob("*/SKILL.md"))
+        self.assertGreaterEqual(len(skill_files), 10)
+        for skill_md in skill_files:
+            rel = skill_md.relative_to(ROOT).as_posix()
+            lines = skill_md.read_text(encoding="utf-8").splitlines()
             self.assertLessEqual(len(lines), 80, f"{rel} exceeded 80 lines ({len(lines)})")
         for ref in sorted((ROOT / "skills").rglob("references/*.md")):
             lines = ref.read_text(encoding="utf-8").splitlines()
@@ -646,6 +645,67 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(code_after, 0)
         after_out = json.loads(buf_after.getvalue())
         self.assertTrue(after_out["passed"])
+
+
+    def test_router_and_docs_active_domain_ssot_parity(self) -> None:
+        import re
+
+        router_text = (ROOT / "skills/router/SKILL.md").read_text(encoding="utf-8")
+        row_re = re.compile(
+            r"^\|\s*(\d+)\s*\|[^|]*\(`([a-z]+)`\)\s*\|\s*`(active|planned)`\s*\|[^|]*\|([^|]+)\|$"
+        )
+        router_domains: dict[int, tuple[str, str, str]] = {}
+        for line in router_text.splitlines():
+            m = row_re.match(line.strip())
+            if m:
+                num = int(m.group(1))
+                router_domains[num] = (m.group(2), m.group(3), m.group(4).strip())
+
+        self.assertEqual(len(router_domains), 11, "Router must declare all 11 domains")
+        active_nums = {n for n, (_, st, _) in router_domains.items() if st == "active"}
+        planned_nums = {n for n, (_, st, _) in router_domains.items() if st == "planned"}
+        self.assertEqual(active_nums, {1, 2, 3, 4, 11})
+        self.assertEqual(planned_nums, {5, 6, 7, 8, 9, 10})
+
+        # Verify every active domain's declared skill entry path exists on disk
+        for n in active_nums:
+            slug, _, entry = router_domains[n]
+            if slug == "docs":
+                for sub in ("init", "orchestrator", "worker", "reviewer", "audit"):
+                    self.assertTrue((ROOT / f"skills/docs-{sub}/SKILL.md").is_file())
+            else:
+                paths = [
+                    t
+                    for t in entry.split("`")
+                    if t.startswith("skills/") and t.endswith("SKILL.md")
+                ]
+                self.assertEqual(len(paths), 1, f"Domain #{n} ({slug}) must name one SKILL.md")
+                self.assertTrue((ROOT / paths[0]).is_file(), f"Missing {paths[0]}")
+
+        # Parse active/planned domain number sets in README.md, README.zh-CN.md, overview.md
+        def extract_nums(line_text: str) -> set[int]:
+            return {int(x) for x in re.findall(r"(?:\*\*|`|^|\s)(\d+)\.\s", line_text)}
+
+        readme_en = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"{len(active_nums)} / 11 Active", readme_en)
+        en_active = next(line for line in readme_en.splitlines() if "**Active (" in line)
+        en_planned = next(line for line in readme_en.splitlines() if "**Planned (" in line)
+        self.assertEqual(extract_nums(en_active), active_nums)
+        self.assertEqual(extract_nums(en_planned), planned_nums)
+
+        readme_zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
+        self.assertIn(f"{len(active_nums)} / 11 已上线", readme_zh)
+        zh_active = next(line for line in readme_zh.splitlines() if "**已上线（Active" in line)
+        zh_planned = next(line for line in readme_zh.splitlines() if "**规划中（Planned" in line)
+        self.assertEqual(extract_nums(zh_active), active_nums)
+        self.assertEqual(extract_nums(zh_planned), planned_nums)
+
+        overview = (ROOT / "docs/architecture/overview.md").read_text(encoding="utf-8")
+        self.assertIn(f"当前已实现（{len(active_nums)} / 11）", overview)
+        ov_active = next(line for line in overview.splitlines() if "**当前已实现" in line)
+        ov_planned = next(line for line in overview.splitlines() if "**当前尚未实现" in line)
+        self.assertEqual(extract_nums(ov_active), active_nums)
+        self.assertEqual(extract_nums(ov_planned), planned_nums)
 
 
 if __name__ == "__main__":

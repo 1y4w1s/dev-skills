@@ -5,7 +5,9 @@
     "\\bTODO\\b",
     "\\[待补\\]",
     "\\[待补充\\]",
-    "\\[待完善\\]"
+    "\\[待完善\\]",
+    "待补充",
+    "待完善"
   ],
   "chronicle_heading_patterns": [
     "^#{1,6}\\s+20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b",
@@ -22,6 +24,7 @@
     "INDEX_TOO_LONG": "主索引超过行数上限，请将正文下沉到单主题叶文档",
     "FRONTMATTER_MISSING": "叶文档缺少必需元数据（doc_type / status / source_files）",
     "INVALID_DOC_TYPE": "doc_type 不在允许范围内",
+    "INVALID_STATUS": "status 不在允许范围内（draft/proposed/accepted/active/deprecated/superseded）",
     "BROKEN_SOURCE_FILE": "source_files 中引用的源码路径不存在",
     "BROKEN_LINK": "内部相对链接或本地图片目标不存在",
     "ORPHAN_DOC": "文档未被 docs/INDEX.md 收录（孤儿文档）",

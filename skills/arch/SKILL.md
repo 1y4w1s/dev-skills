@@ -1,0 +1,25 @@
+---
+name: arch
+description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C4 boundaries, single-writer data ownership, remote/async BND-xx inventory, schema/API evolution, and L3C-ARCH-01..05 with a Zero-Fabrication gate.
+---
+
+# System Architecture Skill (`arch`)
+
+## Ownership & Precedence
+- **Owns**: Tech-stack ADRs, NFR/SLO & capacity baselines, C4 container/component boundaries, table/store-level single-writer data ownership, remote/async boundary inventory (`BND-xx`), schema migration & API/event versioning, authz enforcement & audit, observability, env parity, and DR/release rollback.
+- **Does NOT own**: Product goals, Non-Goals, or business RBAC policy (reference `PRD-xx` / `CAP-xx` from `prd`).
+- **Precedence & Conflicts**: Follows `skills/router/SKILL.md` §5; genuine `prd`/`arch` conflicts log an `OQ-xx` and escalate to the human Owner.
+
+## Zero-Fabrication & Open-Questions Gate (Hard Rule)
+- **Never invent technical constraints**: Do not fabricate QPS/throughput, P95 latency, data volume, RTO/RPO, existing company stack/ERP lock-in, cloud topology, or compliance mandates.
+- **Isolate unknowns explicitly**: Record every unconfirmed constraint in `## Open Questions` (schema in `skills/prd/references/scope-and-modules.md`) before locking ADRs or capacity designs. Never write literal `TBD`/`TODO`.
+
+## Progressive Reference Loading (Load Only What This Task Needs)
+| Task Facet | Load Reference |
+|---|---|
+| Tech-stack ADR (incl. hard-constraint evidence rule) & NFR/SLO baseline | `skills/arch/references/tech-stack-adr.md` |
+| C4 single-writer, `BND-xx` inventory, migrations, env parity & `L3C-ARCH-01..05` | `skills/arch/references/boundaries-and-failure.md` |
+
+## Persistence & Verification
+- `arch` is the sole content author for ADRs (`docs/decisions/adr-<nnn>-<slug>.md`, `doc_type: decision`, `status: proposed | accepted`) and system designs (`docs/architecture/<slug>.md`, `doc_type: architecture`, `status: draft | active`).
+- Pre-register new docs in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --lang <lang>`, and pass independent `docs-reviewer` using `L3C-ARCH-01..05` (`Writer != Reviewer`).

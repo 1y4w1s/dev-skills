@@ -364,5 +364,63 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual(filtered_details, {"../../untracked.py"})
 
 
+    def test_status_validation_case_insensitive_placeholder_and_compat_window(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "INDEX.md").write_text(
+                "# Index\n- [Bad](bad.md)\n- [Compat](compat.md)\n",
+                encoding="utf-8",
+            )
+            (root / "docs" / "bad.md").write_text(
+                "---\ndoc_type: plan\nstatus: bogus\nsource_files: []\n---\n\n"
+                "# Bad\n\nLeave todo: fix later.\n",
+                encoding="utf-8",
+            )
+            compat_lines = ["<!-- header -->"] * 12 + [
+                "# Compat Doc",
+                "",
+                "> updated 2026-11-30 · v0.1.0",
+                "",
+                "Clean body.",
+            ]
+            (root / "docs" / "compat.md").write_text(
+                "\n".join(compat_lines) + "\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(root, lang="en", frontmatter_mode="compat")
+            by_file = {(f.file, f.rule_id) for f in findings}
+            self.assertIn(("docs/bad.md", "INVALID_STATUS"), by_file)
+            self.assertIn(("docs/bad.md", "PLACEHOLDER_LEFT"), by_file)
+            self.assertNotIn(("docs/compat.md", "FRONTMATTER_MISSING"), by_file)
+
+    def test_tracked_only_rejects_untracked_source_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            (root / "src").mkdir()
+            (root / "src" / "untracked.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "INDEX.md").write_text(
+                "# Index\n- [A](a.md)\n", encoding="utf-8"
+            )
+            (root / "docs" / "a.md").write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files:\n  - src/untracked.py\n---\n# A\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                ["git", "add", "docs/INDEX.md", "docs/a.md"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            findings_untracked = doc_gate.check_repo(root, lang="en", tracked_only=True)
+            self.assertEqual(
+                [(f.file, f.rule_id) for f in findings_untracked],
+                [("docs/a.md", "BROKEN_SOURCE_FILE")],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

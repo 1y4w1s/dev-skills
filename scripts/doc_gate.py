@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import unquote
 
 ALLOWED_DOC_TYPES = {"architecture", "guide", "decision", "plan", "reference"}
+ALLOWED_STATUSES = {"draft", "proposed", "accepted", "active", "deprecated", "superseded"}
 CURRENT_STATE_DOC_TYPES = {"architecture", "guide", "reference"}
 EXEMPT_LEAF_NAMES = {"index.md", "failures.md"}
 UPDATED_STAMP_RE = re.compile(r"(?i)^\s*>\s*updated\s+20\d{2}-\d{2}-\d{2}\b")
@@ -30,6 +31,7 @@ DOC_RULE_IDS = (
     "INDEX_TOO_LONG",
     "FRONTMATTER_MISSING",
     "INVALID_DOC_TYPE",
+    "INVALID_STATUS",
     "BROKEN_SOURCE_FILE",
     "BROKEN_LINK",
     "ORPHAN_DOC",
@@ -300,8 +302,9 @@ def _is_excluded(rel_to_docs: str, rel_to_repo: str, exclude_prefixes: list[str]
     return False
 
 
-def _has_updated_stamp(lines: list[str]) -> bool:
-    return any(UPDATED_STAMP_RE.search(line) for line in lines[:10])
+def _has_updated_stamp(lines: list[str], body_start: int = 0) -> bool:
+    window_end = max(20, body_start + 10)
+    return any(UPDATED_STAMP_RE.search(line) for line in lines[:window_end])
 
 
 def _is_negated_placeholder_mention(text: str, match: re.Match[str]) -> bool:
@@ -449,7 +452,7 @@ def check_repo(
     if not docs_root.is_dir():
         return findings
 
-    placeholder_res = [re.compile(p) for p in locale.get("placeholder_patterns", [])]
+    placeholder_res = [re.compile(p, re.IGNORECASE) for p in locale.get("placeholder_patterns", [])]
     heading_res = [
         re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_heading_patterns", [])
     ]
@@ -507,7 +510,7 @@ def check_repo(
             if missing:
                 require_frontmatter = (
                     frontmatter_mode == "strict"
-                    or (frontmatter_mode == "compat" and not _has_updated_stamp(lines))
+                    or (frontmatter_mode == "compat" and not _has_updated_stamp(lines, body_start))
                 )
                 if require_frontmatter:
                     findings.append(
@@ -533,11 +536,28 @@ def check_repo(
                             doc_type,
                         )
                     )
+                status_val = str(meta["status"]).strip()
+                if status_val not in ALLOWED_STATUSES:
+                    findings.append(
+                        Finding(
+                            "INVALID_STATUS",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["INVALID_STATUS"],
+                            status_val,
+                        )
+                    )
                 raw_srcs = meta["source_files"]
                 src_files = raw_srcs if isinstance(raw_srcs, list) else [raw_srcs]
                 for raw_src in src_files:
                     norm_src = normalize_rel_path(str(raw_src))
-                    if not (repo_root / norm_src).exists():
+                    exists = (
+                        norm_src in tracked_files
+                        if tracked_only
+                        else (repo_root / norm_src).exists()
+                    )
+                    if not exists:
                         findings.append(
                             Finding(
                                 "BROKEN_SOURCE_FILE",
