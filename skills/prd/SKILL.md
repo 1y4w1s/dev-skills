@@ -12,11 +12,13 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Never invent unconfirmed facts**: Do not fabricate business rules, tenant/auth policies, user/data scale, existing company stack/ERP constraints, SLA/compliance targets, or external integrations.
-- **Isolate unknowns explicitly**: Record every missing fact in `## Open Questions` (schema in `references/scope-and-modules.md`) and do not lock blocked decisions until the owner confirms. Never write literal `TBD`, `TODO`, or `[待补]` (use `Unconfirmed` / `待确认` inside `Open Questions`).
+- **Keep asking; never close early and guess**: While blocking unknowns remain, continue focused questioning via `references/interview-grill.md` instead of prematurely drafting with silent assumptions.
+- **Isolate deferred unknowns explicitly**: Only when the Owner explicitly defers an item, record it in `## Open Questions` (schema in `references/scope-and-modules.md`) and never lock blocked decisions. Never write literal `TBD`, `TODO`, or `[待补]` (use `Unconfirmed` / `待确认`).
 
 ## Progressive Reference Loading (Load Only What This Task Needs)
 | Task Facet | Load Reference |
 |---|---|
+| Ambiguous requirements or unresolved blocking `OQ-xx` (iterative grill loop) | `skills/prd/references/interview-grill.md` |
 | Problem, Non-Goals, `Open Questions` schema, `CAP-xx` map, multi-tenant RBAC & uniqueness | `skills/prd/references/scope-and-modules.md` |
 | `PRD-xx` Expected Behavior Matrix, 4 negative columns, `L3C-PRD-01..05` | `skills/prd/references/behavior-matrix.md` |
 

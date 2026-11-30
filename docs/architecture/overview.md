@@ -31,7 +31,7 @@ source_files:
 | 路径 | 职责 | 边界约束 |
 |---|---|---|
 | `skills/router/SKILL.md` | 总自动路由器：映射 11 个领域与 `docs-*` 五入口子路由，作为跨领域优先级栈与冲突升级路径的唯一真源 | 严格 `<= 80` 行；`planned` 域显式提示缺口，不虚构规则 |
-| `skills/prd/SKILL.md` & `references/` | 产品与 PRD 设计：问题与 Non-Goals、多租户 RBAC 与业务键唯一性、业务能力图（`CAP-xx`）、四负向列行为矩阵（`PRD-xx`，含 fail-closed）与 `L3C-PRD-01..05` | 强制零意淫与 `Open Questions` 门禁；不越权定义技术栈或表级单写入者 |
+| `skills/prd/SKILL.md` & `references/` | 产品与 PRD 设计：前置追问防提前收口协议（`interview-grill.md`）、问题与 Non-Goals、多租户 RBAC 与业务键唯一性、`CAP-xx`、四负向列 `PRD-xx` 与 `L3C-PRD-01..05` | 存在未敲定阻塞项时持续提问、严禁提前收口意淫；不越权定义技术栈或表级单写入者 |
 | `skills/ux-design/SKILL.md` & `references/` | UI/UX 设计决策：4 种 Surface Mode、Refinement/Redesign、OKLCH/WCAG、CJK 排版、真实视觉资产与反 AI 味 | 仅管设计决策，明确页面级零溢出与组件级横向滚动容器的边界 |
 | `skills/arch/SKILL.md` & `references/` | 系统架构设计：技术栈 ADR（硬约束须举证出处与 Owner）、带出处/Owner 的 NFR 基线、C4 表级单写入者与 `CAP->C4` 覆盖、远程 `BND-xx` 清单、迁移对账/环境一致性/灾备与 `L3C-ARCH-01..05` | 强制零意淫与 `Open Questions` 门禁；超时重试仅限远程/异步边界 |
 | `skills/frontend/SKILL.md` & `references/` | 前端工程实现：6 状态完备、URL-as-state、`AbortController` 竞态保护、频率分级动效物理、`tabular-nums` 与脏数据容错 | 仅管工程执行与验证，遵守 `ux-design` 优先级栈 |

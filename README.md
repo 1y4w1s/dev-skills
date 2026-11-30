@@ -19,6 +19,11 @@
 | **Active (5)** | **1. Product & PRD** (`skills/prd/`) · **2. UI/UX Design** (`skills/ux-design/`) · **3. System Architecture** (`skills/arch/`) · **4. Frontend** (`skills/frontend/`, `scripts/ui_gate.py`, `scripts/ui_runtime_probe.py`, `examples/ui-slop-before\|after/`) · **11. Docs & Knowledge Ops** (`skills/docs-*`, `scripts/doc_gate.py`) |
 | **Planned (6)** | 5. Backend & Concurrency · 6. Database & Storage · 7. AI/RAG · 8. Security · 9. QA & Testing · 10. DevOps & Release |
 
+## Use in Another Project (2 Steps)
+
+1. **Load skills in your AI harness**: Clone this repo and copy/symlink `skills/` into your harness skill directory (e.g., `~/.claude/skills/` or `<your-repo>/.claude/skills/`), pointing your project instructions at `skills/router/SKILL.md`.
+2. **Run deterministic gates on your repo**: Copy `scripts/` and `locales/` into your project (or invoke them directly from your local clone: `python /path/to/dev-skills/scripts/doc_gate.py check . --lang zh-CN`). Requires Python 3.10+ only.
+
 ## Quickstart
 
 ```bash

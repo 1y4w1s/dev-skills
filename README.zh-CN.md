@@ -19,6 +19,11 @@
 | **已上线（Active · 5）** | **1. 产品/PRD**（`skills/prd/`）· **2. UI/UX 设计**（`skills/ux-design/`）· **3. 系统架构**（`skills/arch/`）· **4. 前端工程**（`skills/frontend/`、`scripts/ui_gate.py`、`scripts/ui_runtime_probe.py`、`examples/ui-slop-before\|after/`）· **11. 技术文档与知识治理**（`skills/docs-*`、`scripts/doc_gate.py`） |
 | **规划中（Planned · 6）** | 5. 后端与并发竞态 · 6. 数据与存储 · 7. AI/RAG 工程 · 8. 安全防线 · 9. 测试/测开 · 10. DevOps 与发布 |
 
+## 在其他项目里直接接入（2 步）
+
+1. **加载 Skills**：克隆本仓库，将 `skills/` 复制或软链到你的 AI 宿主目录（如 `~/.claude/skills/` 或 `<你的项目>/.claude/skills/`），并在项目 `CLAUDE.md` 中指明总入口 `skills/router/SKILL.md`。
+2. **运行确定性门禁**：将 `scripts/` 与 `locales/` 一并拷入目标仓库，或直接跨目录调用（`python <dev-skills路径>/scripts/doc_gate.py check . --lang zh-CN`），仅需 Python 3.10+，零第三方依赖。
+
 ## 快速上手
 
 ```bash

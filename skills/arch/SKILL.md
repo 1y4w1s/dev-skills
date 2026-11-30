@@ -12,7 +12,8 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Never invent technical constraints**: Do not fabricate QPS/throughput, P95 latency, data volume, RTO/RPO, existing company stack/ERP lock-in, cloud topology, or compliance mandates.
-- **Isolate unknowns explicitly**: Record every unconfirmed constraint in `## Open Questions` (schema in `skills/prd/references/scope-and-modules.md`) before locking ADRs or capacity designs. Never write literal `TBD`/`TODO`.
+- **Keep asking; never close early and guess**: While blocking NFR/stack/integration constraints remain unconfirmed, keep interviewing via `skills/prd/references/interview-grill.md` instead of fabricating defaults.
+- **Isolate deferred unknowns explicitly**: Record explicitly deferred constraints in `## Open Questions` (schema in `skills/prd/references/scope-and-modules.md`) before locking ADRs or capacity designs. Never write literal `TBD`/`TODO`.
 
 ## Progressive Reference Loading (Load Only What This Task Needs)
 | Task Facet | Load Reference |

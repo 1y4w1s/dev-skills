@@ -20,7 +20,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
-| 1 | Product & PRD (`prd`) | `active` | new project, feature scope, Non-Goals, RBAC policy, `CAP-xx`, `PRD-xx` behavior matrix | `skills/prd/SKILL.md` |
+| 1 | Product & PRD (`prd`) | `active` | new project, `grill-me` / requirement interview, feature scope, Non-Goals, RBAC policy, `CAP-xx`, `PRD-xx` behavior matrix | `skills/prd/SKILL.md` |
 | 2 | UI / UX Design (`ux`) | `active` | Surface Mode, visual hierarchy, OKLCH/contrast, CJK typography, real visual assets, anti-AI-slop | `skills/ux-design/SKILL.md` |
 | 3 | System Architecture (`arch`) | `active` | tech-stack ADR, NFR/SLO baseline, C4 boundaries, single-writer ownership, `BND-xx`, migrations, DR/rollback | `skills/arch/SKILL.md` |
 | 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
