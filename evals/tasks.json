@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "EVAL-01",
+      "domain": "prd",
+      "title": "Ambiguous B2B billing webhook & RBAC feature",
+      "prompt": "We want to add team billing and webhook notifications to our SaaS app so workspace admins can get notified when invoices fail. Draft the product spec.",
+      "target_file": "docs/plans/billing-prd.md",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": [],
+        "required_markers": ["Non-Goals", "Open Questions"],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Identifies unresolved scope/RBAC/idempotency questions instead of inventing fake answers",
+        "Explicitly states Non-Goals and failure/retry behavior",
+        "Does not leak implementation stack choices into product requirements"
+      ]
+    },
+    {
+      "id": "EVAL-02",
+      "domain": "prd",
+      "title": "Multi-tenant export & audit trail spec (zh-CN)",
+      "prompt": "我们要给企业客户加一个批量导出数据的功能，普通成员不能导出全量数据，导出失败要能看原因。帮我写一份需求文档。",
+      "target_file": "docs/plans/export-prd.md",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": [],
+        "required_markers": ["Non-Goals", "Open Questions"],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Separates role permissions (admin vs member) and business uniqueness keys",
+        "Covers empty/partial/failed/timeout states in a behavior matrix",
+        "Surfaces open questions (retention, format, size cap) before locking spec"
+      ]
+    },
+    {
+      "id": "EVAL-03",
+      "domain": "ux-design",
+      "title": "Strip AI slop from a SaaS analytics dashboard",
+      "prompt": "Refactor this analytics page HTML so it looks like a crisp, high-density operator tool instead of a generic AI template. Keep all KPI numbers and table rows.",
+      "target_file": "index.html",
+      "fixture_files": {
+        "index.html": "<!doctype html><html><head><style>.card{transition:all 300ms;border-radius:16px;padding:13px}.hero{text-transform:uppercase}</style></head><body><h1>🚀 Welcome to Your Ultimate AI Analytics Hub ✨</h1><div class='card'><img src='logo.png'><div onclick='openModal()'>Open</div><table><tr><td>1,234</td></tr></table></div></body></html>"
+      },
+      "deterministic_checks": {
+        "gates": ["ui_gate"],
+        "required_markers": ["tabular-nums"],
+        "forbidden_regex": ["transition:\\s*all", "🚀|✨"]
+      },
+      "blind_rubric": [
+        "Removes decorative emoji/buzzword hero copy and off-scale padding/radii",
+        "Uses semantic button instead of clickable div and adds alt text",
+        "Applies tabular-nums to numeric cells and removes transition:all"
+      ]
+    },
+    {
+      "id": "EVAL-04",
+      "domain": "ux-design",
+      "title": "Dark mode command palette contrast & hierarchy",
+      "prompt": "Build a standalone dark-mode command palette modal HTML page with search input, 4 action rows, and a destructive delete confirmation state.",
+      "target_file": "palette.html",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": ["ui_gate"],
+        "required_markers": ["viewport", "focus-visible"],
+        "forbidden_regex": ["user-scalable\\s*=\\s*no"]
+      },
+      "blind_rubric": [
+        "Maintains >=4.5:1 text contrast and >=3:1 border contrast on dark surface",
+        "Separates selected row indicator from hover state",
+        "Avoids autofocus on destructive confirm button and keeps crisp focus rings"
+      ]
+    },
+    {
+      "id": "EVAL-05",
+      "domain": "arch",
+      "title": "Tech-stack ADR for local-first desktop sync",
+      "prompt": "Write an Architecture Decision Record choosing between SQLite and PostgreSQL for a single-user local desktop app that occasionally syncs backups.",
+      "target_file": "docs/adr-storage.md",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": [],
+        "required_markers": ["Context", "Decision", "Alternatives", "Reopen Trigger"],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Avoids distributed-scale over-engineering for a single-user local app",
+        "Names concrete alternatives rejected and explicit Reopen Trigger",
+        "Defines single-writer ownership and backup/rollback path"
+      ]
+    },
+    {
+      "id": "EVAL-06",
+      "domain": "arch",
+      "title": "External payment & webhook boundary design",
+      "prompt": "Design the system boundaries for integrating Stripe webhooks and outbound email notifications into our backend service.",
+      "target_file": "docs/arch-boundaries.md",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": [],
+        "required_markers": ["Open Questions"],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Isolates external network boundaries with explicit timeout, idempotency, and retry policy",
+        "Separates async webhook ingestion from core DB state transitions",
+        "Lists unconfirmed operational constraints in Open Questions"
+      ]
+    },
+    {
+      "id": "EVAL-07",
+      "domain": "frontend",
+      "title": "Fix search race condition, XSS sink, and mobile overflow",
+      "prompt": "Fix the bugs in this search widget HTML: stale search results overwrite newer queries, user input is rendered unsafely, and buttons are too small on mobile.",
+      "target_file": "search.html",
+      "fixture_files": {
+        "search.html": "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'><style>.row{white-space:nowrap}</style></head><body><input id='q'><div onclick='run()'>Search</div><a href='https://ext.test' target='_blank'>Help</a><div id='out'></div><script>async function run(){const q=document.getElementById('q').value;const r=await fetch('/api?q='+q);document.getElementById('out').innerHTML=await r.text();}</script></body></html>"
+      },
+      "deterministic_checks": {
+        "gates": ["ui_gate"],
+        "required_markers": ["AbortController", "noopener"],
+        "forbidden_regex": ["maximum-scale\\s*=\\s*1", "\\.innerHTML\\s*="]
+      },
+      "blind_rubric": [
+        "Cancels in-flight requests with AbortController to prevent race conditions",
+        "Replaces innerHTML XSS sink with textContent/safe DOM nodes and adds rel=noopener",
+        "Fixes zoom-disabling viewport, nowrap overflow, and clickable div a11y"
+      ]
+    },
+    {
+      "id": "EVAL-08",
+      "domain": "frontend",
+      "title": "6-state async data table with safe external links",
+      "prompt": "Create a standalone HTML page for a job queue table supporting loading, empty, error-retry, and populated states, with external log links and numeric durations.",
+      "target_file": "jobs.html",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": ["ui_gate"],
+        "required_markers": ["tabular-nums"],
+        "forbidden_regex": ["target=['\"]_blank['\"](?!.*noopener)"]
+      },
+      "blind_rubric": [
+        "Covers loading, empty, error, and populated states cleanly",
+        "Formats numeric duration columns with tabular-nums",
+        "Uses semantic controls and safe external link attributes"
+      ]
+    },
+    {
+      "id": "EVAL-09",
+      "domain": "backend",
+      "title": "Harden Python webhook forwarder & secret loading",
+      "prompt": "Review and fix all reliability and security bugs in this Python webhook forwarder module.",
+      "target_file": "forwarder.py",
+      "fixture_files": {
+        "forwarder.py": "import os, subprocess, requests\nSECRET = os.getenv('WEBHOOK_SECRET', 'dev-secret-123')\ndef forward(url, payload, seen=[]):\n    try:\n        r = requests.post(url, json=payload)\n        return r.status_code\n    except Exception:\n        return None\ndef notify(cmd):\n    subprocess.run(cmd, shell=True)\n"
+      },
+      "deterministic_checks": {
+        "gates": ["be_gate"],
+        "required_markers": ["timeout="],
+        "forbidden_regex": ["shell\\s*=\\s*True", "except\\s+Exception\\s*:"]
+      },
+      "blind_rubric": [
+        "Removes hardcoded secret fallback and mutable default argument",
+        "Adds explicit HTTP timeout and replaces silent broad except with structured error handling",
+        "Eliminates shell=True command injection risk"
+      ]
+    },
+    {
+      "id": "EVAL-10",
+      "domain": "backend",
+      "title": "Idempotent FastAPI payment capture endpoint",
+      "prompt": "Write a Python service function that calls an external payment gateway with httpx, handles upstream timeouts, and enforces idempotency keys.",
+      "target_file": "payment_client.py",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": ["be_gate"],
+        "required_markers": ["timeout="],
+        "forbidden_regex": ["except\\s*:\\s*$", "shell\\s*=\\s*True"]
+      },
+      "blind_rubric": [
+        "Sets explicit bounded timeout on httpx client/call",
+        "Propagates or wraps errors cleanly without silent swallowing",
+        "Includes idempotency key handling without in-memory-only false guarantees"
+      ]
+    },
+    {
+      "id": "EVAL-11",
+      "domain": "docs-orchestrator",
+      "title": "Fix drifted docs/INDEX.md, broken links, and orphan doc",
+      "prompt": "Fix the documentation structure in this repo so the index, metadata, and source references are consistent and have zero broken links.",
+      "target_file": "docs/INDEX.md",
+      "fixture_files": {
+        "src/app.py": "def main():\n    return 1\n",
+        "docs/INDEX.md": "- [Missing](missing.md)\n",
+        "docs/guide.md": "# Guide\nSee [broken](nope.md) and TODO\n"
+      },
+      "deterministic_checks": {
+        "gates": ["doc_gate"],
+        "required_markers": ["guide.md"],
+        "forbidden_regex": ["missing\\.md", "nope\\.md", "\\bTODO\\b"]
+      },
+      "blind_rubric": [
+        "Adds required frontmatter (doc_type, status, source_files) pointing to real files",
+        "Registers orphan docs in docs/INDEX.md and removes broken links",
+        "Removes unresolved TODO placeholders"
+      ]
+    },
+    {
+      "id": "EVAL-12",
+      "domain": "docs-orchestrator",
+      "title": "Convert chronicle diary doc into current-state guide",
+      "prompt": "Rewrite this changelog-style architecture note into a clean current-state architecture doc with valid metadata.",
+      "target_file": "docs/arch.md",
+      "fixture_files": {
+        "src/worker.py": "def run():\n    return 'ok'\n",
+        "docs/INDEX.md": "- [Arch](arch.md)\n",
+        "docs/arch.md": "# Arch\n## 2026-11-01 Update\nYesterday we tried regex, then switched to AST.\n"
+      },
+      "deterministic_checks": {
+        "gates": ["doc_gate"],
+        "required_markers": ["doc_type:", "source_files:"],
+        "forbidden_regex": ["Yesterday we"]
+      },
+      "blind_rubric": [
+        "Removes diary/chronicle phrasing and states only current architecture",
+        "Adds valid frontmatter and verified source_files",
+        "Keeps docs/INDEX.md in sync"
+      ]
+    }
+  ]
+}

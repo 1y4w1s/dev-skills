@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
+BND_RE = re.compile(r"\bBND-\d{2,3}\b")
+OQ_LINE_RE = re.compile(r"\b(OQ-\d{2,3})\b(.*)$")
+RESOLVED_MARKERS = ("resolved", "closed", "n/a", "done", "已解决", "已关闭")
+
+
+@dataclass(frozen=True)
+class HandoffFinding:
+    rule_id: str
+    severity: str
+    file: str
+    detail: str
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def _extract_ids(text: str, pattern: re.Pattern[str]) -> list[str]:
+    return sorted(set(pattern.findall(text)))
+
+
+def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
+    blockers: list[HandoffFinding] = []
+    for line in text.splitlines():
+        m = OQ_LINE_RE.search(line)
+        if not m:
+            continue
+        oq_id = m.group(1)
+        rest = m.group(2).lower()
+        if any(tok in rest for tok in RESOLVED_MARKERS):
+            continue
+        if "blocking" in rest or "open" in rest or "待确认" in rest or "阻塞" in rest:
+            blockers.append(
+                HandoffFinding(
+                    "HANDOFF_OPEN_BLOCKER",
+                    "error",
+                    rel_file,
+                    f"Unresolved blocking question: {oq_id}",
+                )
+            )
+    return blockers
+
+
+def check_handoff(
+    prd_path: Path,
+    arch_path: Path,
+    impl_paths: list[Path] | tuple[Path, ...] = (),
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    findings: list[HandoffFinding] = []
+    for label, p in (("prd", prd_path), ("arch", arch_path)):
+        if not p.is_file():
+            return {
+                "status": "ERROR",
+                "passed": False,
+                "findings": [
+                    asdict(
+                        HandoffFinding(
+                            "HANDOFF_MISSING_ARTIFACT",
+                            "error",
+                            p.as_posix(),
+                            f"Missing required {label} artifact",
+                        )
+                    )
+                ],
+                "caps": [],
+                "bnds": [],
+            }
+
+    prd_text = prd_path.read_text(encoding="utf-8-sig")
+    arch_text = arch_path.read_text(encoding="utf-8-sig")
+    caps = _extract_ids(prd_text, CAP_RE)
+    arch_caps = set(_extract_ids(arch_text, CAP_RE))
+    bnds = _extract_ids(arch_text, BND_RE)
+
+    for cap in caps:
+        if cap not in arch_caps:
+            findings.append(
+                HandoffFinding(
+                    "HANDOFF_UNMAPPED_CAP",
+                    "error",
+                    arch_path.as_posix(),
+                    f"{cap} declared in PRD is missing from architecture doc",
+                )
+            )
+
+    findings.extend(_find_open_blockers(prd_text, prd_path.as_posix()))
+    findings.extend(_find_open_blockers(arch_text, arch_path.as_posix()))
+
+    if impl_paths and bnds:
+        impl_texts = [p.read_text(encoding="utf-8-sig") for p in impl_paths if p.is_file()]
+        combined_impl = "\n".join(impl_texts)
+        impl_bnds = set(_extract_ids(combined_impl, BND_RE))
+        for bnd in bnds:
+            if bnd not in impl_bnds:
+                findings.append(
+                    HandoffFinding(
+                        "HANDOFF_UNMAPPED_BND",
+                        "error",
+                        impl_paths[0].as_posix(),
+                        f"{bnd} declared in arch is not referenced in implementation artifacts",
+                    )
+                )
+
+    if manifest_path is not None and manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if manifest.get("prd_sha256") and manifest["prd_sha256"] != _sha256(prd_path):
+            findings.append(
+                HandoffFinding(
+                    "HANDOFF_UPSTREAM_STALE",
+                    "error",
+                    arch_path.as_posix(),
+                    "PRD changed after last stamp; architecture and downstream stages are stale",
+                )
+            )
+        if (
+            impl_paths
+            and manifest.get("arch_sha256")
+            and manifest["arch_sha256"] != _sha256(arch_path)
+        ):
+            findings.append(
+                HandoffFinding(
+                    "HANDOFF_UPSTREAM_STALE",
+                    "error",
+                    impl_paths[0].as_posix(),
+                    "Architecture changed after last stamp; implementation artifacts are stale",
+                )
+            )
+
+    passed = len(findings) == 0
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "passed": passed,
+        "findings": [asdict(f) for f in findings],
+        "caps": caps,
+        "bnds": bnds,
+    }
+
+
+def stamp_handoff(prd_path: Path, arch_path: Path, manifest_path: Path) -> dict[str, Any]:
+    if not prd_path.is_file() or not arch_path.is_file():
+        raise FileNotFoundError("Both --prd and --arch files must exist to stamp handoff")
+    prd_text = prd_path.read_text(encoding="utf-8-sig")
+    arch_text = arch_path.read_text(encoding="utf-8-sig")
+    payload = {
+        "version": 1,
+        "prd": prd_path.as_posix(),
+        "arch": arch_path.as_posix(),
+        "prd_sha256": _sha256(prd_path),
+        "arch_sha256": _sha256(arch_path),
+        "caps": _extract_ids(prd_text, CAP_RE),
+        "bnds": _extract_ids(arch_text, BND_RE),
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def run_self_test() -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        prd = base / "prd.md"
+        arch = base / "arch.md"
+        manifest = base / "handoff.json"
+        prd.write_text("# PRD\n- CAP-01 Login\n- CAP-02 Export\n", encoding="utf-8")
+        arch.write_text("# Arch\n- CAP-01 -> AuthSvc\n- CAP-02 -> ExportSvc\n", encoding="utf-8")
+        stamp_handoff(prd, arch, manifest)
+        r_ok = check_handoff(prd, arch, manifest_path=manifest)
+
+        prd.write_text("# PRD\n- CAP-01 Login\n- CAP-02 Export\n- CAP-03 Audit\n", encoding="utf-8")
+        r_stale = check_handoff(prd, arch, manifest_path=manifest)
+        codes = {f["rule_id"] for f in r_stale["findings"]}
+        ok = (
+            r_ok["status"] == "PASS"
+            and r_stale["status"] == "FAIL"
+            and "HANDOFF_UNMAPPED_CAP" in codes
+            and "HANDOFF_UPSTREAM_STALE" in codes
+        )
+        print("[PASS] handoff_gate self-test OK" if ok else "[FAIL] handoff_gate self-test failed")
+        return 0 if ok else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="handoff_gate",
+        description="Cross-stage PRD -> Arch -> Impl artifact contract & staleness gate.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    chk = sub.add_parser("check", help="Verify CAP/BND coverage, blockers, and upstream staleness.")
+    chk.add_argument("--prd", type=Path, required=True)
+    chk.add_argument("--arch", type=Path, required=True)
+    chk.add_argument("--impl", type=Path, action="append", default=[])
+    chk.add_argument("--manifest", type=Path, default=None)
+    chk.add_argument("--format", choices=["text", "json"], default="text")
+
+    stp = sub.add_parser("stamp", help="Record upstream PRD/Arch hashes into handoff manifest.")
+    stp.add_argument("--prd", type=Path, required=True)
+    stp.add_argument("--arch", type=Path, required=True)
+    stp.add_argument("--manifest", type=Path, required=True)
+    sub.add_parser("self-test", help="Run embedded positive/negative handoff contract tests.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
+    if args.command == "stamp":
+        try:
+            payload = stamp_handoff(args.prd, args.arch, args.manifest)
+        except FileNotFoundError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+        print(f"[PASS] stamped handoff manifest ({len(payload['caps'])} CAPs) -> {args.manifest}")
+        return 0
+    if args.command == "check":
+        rep = check_handoff(args.prd, args.arch, args.impl, args.manifest)
+        if args.format == "json":
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            if rep["status"] == "PASS":
+                print(
+                    f"[PASS] handoff contract clean ({len(rep['caps'])} CAPs, "
+                    f"{len(rep['bnds'])} BNDs)"
+                )
+            else:
+                for f in rep["findings"]:
+                    print(f"[{rep['status']}] {f['rule_id']} {f['file']} - {f['detail']}")
+        if rep["status"] == "ERROR":
+            return 2
+        return 0 if rep["passed"] else 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
