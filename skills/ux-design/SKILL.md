@@ -20,13 +20,14 @@ When two rules compete on the same surface, resolve strictly in this order:
 4. **Visual Polish**: subtle depth, micro-feedback, and editorial craft.
 
 ## Mandatory Execution Order
-1. **Pick Surface Mode** (`Persuade` / `Operate` / `Read` / `Experience`) and **Change Scope** (`Refinement` vs `Redesign`) before sketching layout.
+1. **Pick Surface Mode** (`Persuade` / `Operate` / `Read` / `Experience`), **Change Scope** (`Refinement` vs `Redesign`), and (for flagship surfaces) lock a 4-line **Aesthetic Direction Card** (`references/art-direction-and-iteration.md`) before sketching layout.
 2. **Establish Hierarchy First**: define primary focal element, secondary support, and chrome suppression (Inverted-L chrome for `Operate`, single focal hero for `Persuade`, calm reading column for `Read`).
 3. **Lock Visual Tokens**: derive surfaces from a minimal perceptual palette (OKLCH/LCH base + accent + contrast) and framework-native spacing scale (4px grid).
 4. **Source Real Assets**: corporate/marketing surfaces require real product UI captures, verified photography, or purposeful diagrams—never synthetic gradient blobs or stock-looking AI hero fills.
-5. **Run Anti-Slop Pass**: strip decorative badges, fake status strings, chartjunk, and off-scale spacing before handing off to `frontend`.
+5. **Run Anti-Slop & Visual Critique Pass**: strip decorative badges/chartjunk, and on flagship surfaces execute >= 1 real-screenshot critique & polish loop (`references/art-direction-and-iteration.md`) before handing off to `frontend`.
 
 ## Lazy-Loaded References (Load ONLY When Needed)
+- `references/art-direction-and-iteration.md` — load on flagship pages or redesigns to lock a 4-line Aesthetic Direction Card (reference anchor, color temperature, display voice, hero centerpiece) and run >= 1 real-screenshot critique pass.
 - `references/surface-modes.md` — load when choosing Surface Mode (`Persuade`/`Operate`/`Read`/`Experience`), deciding `Refinement` vs `Redesign`, or building/auditing any verified archetype (`SM-01`–`SM-15`).
 - `references/anti-slop.md` — load when auditing or designing marketing pages, dashboards, or cards to eliminate AI-slop tells and enforce real asset discipline.
 - `references/color-and-type.md` — load when defining color tokens, dark/light themes, contrast budgets, or CJK/Latin typography scales.
