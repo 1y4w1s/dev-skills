@@ -1571,7 +1571,7 @@ def _collect_doctrine_css(
                             "doctrine",
                             rel_file,
                             line_no,
-                            "Heading font-size > 20px; OK on Persuade/Read, waive or reduce to 16-18px on Operate shells",
+                            "Heading > 20px (OK Persuade/Read; 16-18px Operate)",
                             f"{sel} -> font-size: {val}",
                         )
                     )
@@ -1584,7 +1584,7 @@ def _collect_doctrine_css(
                             "doctrine",
                             rel_file,
                             line_no,
-                            "Panel/card border-radius > 8px; anti-slop.md prefers crisp 6-8px radii",
+                            "Panel/card border-radius > 8px; crisp 6-8px preferred",
                             f"{sel} -> border-radius: {val}",
                         )
                     )
@@ -1595,7 +1595,7 @@ def _collect_doctrine_css(
                         "doctrine",
                         rel_file,
                         line_no,
-                        "Uppercase kicker label; remove decorative kickers unless carrying real taxonomy",
+                        "Uppercase kicker; drop decorative kickers",
                         f"{sel} -> text-transform: uppercase",
                     )
                 )
@@ -1639,7 +1639,7 @@ class _DoctrineHtmlScanner(HTMLParser):
                                 "doctrine",
                                 self.rel_file,
                                 line_no,
-                                "Panel/card border-radius > 8px; anti-slop.md prefers crisp 6-8px radii",
+                                "Panel/card border-radius > 8px; crisp 6-8px preferred",
                                 tok,
                             )
                         )
@@ -1650,7 +1650,7 @@ class _DoctrineHtmlScanner(HTMLParser):
                         "doctrine",
                         self.rel_file,
                         line_no,
-                        "Uppercase kicker label; remove decorative kickers unless carrying real taxonomy",
+                        "Uppercase kicker; drop decorative kickers",
                         tok,
                     )
                 )
