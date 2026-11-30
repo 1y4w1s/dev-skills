@@ -71,16 +71,30 @@ DOM_AUDIT_JS = """
     const l2 = luminance(c2);
     return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
   };
+  const compositeOver = (fg, bg) => {
+    const a = Math.max(0, Math.min(1, fg.a));
+    return {
+      r: fg.r * a + bg.r * (1 - a),
+      g: fg.g * a + bg.g * (1 - a),
+      b: fg.b * a + bg.b * (1 - a),
+      a: 1,
+    };
+  };
   const resolveBg = (el) => {
+    const layers = [];
     let cur = el;
     while (cur && cur.nodeType === 1) {
       const cs = getComputedStyle(cur);
       if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;
       const bg = parseRgba(cs.backgroundColor);
-      if (bg && bg.a > 0.05) return bg;
+      if (bg && bg.a > 0) layers.push(bg);
       cur = cur.parentElement;
     }
-    return { r: 255, g: 255, b: 255, a: 1 };
+    let acc = { r: 255, g: 255, b: 255, a: 1 };
+    for (let i = layers.length - 1; i >= 0; i--) {
+      acc = compositeOver(layers[i], acc);
+    }
+    return acc;
   };
   const parseMaxSec = (raw) => {
     return (raw || '0s').split(',').reduce((acc, part) => {
@@ -168,6 +182,7 @@ DOM_AUDIT_JS = """
   };
   for (const el of document.querySelectorAll('td, [role="cell"]')) {
     if (checkedNumEls.has(el) || el.querySelector(numSel)) continue;
+    if (el.hasAttribute('data-non-tabular') || el.closest('[data-non-tabular]')) continue;
     const txt = (el.textContent || '').trim();
     if (!txt || !numericTextRe.test(txt)) continue;
     const fvn = getComputedStyle(el).fontVariantNumeric || '';
@@ -194,9 +209,10 @@ DOM_AUDIT_JS = """
     if (rect.width === 0 || rect.height === 0) continue;
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
-    const fg = parseRgba(cs.color);
+    const rawFg = parseRgba(cs.color);
     const bg = resolveBg(el);
-    if (!fg || !bg) continue;
+    if (!rawFg || !bg) continue;
+    const fg = rawFg.a < 1 ? compositeOver(rawFg, bg) : rawFg;
     const ratio = contrastRatio(fg, bg);
     const fontSize = parseFloat(cs.fontSize) || 16;
     const fontWeight = parseInt(cs.fontWeight, 10) || 400;
@@ -320,6 +336,18 @@ def probe_target(
                     page_errors: list[str] = []
                     _attach_error_listeners(page, console_errors, page_errors)
                     page.goto(url, wait_until="load")
+                    if hasattr(page, "wait_for_load_state"):
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=1500)
+                        except Exception as exc:  # noqa: BLE001
+                            if "timeout" not in type(exc).__name__.lower():
+                                raise
+                    if hasattr(page, "wait_for_timeout"):
+                        page.wait_for_timeout(450 if vp["name"] == "desktop_1440x900" else 100)
+                        page.evaluate(
+                            "() => new Promise(r => requestAnimationFrame("
+                            "() => requestAnimationFrame(r)))"
+                        )
                     dom_metrics = page.evaluate(
                         DOM_AUDIT_JS,
                         {
@@ -400,9 +428,13 @@ def run_self_test(
         base = Path(tmp)
         good = base / "good.html"
         good.write_text(
-            "<!doctype html><html><body>"
-            "<button data-compact-target style='width:38px;height:38px'>Go</button>"
-            "<table><tr><td style='font-variant-numeric:tabular-nums'>1,234</td></tr></table>"
+            "<!doctype html><html><body style='background:#0b0c10;color:#ffffff'>"
+            "<button data-compact-target style='width:38px;height:38px;color:#fff;"
+            "background:#1f2937'>Go</button>"
+            "<span style='display:inline-block;padding:4px 8px;"
+            "background:rgba(255,255,255,0.08);color:#ffffff'>Chip</span>"
+            "<table><tr><td style='font-variant-numeric:tabular-nums'>1,234</td>"
+            "<td data-non-tabular>2024</td></tr></table>"
             "</body></html>",
             encoding="utf-8",
         )
@@ -410,8 +442,11 @@ def run_self_test(
         bad.write_text(
             "<!doctype html><html><body>"
             "<button style='width:36px;height:36px'>Sm</button>"
-            "<table><tr><td>1,234</td></tr></table>"
             "<small style='color:#ccc'>Low</small>"
+            "<div id='root'>Loading</div>"
+            "<script>setTimeout(() => {"
+            "document.getElementById('root').innerHTML = '<table><tr><td>1,234</td></tr></table>';"
+            "}, 400);</script>"
             "</body></html>",
             encoding="utf-8",
         )
@@ -420,7 +455,10 @@ def run_self_test(
             print("[SKIPPED_MISSING_RUNTIME] ui_runtime_probe self-test skipped")
             return 0
         r_bad = probe_target(str(bad), playwright_loader=playwright_loader)
-        ok = r_good["status"] == "PASS" and r_bad["status"] == "FAIL"
+        async_caught = r_bad["status"] == "FAIL" and any(
+            vp.get("missing_tabular_nums") for vp in r_bad.get("viewports", [])
+        )
+        ok = r_good["status"] == "PASS" and async_caught
         print("[PASS] ui_runtime_probe self-test OK" if ok else "[FAIL] self-test failed")
         return 0 if ok else 1
 

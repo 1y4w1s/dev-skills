@@ -325,6 +325,52 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_dot.status, "FAIL")
         self.assertEqual(be_gate.main(["self-test"]), 0)
 
+    def test_inprocess_transport_suppression_and_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            inproc = base / "asgi_ok.py"
+            inproc.write_text(
+                "import httpx\n"
+                "from httpx import ASGITransport, WSGITransport\n"
+                "t = ASGITransport(app=object())\n"
+                "c1 = httpx.AsyncClient(transport=t)\n"
+                "c2 = httpx.Client(transport=WSGITransport(app=object()))\n"
+                "c3 = httpx.AsyncClient(app=object())\n"
+                "c1.get('/health')\n"
+                "c2.post('/items')\n"
+                "c3.get('/ping')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.check_path_report(inproc, lang="en").status, "PASS")
+
+            ignored = base / "ignored.py"
+            ignored.write_text(
+                "import requests\n"
+                "requests.get('https://legacy.example')  # gate-ignore: BE_HTTP_MISSING_TIMEOUT\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.check_path_report(ignored, lang="en").status, "PASS")
+
+            legacy = base / "legacy.py"
+            legacy.write_text("import requests\nrequests.get('https://a.test')\n", encoding="utf-8")
+            bl = base / "baseline.json"
+            self.assertEqual(be_gate.main(["check", str(legacy), "--write-baseline", str(bl)]), 0)
+            self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 0)
+            legacy.write_text(
+                "import requests\n"
+                "# comment shift\n"
+                "requests.get('https://a.test')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 0)
+            legacy.write_text(
+                "import requests\n"
+                "requests.get('https://a.test')\n"
+                "requests.post('https://b.test')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import gate_common
+
 UI_EXTENSIONS = {".html", ".htm", ".css", ".scss", ".tsx", ".jsx", ".vue"}
 SKIP_DIRS = {
     "node_modules",
@@ -1786,6 +1788,7 @@ def check_path_report(
     locales_dir: Path | None = None,
     doctrine: bool = False,
     exclude_paths: list[str] | tuple[str, ...] = (),
+    baseline_path: Path | None = None,
 ) -> UiCheckReport:
     target = target.resolve()
     messages = load_locale_messages(lang, locales_dir=locales_dir)
@@ -1865,6 +1868,17 @@ def check_path_report(
                 warnings_list.extend(_check_doctrine_file(path, rel_str))
         warnings = tuple(warnings_list)
 
+    is_single = target.is_file()
+    findings, _ = gate_common.filter_suppressed_findings(
+        findings, target, is_single_file=is_single
+    )
+    warnings, _ = gate_common.filter_suppressed_findings(
+        warnings, target, is_single_file=is_single
+    )
+    if baseline_path is not None:
+        findings, _ = gate_common.filter_baseline(
+            findings, gate_common.load_baseline(baseline_path)
+        )
     findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     unknowns.sort(key=lambda x: (x.file, x.line, x.rule_id))
     sorted_warnings = tuple(sorted(warnings, key=lambda x: (x.file, x.line, x.rule_id)))
@@ -1919,6 +1933,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Repeatable relative path prefix to exclude (e.g. vendor, examples).",
     )
+    check_p.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
+    check_p.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        help="Write current findings to baseline JSON and exit 0.",
+    )
     sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
 
@@ -1967,10 +1988,15 @@ def main(argv: list[str] | None = None) -> int:
             lang=args.lang,
             doctrine=args.doctrine,
             exclude_paths=args.exclude,
+            baseline_path=args.baseline,
         )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
+    if args.write_baseline is not None:
+        written = gate_common.write_baseline(args.write_baseline, report.findings)
+        print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+        return 0
     passed: bool | None = (
         False
         if report.findings or (args.strict_unknown and report.unknowns)

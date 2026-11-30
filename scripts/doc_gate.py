@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+import gate_common
+
 ALLOWED_DOC_TYPES = {"architecture", "guide", "decision", "plan", "reference"}
 ALLOWED_STATUSES = {"draft", "proposed", "accepted", "active", "deprecated", "superseded"}
 CURRENT_STATE_DOC_TYPES = {"architecture", "guide", "reference"}
@@ -395,6 +397,7 @@ def check_repo(
     tracked_only: bool = False,
     ignore_link_prefixes: list[str] | tuple[str, ...] = (),
     profile: str = "general",
+    baseline_path: Path | None = None,
 ) -> list[Finding]:
     repo_root = repo_root.resolve()
     docs_root = repo_root / docs_dir
@@ -688,6 +691,13 @@ def check_repo(
                         )
                     )
 
+    findings, _ = gate_common.filter_suppressed_findings(
+        findings, repo_root, is_single_file=False
+    )
+    if baseline_path is not None:
+        findings, _ = gate_common.filter_baseline(
+            findings, gate_common.load_baseline(baseline_path)
+        )
     return findings
 
 
@@ -865,6 +875,13 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="Output format.",
     )
+    check_p.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
+    check_p.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        help="Write current findings to baseline JSON and exit 0.",
+    )
 
     aff_p = sub.add_parser("affected", help="Find docs affected by changed source files.")
     aff_p.add_argument("repo_root", nargs="?", default=".", help="Path to repository root.")
@@ -931,10 +948,15 @@ def main(argv: list[str] | None = None) -> int:
                 tracked_only=args.tracked_only,
                 ignore_link_prefixes=args.ignore_link_prefix,
                 profile=args.profile,
+                baseline_path=args.baseline,
             )
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
+        if args.write_baseline is not None:
+            written = gate_common.write_baseline(args.write_baseline, findings)
+            print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+            return 0
         payload = {
             "passed": len(findings) == 0,
             "count": len(findings),

@@ -1,5 +1,5 @@
 ---
-name: dev-skills-router
+name: router
 description: Master automatic router for dev-skills. Classifies every engineering task by lifecycle domain and file signals, loading only the 1-2 relevant active domain skills so rules stay sharp and never conflict.
 ---
 

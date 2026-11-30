@@ -848,6 +848,24 @@ class TestUiGate(unittest.TestCase):
 
         self.assertEqual(ui_gate.main(["self-test"]), 0)
 
+    def test_inline_ignore_and_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            suppressed = base / "suppressed.html"
+            suppressed.write_text(
+                "<!-- gate-ignore: UI_IMG_MISSING_ALT -->\n<img src='a.png'>\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path_report(suppressed, lang="en").status, "PASS")
+
+            legacy = base / "legacy.html"
+            legacy.write_text("<img src='a.png'>\n", encoding="utf-8")
+            bl = base / "ui-baseline.json"
+            self.assertEqual(ui_gate.main(["check", str(legacy), "--write-baseline", str(bl)]), 0)
+            self.assertEqual(ui_gate.main(["check", str(legacy), "--baseline", str(bl)]), 0)
+            legacy.write_text("<img src='a.png'>\n<div onclick='x()'></div>\n", encoding="utf-8")
+            self.assertEqual(ui_gate.main(["check", str(legacy), "--baseline", str(bl)]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

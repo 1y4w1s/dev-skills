@@ -1,0 +1,11 @@
+{
+  "name": "dev-skills",
+  "version": "0.1.0",
+  "description": "Modular, auto-routed Agent Skills and zero-dependency deterministic quality gates (11-domain engineering roadmap).",
+  "author": {
+    "name": "1y4w1s"
+  },
+  "repository": "https://github.com/1y4w1s/dev-skills",
+  "license": "MIT",
+  "skills": "./skills"
+}

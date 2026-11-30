@@ -488,6 +488,27 @@ class TestDocGate(unittest.TestCase):
 
         self.assertEqual(doc_gate.main(["self-test"]), 0)
 
+    def test_inline_ignore_and_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            docs = base / "docs"
+            docs.mkdir()
+            (base / "src.py").write_text("x = 1\n", encoding="utf-8")
+            (docs / "INDEX.md").write_text("- [A](a.md)\n", encoding="utf-8")
+            (docs / "a.md").write_text(
+                "---\ndoc_type: guide\nstatus: active\nsource_files: [src.py]\n---\n"
+                "# A\n<!-- gate-ignore: BROKEN_LINK -->\n[missing](nope.md)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(doc_gate.check_repo(base, lang="en"), [])
+
+            (docs / "b.md").write_text("# Legacy unindexed doc\n", encoding="utf-8")
+            bl = base / "doc-baseline.json"
+            self.assertEqual(doc_gate.main(["check", str(base), "--write-baseline", str(bl)]), 0)
+            self.assertEqual(doc_gate.main(["check", str(base), "--baseline", str(bl)]), 0)
+            (docs / "c.md").write_text("# New unindexed doc\n", encoding="utf-8")
+            self.assertEqual(doc_gate.main(["check", str(base), "--baseline", str(bl)]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

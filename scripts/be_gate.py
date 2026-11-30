@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import gate_common
+
 BE_RULE_IDS = (
     "BE_BARE_OR_SILENT_EXCEPT",
     "BE_HTTP_MISSING_TIMEOUT",
@@ -38,7 +40,18 @@ TEST_ENV_RE = re.compile(
     r"^(?:TESTING|TEST_MODE|IS_TEST|PYTEST_CURRENT_TEST)$",
     re.IGNORECASE,
 )
-SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", ".pytest_cache"}
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".mypy_cache",
+}
+INPROCESS_TRANSPORT_SUFFIXES = (".ASGITransport", ".WSGITransport", ".MockTransport")
 
 
 @dataclass(frozen=True)
@@ -134,17 +147,45 @@ def _has_non_none_timeout(call: ast.Call) -> tuple[bool, bool, bool]:
     return False, has_kwargs, False
 
 
+def _is_inprocess_transport_ctor(ctor: str | None) -> bool:
+    if not ctor:
+        return False
+    return ctor in {"ASGITransport", "WSGITransport", "MockTransport"} or ctor.endswith(
+        INPROCESS_TRANSPORT_SUFFIXES
+    )
+
+
+def _is_inprocess_http_client(
+    call: ast.Call, aliases: dict[str, str], inprocess_transports: set[str]
+) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "app" and not (
+            isinstance(kw.value, ast.Constant) and kw.value.value is None
+        ):
+            return True
+        if kw.arg == "transport":
+            if isinstance(kw.value, ast.Call):
+                ctor = _resolve_dotted(kw.value.func, aliases)
+                if _is_inprocess_transport_ctor(ctor):
+                    return True
+            elif isinstance(kw.value, ast.Name) and kw.value.id in inprocess_transports:
+                return True
+    return False
+
+
 def _collect_bindings(
     tree: ast.AST, aliases: dict[str, str]
-) -> tuple[dict[str, bool], dict[str, bool], set[str]]:
+) -> tuple[dict[str, bool], dict[str, bool], set[str], set[str]]:
     """Collect one-hop bindings:
-    - http_clients: var_name -> True if client ctor has valid default timeout
+    - http_clients: var_name -> True if ctor has valid timeout or in-process transport
     - bool_vars: var_name -> constant bool value
     - test_env_vars: var_names bound to TESTING/TEST_MODE env vars
+    - inprocess_transports: var_names bound to ASGI/WSGI/Mock transports
     """
     http_clients: dict[str, bool] = {}
     bool_vars: dict[str, bool] = {}
     test_env_vars: set[str] = set()
+    inprocess_transports: set[str] = set()
 
     def _record_assign(target: ast.AST, value: ast.AST) -> None:
         if not isinstance(target, ast.Name):
@@ -155,9 +196,13 @@ def _collect_bindings(
             return
         if isinstance(value, ast.Call):
             ctor = _resolve_dotted(value.func, aliases)
+            if _is_inprocess_transport_ctor(ctor):
+                inprocess_transports.add(name)
+                return
             if ctor in HTTP_CLIENT_CTORS:
                 has_to, _, _ = _has_non_none_timeout(value)
-                http_clients[name] = has_to if ctor != "requests.Session" else False
+                inproc = _is_inprocess_http_client(value, aliases, inprocess_transports)
+                http_clients[name] = (has_to or inproc) if ctor != "requests.Session" else False
                 return
         for sub in ast.walk(value):
             env_key = _extract_env_key(sub, aliases)
@@ -175,7 +220,7 @@ def _collect_bindings(
             for item in node.items:
                 if item.optional_vars is not None:
                     _record_assign(item.optional_vars, item.context_expr)
-    return http_clients, bool_vars, test_env_vars
+    return http_clients, bool_vars, test_env_vars, inprocess_transports
 
 
 def _is_broad_exception(exc_type: ast.expr | None) -> bool:
@@ -290,7 +335,10 @@ def _extract_env_key(node: ast.AST, aliases: dict[str, str]) -> str | None:
 
 
 def _is_http_call(
-    node: ast.Call, aliases: dict[str, str], http_clients: dict[str, bool]
+    node: ast.Call,
+    aliases: dict[str, str],
+    http_clients: dict[str, bool],
+    inprocess_transports: set[str],
 ) -> tuple[bool, str, bool]:
     """Return (is_http, label, client_has_default_timeout)."""
     dotted = _resolve_dotted(node.func, aliases)
@@ -308,7 +356,8 @@ def _is_http_call(
             ctor = _resolve_dotted(recv.func, aliases)
             if ctor in HTTP_CLIENT_CTORS:
                 has_to, _, _ = _has_non_none_timeout(recv)
-                default_ok = has_to if ctor != "requests.Session" else False
+                inproc = _is_inprocess_http_client(recv, aliases, inprocess_transports)
+                default_ok = (has_to or inproc) if ctor != "requests.Session" else False
                 return True, f"{ctor}().{node.func.attr}", default_ok
     return False, "", False
 
@@ -345,7 +394,9 @@ def _scan_python_file(
 
     is_test = _is_test_file(rel_path, root_is_test_dir)
     aliases = _build_import_map(tree)
-    http_clients, bool_vars, test_env_vars = _collect_bindings(tree, aliases)
+    http_clients, bool_vars, test_env_vars, inprocess_transports = _collect_bindings(
+        tree, aliases
+    )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler):
@@ -406,7 +457,9 @@ def _scan_python_file(
 
         elif isinstance(node, ast.Call):
             # 1. HTTP client calls missing explicit non-None timeout
-            is_http, http_label, client_has_to = _is_http_call(node, aliases, http_clients)
+            is_http, http_label, client_has_to = _is_http_call(
+                node, aliases, http_clients, inprocess_transports
+            )
             if is_http:
                 has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
                 has_pos_to = (
@@ -613,6 +666,7 @@ def check_path_report(
     lang: str = "zh-CN",
     locales_dir: Path | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
+    baseline_path: Path | None = None,
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -646,6 +700,13 @@ def check_path_report(
         all_findings.extend(f_list)
         all_unknowns.extend(u_list)
 
+    all_findings, _ = gate_common.filter_suppressed_findings(
+        all_findings, target, is_single_file=target.is_file()
+    )
+    if baseline_path is not None:
+        all_findings, _ = gate_common.filter_baseline(
+            all_findings, gate_common.load_baseline(baseline_path)
+        )
     all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
     if all_findings:
@@ -684,6 +745,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Repeatable relative path prefix to exclude (e.g. vendor).",
     )
+    chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
+    chk.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        help="Write current findings to baseline JSON and exit 0.",
+    )
     sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
 
@@ -716,11 +784,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         try:
             report = check_path_report(
-                Path(args.target), lang=args.lang, exclude_paths=args.exclude
+                Path(args.target),
+                lang=args.lang,
+                exclude_paths=args.exclude,
+                baseline_path=args.baseline,
             )
-        except FileNotFoundError as exc:
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
+
+        if args.write_baseline is not None:
+            written = gate_common.write_baseline(args.write_baseline, report.findings)
+            print(f"[PASS] wrote {written} baseline fingerprint(s) to {args.write_baseline}")
+            return 0
 
         if report.status == "UNKNOWN":
             effective_pass: bool | None = False if args.strict_unknown else None
