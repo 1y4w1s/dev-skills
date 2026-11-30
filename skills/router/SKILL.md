@@ -12,7 +12,9 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 4. **Planned-Domain Guard**: Never invoke a `planned` standalone domain skill. For frontend-scoped XSS/CSP, Playwright E2E, or LCP/CLS/INP, route to `skills/frontend/SKILL.md`. For other `planned` domains (`backend`, `storage`, `ai`, `security`, `testing`, `release`), state the coverage gap explicitly and escalate implementation-specific gaps rather than inventing rules.
 5. **Cross-Domain Precedence & Conflict Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design decisions; `frontend` owns engineering execution and gates.
-   - **Product & Architecture (`prd` + `arch`)**: `Data Integrity & Security Invariants > User & Business Scope & Non-Goals > Architecture Elegance`. `prd` owns scope, RBAC policy, `CAP-xx`, and observable `PRD-xx`; `arch` owns ADRs, C4, single-writer table ownership, NFRs, and `BND-xx` mechanisms. When a real conflict occurs between `prd` and `arch`, log it as a new `OQ-xx`, escalate to the human Owner for ruling, and block downstream implementation until resolved.
+   - **Product & Architecture (`prd` + `arch`)**: `Data Integrity & Security Invariants > User & Business Scope & Non-Goals > Architecture Elegance`.
+     - `prd` owns scope, RBAC policy, `CAP-xx`, and observable `PRD-xx`; `arch` owns ADRs, C4, single-writer table ownership, NFRs, and `BND-xx` mechanisms.
+     - On any real conflict between `prd` and `arch`, log a new `OQ-xx`, escalate to the human Owner for ruling, and block downstream implementation until resolved.
 
 ## Domain Routing Table (11 Lifecycle Domains — 5 Active, 6 Planned)
 

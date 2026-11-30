@@ -11,7 +11,10 @@ description: Visual and UX design decisions for web and desktop interfaces. Owns
 
 ## Conflict Precedence Stack (Canonical SSoT)
 When two rules compete on the same surface, resolve strictly in this order:
-1. **Accessibility & Functional Safety**: WCAG AA contrast (`>=4.5:1` body, `>=3:1` large text/UI), `prefers-reduced-motion`, touch hit targets (`>=44x44px` hard floor on mobile for rows, nav, close/back, and primary actions; dense-table compact exception applies to desktop pointer only, with non-primary inline mobile controls `>=36x36px` and `>=8px` gap), and zero **page-level** horizontal overflow (component-level `overflow-x: auto` scroll wrappers are explicitly allowed for wide tables, code blocks, or long unbreakable tokens).
+1. **Accessibility & Functional Safety**:
+   - WCAG AA contrast (`>=4.5:1` body, `>=3:1` large text/UI) and `prefers-reduced-motion`.
+   - Touch hit targets: `>=44x44px` hard floor on mobile for rows, nav, close/back, and primary actions (dense-table compact exception applies to desktop pointer only; non-primary inline mobile controls `>=36x36px` with `>=8px` gap).
+   - Zero **page-level** horizontal overflow (component-level `overflow-x: auto` scroll wrappers are explicitly allowed for wide tables, code blocks, or long unbreakable tokens).
 2. **Surface Mode**: `Persuade` | `Operate` | `Read` | `Experience` (mutually exclusive per surface, not per company).
 3. **Interaction Frequency Tier**: high-frequency keyboard/daily actions override decorative motion (`100+/day` = `0ms`).
 4. **Visual Polish**: subtle depth, micro-feedback, and editorial craft.

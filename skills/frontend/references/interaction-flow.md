@@ -8,7 +8,10 @@ Grounded in W3C WAI-ARIA APG, WCAG 2.2 (`2.4.11`, `2.5.7`), and headless UI stan
 ## 1. Focus Lifecycle & Modal Isolation
 - **Inert background**: while a modal, confirm dialog, or blocking drawer is open, mark underlying `#main`, sticky topbars, `.skip-link` (place inside the inert root or toggle `inert` directly), and lower drawers `inert` so neither `Tab` nor programmatic focus escapes behind the overlay.
 - **Safe default focus**: destructive confirmation dialogs must focus the safe **Cancel** button or confirmation input on open—never `autofocus` the destructive button (`UI_DANGER_AUTOFOCUS`).
-- **Deterministic close return**: closing an overlay, completing a retry/refresh, deleting the active item, or disabling a boundary button must preserve focus on a valid target—**never drop focus to `document.body`**. Never save `document.body` as a trigger origin (e.g., on deep-link modal open); transfer focus *before* setting `disabled` on the currently focused button (or use `aria-disabled`); restore focus explicitly after retry/refresh DOM replacement; in virtualized lists, pin any focused row against scroll unmount and focus scroll-targeted rows only after virtual re-render settles; and never steal focus from an active text input when async search/query results arrive.
+- **Deterministic close return**: closing an overlay, completing a retry/refresh, deleting the active item, or disabling a boundary button must preserve focus on a valid target—**never drop focus to `document.body`**:
+  - Never save `document.body` as a trigger origin (e.g., on deep-link modal open); transfer focus *before* setting `disabled` on the currently focused button (or use `aria-disabled`).
+  - Restore focus explicitly after retry/refresh DOM replacement; in virtualized lists, pin any focused row against scroll unmount and focus scroll-targeted rows only after virtual re-render settles.
+  - Never steal focus from an active text input when async search/query results arrive.
 - **Focus not obscured (WCAG 2.2 `2.4.11`)**: apply `scroll-margin-top` / `scroll-margin-bottom` on focusable items so `Tab` scrolling never hides the active element behind sticky topbars or mobile bottom tab bars.
 
 ## 2. Browser History Stack Hygiene

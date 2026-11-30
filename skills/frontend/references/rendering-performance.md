@@ -11,7 +11,8 @@ Framework-agnostic contracts grounded in web.dev Core Web Vitals (LCP, CLS, INP,
 - **Selective preload**: reserve `<link rel="preload">` strictly for `<= 2` genuinely critical late-discovered assets (e.g., LCP image or primary heading font); never spam preload links that starve critical CSS/HTML.
 
 ## 2. CLS & Geometric Stability (`CLS <= 0.1`)
-- **Container-level geometry reservation**: every `<img>`, `<video>`, `<iframe>`, chart stage, async card slot, and paginated/async result list (`component-data-flow.md` §3) must reserve explicit **container-level** dimensions before data arrives—explicit `width`/`height`, `aspect-ratio`, skeleton row count matching initial page size (total skeleton height `>= 90%` of initial populated height), or fixed-height inner scrolling. For progressively rendered charts, pre-allocate fixed grid/track slots rather than batch-appending flex items that shrink existing siblings.
+- **Container-level geometry reservation**: every `<img>`, `<video>`, `<iframe>`, chart stage, async card slot, and paginated/async result list (`component-data-flow.md` §3) must reserve explicit **container-level** dimensions before data arrives (`width`/`height`, `aspect-ratio`, skeleton row count matching initial page size with total skeleton height `>= 90%` of initial populated height, or fixed-height inner scrolling).
+  - For progressively rendered charts, pre-allocate fixed grid/track slots rather than batch-appending flex items that shrink existing siblings.
 - **No unreserved top insertion**: never inject banners, progress bars, or async headers into document flow above already-rendered viewport content without pre-reserved slot height (use a fixed slot or overlay/drawer instead).
 
 ## 3. INP, Main-Thread Yielding & Layout Thrashing (`INP <= 200ms`)
@@ -21,7 +22,8 @@ Framework-agnostic contracts grounded in web.dev Core Web Vitals (LCP, CLS, INP,
 
 ## 4. CJK Font Loading & On-Demand Code Splitting
 - **System font stack or subsetted CJK**: never load an unsubsetted multi-megabyte CJK webfont synchronously; prefer the OS system CJK stack for body text. Custom Latin/numeric/display or subsetted CJK typography must use WOFF2 + `unicode-range` subsetting, `font-display: swap` (or `optional`), and fallback metric alignment (`size-adjust` / `ascent-override`).
-- **Route & interaction-level lazy loading**: split heavy non-critical modules (rich-text editors, charting libraries, PDF/CSV exporters, diff viewers) via dynamic `import()` loaded on demand; **first-open mount/render of lazy modules must chunk/Worker-offload both heavy data aggregation and DOM/SVG work** so first click stays responsive. (In self-contained single-file prototypes, execution-lazy `import(blobUrl)` is an acceptable substitute for multi-chunk transport-lazy `import()`.) Never defer core above-the-fold handlers into async chunks.
+- **Route & interaction-level lazy loading**: split heavy non-critical modules (rich-text editors, charting libraries, PDF/CSV exporters, diff viewers) via dynamic `import()` loaded on demand; never defer core above-the-fold handlers into async chunks.
+  - **First-open mount/render of lazy modules must chunk/Worker-offload both heavy data aggregation and DOM/SVG work** so first click stays responsive (in self-contained single-file prototypes, execution-lazy `import(blobUrl)` is an acceptable substitute for multi-chunk transport-lazy `import()`).
 
 ## 5. Anti-Dogma Guardrails (Before You `memo`)
 - **Structure before memoization**: when re-renders are slow, measure with a profiler first, then isolate changing state by moving state down or lifting static subtrees via `children`/slots before reaching for `React.memo`/`useMemo`/`useCallback`.

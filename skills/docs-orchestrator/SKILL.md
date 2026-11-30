@@ -15,7 +15,9 @@ description: Orchestrate multi-agent documentation updates by splitting work int
 
 ## Substantive Update Workflow
 1. **Scope affected docs**: Run `python scripts/doc_gate.py affected . --changed <files> --format json` (or map new modules/design docs) to get the exact list of leaf docs to create or update.
-2. **Pre-register & dispatch Writers**: For any new leaf doc, **pre-register its link in `docs/INDEX.md` before running the gate** (prevents `ORPHAN_DOC` deadlock; if a draft is later abandoned, **delete the abandoned leaf file AND revert its `docs/INDEX.md` line**, then re-run `doc_gate.py check`). Dispatch isolated `docs-worker` subagents for code-grounded docs (or `prd`/`arch` for design docs) with target path, `doc_type`/`status`, `source_files`, `lang`, `docs/anti-patterns/catalog.md`, and `docs/failures.md`.
+2. **Pre-register & dispatch Writers**:
+   - For any new leaf doc, **pre-register its link in `docs/INDEX.md` before running the gate** (prevents `ORPHAN_DOC` deadlock; if a draft is later abandoned, **delete the abandoned leaf file AND revert its `docs/INDEX.md` line**, then re-run `doc_gate.py check`).
+   - Dispatch isolated `docs-worker` subagents for code-grounded docs (or `prd`/`arch` for design docs) with target path, `doc_type`/`status`, `source_files`, `lang`, `docs/anti-patterns/catalog.md`, and `docs/failures.md`.
 3. **Run deterministic gate**: After each Writer finishes, run `python scripts/doc_gate.py check . --lang <lang> --format json`.
 4. **Gate failure handling (Circuit Breaker = max 2 retries)**:
    - Run `python scripts/doc_gate.py record-failure . --input <report.json>` to deduplicate and log deterministic gate failures in `docs/failures.md`.

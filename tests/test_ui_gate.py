@@ -708,5 +708,24 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(extract_nums(ov_planned), planned_nums)
 
 
+    def test_skill_hygiene_no_process_chronicle_or_mega_lines(self) -> None:
+        import re
+
+        process_re = re.compile(r"\bQ\d{1,2}\s*·|\bR1[3-9]\s*·|phase frozen", re.IGNORECASE)
+        for md in sorted((ROOT / "skills").rglob("*.md")):
+            rel = md.relative_to(ROOT).as_posix()
+            for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), start=1):
+                self.assertIsNone(
+                    process_re.search(line),
+                    f"Internal process marker leaked into {rel}:{lineno}: {line[:80]}",
+                )
+                limit = 480 if line.lstrip().startswith("|") else 460
+                self.assertLessEqual(
+                    len(line),
+                    limit,
+                    f"Mega-line ({len(line)} > {limit} chars) in {rel}:{lineno}",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,8 @@ Framework-agnostic contracts grounded in OWASP (*XSS Prevention*, *DOM-based XSS
 - **Bounded recursion & fail-closed fallback**: enforce a nesting-depth and size cap in custom Markdown/HTML parsers (preventing stack-overflow DoS on deeply nested input like 4,000 `>`), and wrap the render entry point so any parser/sanitizer failure falls back to plain `textContent` with zero uncaught `pageerror`.
 
 ## 2. URL Protocol Allowlist & External Link Hygiene
-- **Strict URL protocol allowlist**: before assigning any user-controlled `href`, `src`, `srcset`, `action`, `formaction`, or redirect target, **reject** any string containing ASCII control characters (`0x00–0x1F`), trim surrounding whitespace, parse via `new URL(raw, origin)`, and allow **only** `https:`, `http:`, `mailto:`, or same-origin relative paths. Reject `javascript:`, `vbscript:`, `data:text/html`, and mixed-case/obfuscated schemes (`UI_JAVASCRIPT_HREF`). Properly handle escaped delimiters in Markdown link labels so a label cannot hijack the target URL.
+- **Strict URL protocol allowlist**: before assigning any user-controlled `href`, `src`, `srcset`, `action`, `formaction`, or redirect target, **reject** ASCII control characters (`0x00–0x1F`), trim whitespace, parse via `new URL(raw, origin)`, and allow **only** `https:`, `http:`, `mailto:`, or same-origin relative paths.
+  - Reject `javascript:`, `vbscript:`, `data:text/html`, and mixed-case/obfuscated schemes (`UI_JAVASCRIPT_HREF`); properly handle escaped delimiters in Markdown link labels so a label cannot hijack the target URL.
 - **Reverse-tabnabbing & referrer defense**: every `<a target="_blank">` must include `rel="noopener noreferrer"` (`UI_UNSAFE_TARGET_BLANK`), and `window.open(...)` must pass `'noopener,noreferrer'`.
 
 ## 3. Auth Credentials, CSRF & Zero Client Secrets
