@@ -21,11 +21,19 @@ These rules are intentionally kept out of `scripts/ui_gate.py` because static sy
 | `L3C_TESTING_STRATEGY` | Frontend tests satisfy `testing-and-gates.md`: semantic locators, zero internal-projection (`data-phase`) coupling, zero sleeps, boundary mocks, reversed/repeated isolation, full action-matrix negative paths, `>= 80%` pre-registered mutation kills, and `--require-runtime` | Score `>= 90` on §6 rubric |
 | `L3C_FRONTEND_SECURITY` | Apps handling untrusted input/links/auth satisfy `security-boundaries.md`: DOM allowlist sanitization (zero regex XSS stripping), strict URL protocol allowlist, `noopener noreferrer`, no `localStorage` tokens, non-GET + CSRF header/token, `postMessage` exact `event.origin` check, zero `eval` | Score `>= 90` on §5 red-team rubric |
 | `L3C_I18N_COMPAT` | Multi-locale / cross-browser apps satisfy `i18n-and-compat.md`: native `Intl` + `Segmenter` in UI & storage, synced `<html lang>`, German `+30%+` expansion `0px` overflow, logical CSS + outer `<pre dir="ltr">` RTL isolation, `200%` root-font zoom (`min-height`/wrap) & `320px` reflow, `100svh`/`100dvh`/`fixed inset:0`, mobile `>= 16px` inputs, zero UA sniffing | Score `>= 90` on §5 rubric (N/A normalized) |
+| `L3C_ANTI_SLOP` | Page passes `skills/ux-design/references/anti-slop.md` and `ui_gate.py --doctrine` warnings (`--doctrine` covers `html/css/scss` only; TSX/JSX/Vue emit `UI_DOCTRINE_UNSUPPORTED_EXT` and must be audited manually; `Persuade`/`Read` `h1 > 20px` may be `WAIVED`) | Zero unwaived `anti-slop.md` defects |
 | `L3C_SCREENSHOT_AUDIT` | Render and visually inspect real screenshots at `1440x900` desktop and `820x900` half-screen (aligned with `ui_runtime_probe.py`'s `1440`/`820`/`375` matrix) to catch collapse, CJK orphans, and hover/focus contrast | `1440x900` and `820x900` screenshots inspected |
 
-## 2. Mandatory Review Output Table
-Every L3c review must produce this table citing exact `file:line` and observed behavior (plus L3a/L3b command exit codes):
+## 2. Mandatory Review Output Artifacts
+Every L3c review must produce **both** tables below citing exact `file:line`, observed behavior, and L3a/L3b status (`SKIPPED_MISSING_RUNTIME` must be stated explicitly, never treated as PASS):
 
+### Before / After Findings
 | Before | After | Why |
 |---|---|---|
 | `file:line` — concrete defect | exact fix applied | user-visible or measurable impact |
+
+### Anti-Slop & Probe Checklist (`anti-slop.md`)
+| Check | Status (`PASS` / `WAIVED (<reason>)` / `NOT_VERIFIED`) | Evidence / `--doctrine` Ref |
+|---|---|---|
+| `anti-slop.md` §1 (Heading/Card/Kicker/Numbering/Emoji/Palette) | `PASS` | `ui_gate.py --doctrine` + visual check |
+| `ui_runtime_probe.py` (L3b Live DOM) | `PASS` or `NOT_VERIFIED (SKIPPED_MISSING_RUNTIME)` | exit code + viewport summary |

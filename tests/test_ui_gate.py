@@ -749,5 +749,63 @@ class TestUiGate(unittest.TestCase):
                 )
 
 
+    def test_doctrine_mode_catches_issue1_repro_without_failing_default_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "slop_repro.html"
+            p.write_text(
+                "<!doctype html><html><head><style>"
+                "h1 { font-size: 28px; }"
+                ".card { border-radius: 12px; }"
+                ".kicker { text-transform: uppercase; }"
+                "</style></head><body>"
+                "<span class='kicker'>FEATURED</span>"
+                "<h1>Workspace</h1>"
+                "<h2>🚀 Overview</h2>"
+                "<div class='card'><span>01 / 封面</span></div>"
+                "</body></html>",
+                encoding="utf-8",
+            )
+            rep_default = ui_gate.check_path_report(p, lang="zh-CN")
+            self.assertEqual(rep_default.status, "PASS")
+            self.assertEqual(rep_default.warnings, ())
+
+            rep_doc = ui_gate.check_path_report(p, lang="zh-CN", doctrine=True)
+            self.assertEqual(rep_doc.status, "PASS")
+            warn_ids = {w.rule_id for w in rep_doc.warnings}
+            self.assertEqual(
+                warn_ids,
+                {
+                    "UI_DOCTRINE_HEADING_SIZE",
+                    "UI_DOCTRINE_PUFFY_RADIUS",
+                    "UI_DOCTRINE_UPPERCASE_KICKER",
+                    "UI_DOCTRINE_DECORATIVE_NUM_PREFIX",
+                    "UI_DOCTRINE_HEADING_EMOJI",
+                },
+            )
+
+            clean_p = Path(tmp) / "clean_doctrine.html"
+            clean_p.write_text(
+                "<!doctype html><html><head><style>"
+                "h1 { font-size: 18px; }"
+                ".avatar { border-radius: 999px; }"
+                ".card-avatar { border-radius: 999px; }"
+                ".btn { text-transform: uppercase; }"
+                "</style></head><body>"
+                "<h1>Workspace</h1><h2>✓ Done ★</h2>"
+                "<span>02 / 12</span><span>11/30/2026</span>"
+                "<button class='rounded-xl'>Save</button>"
+                "</body></html>",
+                encoding="utf-8",
+            )
+            rep_clean = ui_gate.check_path_report(clean_p, lang="zh-CN", doctrine=True)
+            self.assertEqual(rep_clean.status, "PASS")
+            self.assertEqual(rep_clean.warnings, ())
+
+            tsx_p = Path(tmp) / "Card.tsx"
+            tsx_p.write_text("export const Card = () => <h2>🚀 Hi</h2>;", encoding="utf-8")
+            rep_tsx = ui_gate.check_path_report(tsx_p, lang="zh-CN", doctrine=True)
+            self.assertEqual([w.rule_id for w in rep_tsx.warnings], ["UI_DOCTRINE_UNSUPPORTED_EXT"])
+
+
 if __name__ == "__main__":
     unittest.main()

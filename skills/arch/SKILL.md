@@ -18,6 +18,7 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 ## Progressive Reference Loading (Load Only What This Task Needs)
 | Task Facet | Load Reference |
 |---|---|
+| Tech-stack selection, Step 0 sizing gate & `Not When` pruning | `skills/arch/references/tech-stack-selection.md` |
 | Tech-stack ADR (incl. hard-constraint evidence rule) & NFR/SLO baseline | `skills/arch/references/tech-stack-adr.md` |
 | C4 single-writer, `BND-xx` inventory, migrations, env parity & `L3C-ARCH-01..05` | `skills/arch/references/boundaries-and-failure.md` |
 

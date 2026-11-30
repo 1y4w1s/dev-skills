@@ -137,6 +137,7 @@ class UiCheckReport:
     passed: bool | None
     findings: list[UiFinding]
     unknowns: list[UiFinding]
+    warnings: tuple[UiFinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1539,10 +1540,206 @@ def check_file(
     return findings
 
 
+DOCTRINE_CARD_RE = re.compile(r"(?:^|[\s._])(?:card|panel)(?:$|[\s.:,\[#>+~])", re.IGNORECASE)
+DOCTRINE_KICKER_RE = re.compile(r"(?:^|[\s._])(?:kicker|eyebrow)(?:$|[\s.:,\[#>+~])", re.IGNORECASE)
+DOCTRINE_HEADING_SEL_RE = re.compile(r"(?:^|[\s>+~,])h1(?:$|[\s.:\[#>+~,])", re.IGNORECASE)
+DOCTRINE_NUM_PREFIX_RE = re.compile(r"^0\d\s*/\s*[^\d\s/]")
+DOCTRINE_EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF]")
+TW_PUFFY_ROUNDED_RE = re.compile(
+    r"^(?:rounded-(?:xl|2xl|3xl)|rounded-\[([^\]]+)\])$"
+)
+
+
+def _collect_doctrine_css(
+    css_text: str,
+    rel_file: str,
+    base_line: int,
+) -> list[UiFinding]:
+    out: list[UiFinding] = []
+    for block in _iter_css_blocks(css_text, base_line):
+        sel = block.selector
+        is_h1 = bool(DOCTRINE_HEADING_SEL_RE.search(sel))
+        is_card = bool(DOCTRINE_CARD_RE.search(sel))
+        is_kicker = bool(DOCTRINE_KICKER_RE.search(sel))
+        for line_no, prop, val in block.decls:
+            if is_h1 and prop == "font-size":
+                px = _eval_const_expr(val, "px")
+                if px is not None and px > 20.0:
+                    out.append(
+                        UiFinding(
+                            "UI_DOCTRINE_HEADING_SIZE",
+                            "doctrine",
+                            rel_file,
+                            line_no,
+                            "Heading font-size > 20px; OK on Persuade/Read, waive or reduce to 16-18px on Operate shells",
+                            f"{sel} -> font-size: {val}",
+                        )
+                    )
+            elif is_card and prop == "border-radius":
+                px = _eval_const_expr(val, "px")
+                if px is not None and px > 8.0:
+                    out.append(
+                        UiFinding(
+                            "UI_DOCTRINE_PUFFY_RADIUS",
+                            "doctrine",
+                            rel_file,
+                            line_no,
+                            "Panel/card border-radius > 8px; anti-slop.md prefers crisp 6-8px radii",
+                            f"{sel} -> border-radius: {val}",
+                        )
+                    )
+            elif is_kicker and prop == "text-transform" and "uppercase" in val.lower():
+                out.append(
+                    UiFinding(
+                        "UI_DOCTRINE_UPPERCASE_KICKER",
+                        "doctrine",
+                        rel_file,
+                        line_no,
+                        "Uppercase kicker label; remove decorative kickers unless carrying real taxonomy",
+                        f"{sel} -> text-transform: uppercase",
+                    )
+                )
+    return out
+
+
+class _DoctrineHtmlScanner(HTMLParser):
+    def __init__(self, rel_file: str, base_line: int) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rel_file = rel_file
+        self.base_line = base_line
+        self.warnings: list[UiFinding] = []
+        self.style_blocks: list[tuple[int, str]] = []
+        self._in_style = False
+        self._style_start = 1
+        self._style_chunks: list[str] = []
+        self._heading_tag: str | None = None
+        self._heading_line = 1
+        self._heading_chunks: list[str] = []
+        self._text_line = 1
+        self._text_chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        line_no = self.base_line + self.getpos()[0] - 1
+        tag_l = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        cls_val = attr_map.get("class", "")
+        toks = cls_val.split()
+        is_card = any(t.lower() in ("card", "panel") for t in toks)
+        is_kicker = any(t.lower() in ("kicker", "eyebrow") for t in toks)
+        for tok in toks:
+            _, base_tok = _split_tw_variants(tok)
+            if is_card:
+                rm = TW_PUFFY_ROUNDED_RE.match(base_tok)
+                if rm:
+                    px = _eval_const_expr(rm.group(1), "px") if rm.group(1) else 12.0
+                    if px is not None and px > 8.0:
+                        self.warnings.append(
+                            UiFinding(
+                                "UI_DOCTRINE_PUFFY_RADIUS",
+                                "doctrine",
+                                self.rel_file,
+                                line_no,
+                                "Panel/card border-radius > 8px; anti-slop.md prefers crisp 6-8px radii",
+                                tok,
+                            )
+                        )
+            if is_kicker and base_tok == "uppercase":
+                self.warnings.append(
+                    UiFinding(
+                        "UI_DOCTRINE_UPPERCASE_KICKER",
+                        "doctrine",
+                        self.rel_file,
+                        line_no,
+                        "Uppercase kicker label; remove decorative kickers unless carrying real taxonomy",
+                        tok,
+                    )
+                )
+        if tag_l == "style":
+            self._in_style = True
+            self._style_start = line_no
+            self._style_chunks = []
+        elif tag_l in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._heading_tag = tag_l
+            self._heading_line = line_no
+            self._heading_chunks = []
+        self._text_line = line_no
+        self._text_chunks = []
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l == "style" and self._in_style:
+            self.style_blocks.append((self._style_start, "".join(self._style_chunks)))
+            self._in_style = False
+            self._style_chunks = []
+        elif self._heading_tag == tag_l:
+            h_text = " ".join("".join(self._heading_chunks).split())
+            if DOCTRINE_EMOJI_RE.search(h_text):
+                self.warnings.append(
+                    UiFinding(
+                        "UI_DOCTRINE_HEADING_EMOJI",
+                        "doctrine",
+                        self.rel_file,
+                        self._heading_line,
+                        "Decorative emoji inside heading; remove per anti-slop.md",
+                        f"<{tag_l}> {h_text[:40]}",
+                    )
+                )
+            self._heading_tag = None
+            self._heading_chunks = []
+        text = " ".join("".join(self._text_chunks).split())
+        if text and DOCTRINE_NUM_PREFIX_RE.match(text):
+            self.warnings.append(
+                UiFinding(
+                    "UI_DOCTRINE_DECORATIVE_NUM_PREFIX",
+                    "doctrine",
+                    self.rel_file,
+                    self._text_line,
+                    "Decorative '01 /' numbering prefix in markup; remove per anti-slop.md",
+                    text[:40],
+                )
+            )
+        self._text_chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self._style_chunks.append(data)
+            return
+        if self._heading_tag is not None:
+            self._heading_chunks.append(data)
+        self._text_chunks.append(data)
+
+
+def _check_doctrine_file(file_path: Path, rel_file: str) -> list[UiFinding]:
+    suffix = file_path.suffix.lower()
+    text = file_path.read_text(encoding="utf-8")
+    if suffix in (".css", ".scss"):
+        return _collect_doctrine_css(text, rel_file, 1)
+    if suffix in (".html", ".htm"):
+        scanner = _DoctrineHtmlScanner(rel_file, 1)
+        scanner.feed(text)
+        out = list(scanner.warnings)
+        for s_line, body in scanner.style_blocks:
+            out.extend(_collect_doctrine_css(body, rel_file, s_line))
+        return out
+    if suffix in (".tsx", ".jsx", ".vue"):
+        return [
+            UiFinding(
+                "UI_DOCTRINE_UNSUPPORTED_EXT",
+                "doctrine",
+                rel_file,
+                1,
+                "--doctrine covers html/htm/css/scss only; manually audit TSX/JSX/Vue in L3c",
+                f"skipped={suffix}",
+            )
+        ]
+    return []
+
+
 def check_path_report(
     target: Path,
     lang: str = "zh-CN",
     locales_dir: Path | None = None,
+    doctrine: bool = False,
 ) -> UiCheckReport:
     target = target.resolve()
     messages = load_locale_messages(lang, locales_dir=locales_dir)
@@ -1560,6 +1757,7 @@ def check_path_report(
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=scroll_wrappers,
         )
+        warnings = tuple(_check_doctrine_file(target, target.name)) if doctrine else ()
     else:
         ui_files = [
             p
@@ -1587,6 +1785,7 @@ def check_path_report(
         scroll_wrappers, wrapped_classes = _collect_dir_context(ui_files)
         findings = []
         unknowns = []
+        warnings_list: list[UiFinding] = []
         for path in ui_files:
             rel_str = path.relative_to(target).as_posix()
             f_file, u_file = _check_file_full(
@@ -1598,12 +1797,15 @@ def check_path_report(
             )
             findings.extend(f_file)
             unknowns.extend(u_file)
+            if doctrine:
+                warnings_list.extend(_check_doctrine_file(path, rel_str))
+        warnings = tuple(warnings_list)
 
     if findings:
-        return UiCheckReport("FAIL", False, findings, unknowns)
+        return UiCheckReport("FAIL", False, findings, unknowns, warnings)
     if unknowns:
-        return UiCheckReport("UNKNOWN", None, findings, unknowns)
-    return UiCheckReport("PASS", True, findings, unknowns)
+        return UiCheckReport("UNKNOWN", None, findings, unknowns, warnings)
+    return UiCheckReport("PASS", True, findings, unknowns, warnings)
 
 
 def check_path(
@@ -1639,6 +1841,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit 1 when statically undecidable items (UNKNOWN) are present.",
     )
+    check_p.add_argument(
+        "--doctrine",
+        action="store_true",
+        help="Emit non-blocking static anti-slop.md aesthetic warnings.",
+    )
     return parser
 
 
@@ -1651,7 +1858,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] Target not found: {target}", file=sys.stderr)
         return 2
 
-    report = check_path_report(target, lang=args.lang)
+    report = check_path_report(target, lang=args.lang, doctrine=args.doctrine)
     passed: bool | None = (
         False
         if report.findings or (args.strict_unknown and report.unknowns)
@@ -1662,14 +1869,19 @@ def main(argv: list[str] | None = None) -> int:
         "passed": passed,
         "count": len(report.findings),
         "unknown_count": len(report.unknowns),
+        "warning_count": len(report.warnings),
         "findings": [asdict(f) for f in report.findings],
         "unknowns": [asdict(u) for u in report.unknowns],
+        "warnings": [asdict(w) for w in report.warnings],
     }
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
+        for w in report.warnings:
+            print(f"[DOCTRINE] {w.rule_id} {w.file}:{w.line} - {w.message} ({w.detail})")
         if report.status == "PASS":
-            print(f"[PASS] ui gate clean ({args.lang})")
+            suffix = f" ({len(report.warnings)} doctrine warnings)" if report.warnings else ""
+            print(f"[PASS] ui gate clean ({args.lang}){suffix}")
         else:
             for f in report.findings:
                 print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")

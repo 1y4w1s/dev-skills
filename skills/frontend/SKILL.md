@@ -6,7 +6,7 @@ description: Frontend and desktop UI engineering execution. Owns interaction sta
 # Frontend Engineering Skill
 
 ## Scope Boundary (Zero Overlap with `ux-design`)
-- **Owns**: 6-state UI flows, URL-as-state, async race cancellation, CSS/JS motion physics & interruptibility, `tabular-nums`, CJK/dirty-data overflow safety, deterministic gate + runtime probe execution, and `| Before | After | Why |` review output.
+- **Owns**: 6-state UI flows, URL-as-state, async race cancellation, CSS/JS motion physics & interruptibility, `tabular-nums`, CJK/dirty-data overflow safety, deterministic gate + runtime probe execution, and L3c review output (`Before/After` + `Anti-Slop & Probe` tables).
 - **Does NOT own**: Surface Mode selection, aesthetic direction, brand palette, or photography sourcing (handled by `skills/ux-design/SKILL.md`).
 - **Conflict Resolution**: strictly obeys the Canonical Precedence Stack in `skills/ux-design/SKILL.md` (`Accessibility > Surface Mode > Frequency Tier > Visual Polish`).
 
@@ -16,9 +16,9 @@ description: Frontend and desktop UI engineering execution. Owns interaction sta
 3. **Motion Physics**: animate only compositor properties (`transform`, `opacity`, plus short `<= 150ms` `filter: blur(2px)` crossfades per `motion-physics.md`); never use `transition: all`, `scale(0)`, or `ease-in` on enter; obey `prefers-reduced-motion`; gate hover effects behind `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: apply `font-variant-numeric: tabular-nums` to all counters, timers, prices, and numeric tables; guard `white-space: nowrap` with `overflow: hidden; text-overflow: ellipsis` or horizontal scroll; protect flex/grid children with `min-width: 0` + `overflow-wrap: anywhere` against long CJK/URLs.
 5. **Deterministic Verification Before Claiming Done**:
-   - Run `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown` (exit `0`, `status=PASS`; any `UNKNOWN` item requires L3b/L3c verification).
-   - Run `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (verify `1440x900`, `820x900`, `375x812`, and `prefers-reduced-motion: reduce`; L3a = static gate, L3b = runtime probe, L3c = independent review).
-   - Present UI reviews in a `| Before | After | Why |` table citing exact file:line and probe metrics.
+   - Run `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`, `status=PASS`; `--doctrine` scans `html/css/scss` only and emits `UI_DOCTRINE_UNSUPPORTED_EXT` on TSX/JSX/Vue; a clean `ui_gate.py` run is syntax-only, **not visual approval**, and L3c review is required).
+   - Run `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (verify `1440x900`, `820x900`, `375x812`, and `prefers-reduced-motion: reduce`; `SKIPPED_MISSING_RUNTIME` means L3b did not run and must be disclosed in L3c).
+   - Present UI reviews with both `Before/After` and `Anti-Slop & Probe` tables (`references/review-checklist.md`) citing exact file:line, probe metrics, and any waived `--doctrine` items.
 
 ## Lazy-Loaded References (Load ONLY When Needed)
 - `references/motion-physics.md` — load when implementing transitions, drawers, popovers, tooltips, drag gestures, or reduced-motion fallbacks.
