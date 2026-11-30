@@ -6,12 +6,12 @@
   <title>After — Operate Mode Telemetry Workspace</title>
   <style>
     :root {
-      --bg-canvas: #f8fafc;
+      --bg-canvas: #f8f9fb;
       --bg-surface: #ffffff;
-      --border-subtle: #e2e8f0;
-      --text-primary: #0f172a;
-      --text-secondary: #475569;
-      --accent: #1d4ed8;
+      --border-subtle: #e4e6eb;
+      --text-primary: #111113;
+      --text-secondary: #52555e;
+      --accent: #18181b;
       --accent-fg: #ffffff;
     }
     *, *::before, *::after {
@@ -41,7 +41,7 @@
     }
     h1 {
       margin: 0;
-      font-size: 22px;
+      font-size: 18px;
       font-weight: 600;
       line-height: 1.35;
     }
@@ -86,7 +86,7 @@
       min-width: 0;
       background: var(--bg-surface);
       border: 1px solid var(--border-subtle);
-      border-radius: 12px;
+      border-radius: 8px;
       padding: 20px;
     }
     .kpi-label {
@@ -97,7 +97,7 @@
     }
     .kpi-value {
       margin: 8px 0 0;
-      font-size: 32px;
+      font-size: 24px;
       font-weight: 600;
       line-height: 1.2;
       font-variant-numeric: tabular-nums;
@@ -140,7 +140,7 @@
     <header class="header">
       <div>
         <h1>请求吞吐与告警回调状态</h1>
-        <p class="subtitle">Operate 模式：低噪中性表面、等宽数字防抖动、长文本与长链接自动换行。</p>
+        <p class="subtitle">实时监控核心网关吞吐、告警 Webhook 投递与近 7 日 P95 延迟。</p>
       </div>
       <button class="btn-primary" type="button" id="refreshBtn">刷新指标</button>
     </header>

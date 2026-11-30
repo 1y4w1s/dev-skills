@@ -30,8 +30,8 @@ Grounded in W3C WAI-ARIA APG, WCAG 2.2 (`2.4.11`, `2.5.7`), and headless UI stan
 - **Native semantics first**: use `<button>` for actions and `<a href>` for navigation—never attach click handlers to bare `<div>`/`<span>` without `role` + `tabindex` + keyboard activation (`UI_DIV_CLICK_NO_SEMANTICS`).
 - **Quiet live regions**: never attach `aria-live` to high-frequency typing counters (e.g., live search hit counts); reserve `aria-live="polite"` for low-frequency action outcomes (saved, deleted, retried) and `role="alert"` for blocking errors.
 
-## 6. Deterministic 100-Point Interaction Rubric (Playwright)
-Score interactive pages with binary Playwright assertions (no subjective guesswork):
+## 6. 100-Point Interaction Audit Rubric (Playwright)
+Equal weight across sub-assertions within each dimension (`0/1` binary); `>= 90` PASS:
 
 | Dimension | Weight | Pass Assertions (0/1 Binary Checks) |
 |---|---:|---|

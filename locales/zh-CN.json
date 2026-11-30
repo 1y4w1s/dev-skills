@@ -35,6 +35,9 @@
     "UI_UNSAFE_NOWRAP": "white-space: nowrap / whitespace-nowrap 未配合 overflow 截断或横向滚动，中文长句与长 URL 易撑破容器",
     "UI_DIV_CLICK_NO_SEMANTICS": "禁止在裸 <div>/<span> 上绑定点击事件而缺少 role 与 tabindex，请优先改用原生 <button>",
     "UI_DANGER_AUTOFOCUS": "禁止对危险/删除类按钮设置 autofocus，确认弹窗默认焦点应落在取消按钮或确认输入框",
-    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "同一 <img>/<iframe> 禁止同时声明 loading=\"lazy\" 与 fetchpriority=\"high\"（首屏 LCP 资源用 fetchpriority=\"high\" 且去掉 lazy，首屏以下仅用 lazy）"
+    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "同一 <img>/<iframe> 禁止同时声明 loading=\"lazy\" 与 fetchpriority=\"high\"（首屏 LCP 资源用 fetchpriority=\"high\" 且去掉 lazy，首屏以下仅用 lazy）",
+    "UI_UNSAFE_TARGET_BLANK": "<a target=\"_blank\"> 必须包含 rel=\"noopener noreferrer\"，防止反向 Tabnabbing 与来源泄露",
+    "UI_JAVASCRIPT_HREF": "禁止在 href 中使用 javascript: 伪协议，请改用 <button> 事件绑定或安全的 https:/http:/相对路径",
+    "UI_ZOOM_DISABLED_VIEWPORT": "禁止在 <meta name=\"viewport\"> 中设置 user-scalable=no 或 maximum-scale<2（违反 WCAG 2.2 1.4.4 缩放要求；修复 iOS 输入框自动放大请改用移动端 >= 16px 字号）"
   }
 }

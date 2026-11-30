@@ -13,11 +13,11 @@ description: Frontend and desktop UI engineering execution. Owns interaction sta
 ## Mandatory Engineering Invariants
 1. **Six-State Completeness**: every async view handles `idle`, `loading`, `empty`, `partial`, `error` (with recovery action), and `success`.
 2. **Async Race & URL Safety**: cancel stale fetches with `AbortController` (or monotonic request ID); keep filters, pagination, tabs, and modal routes in URL search params so refresh/back works.
-3. **Motion Physics**: animate only compositor properties (`transform`, `opacity`); never use `transition: all`, `scale(0)`, or `ease-in` on enter; obey `prefers-reduced-motion`; gate hover effects behind `@media (hover: hover) and (pointer: fine)`.
+3. **Motion Physics**: animate only compositor properties (`transform`, `opacity`, plus short `<= 150ms` `filter: blur(2px)` crossfades per `motion-physics.md`); never use `transition: all`, `scale(0)`, or `ease-in` on enter; obey `prefers-reduced-motion`; gate hover effects behind `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: apply `font-variant-numeric: tabular-nums` to all counters, timers, prices, and numeric tables; guard `white-space: nowrap` with `overflow: hidden; text-overflow: ellipsis` or horizontal scroll; protect flex/grid children with `min-width: 0` + `overflow-wrap: anywhere` against long CJK/URLs.
 5. **Deterministic Verification Before Claiming Done**:
    - Run `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown` (exit `0`, `status=PASS`; any `UNKNOWN` item requires L3b/L3c verification).
-   - Run `python scripts/ui_runtime_probe.py <url_or_html> --format json` (verify `1440x900` desktop, `820x900` half-screen, `375x812` mobile, and `prefers-reduced-motion: reduce`; never treat `SKIPPED_MISSING_RUNTIME` as `PASS`).
+   - Run `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (verify `1440x900`, `820x900`, `375x812`, and `prefers-reduced-motion: reduce`; L3a = static gate, L3b = runtime probe, L3c = independent review).
    - Present UI reviews in a `| Before | After | Why |` table citing exact file:line and probe metrics.
 
 ## Lazy-Loaded References (Load ONLY When Needed)
@@ -26,6 +26,9 @@ description: Frontend and desktop UI engineering execution. Owns interaction sta
 - `references/interaction-flow.md` — load when implementing modals/drawers, keyboard navigation, focus restoration, browser Back history, form validation, or `aria-live` regions.
 - `references/component-data-flow.md` — load when designing component boundaries, state ownership, API/storage schema parsing, async race cancellation, optimistic overlays, or large-list virtualization/pagination.
 - `references/rendering-performance.md` — load when optimizing LCP/CLS/INP, image loading priority, CJK font loading, main-thread long-task yielding, layout thrashing, or lazy code splitting.
+- `references/testing-and-gates.md` — load when writing frontend integration/Playwright E2E tests, boundary mocks, or negative-control (canary) gate checks.
+- `references/security-boundaries.md` — load when rendering user/LLM Markdown or HTML, handling external links/redirects, auth cookies/CSRF, CSP, or `postMessage`.
+- `references/i18n-and-compat.md` — load when implementing multi-locale `Intl` formatting, RTL/bidi layouts, German text expansion, WCAG 200% zoom/320px reflow, or Safari/Firefox compatibility.
 - `references/review-checklist.md` — load when acting as an independent L3c reviewer verifying contextual rules (`ease-in` entrances, static `animate-pulse`, Surface Mode, real assets, 6-state flows).
 - `../ux-design/references/surface-modes.md` — cross-reference `SM-01`–`SM-15` verified archetype invariants when implementing or reviewing a matching page.
 - `../ux-design/references/color-and-type.md` — cross-reference §3 shared tokens, control density tiers (`32/38/44px`), and unified breakpoint contract.

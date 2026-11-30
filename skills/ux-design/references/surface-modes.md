@@ -26,7 +26,7 @@ Fix visual defects in this sequence (later layers cannot rescue broken earlier l
 5. **Real imagery & depth** (real screenshots/photos, subtle 1px borders or quiet elevation—never heavy drop-shadow stacks)
 
 ## 4. Verified Surface Baselines (ID-Indexed Registry)
-All baselines reference shared tokens, control density tiers (`compact`/`default`/`touch`), and breakpoints in `color-and-type.md` §3; CSS implementation mechanics live in `skills/frontend/references/state-and-resilience.md`.
+All baselines reference shared tokens, control density tiers (`compact`/`default`/`touch`), and breakpoints in `color-and-type.md` §3; CSS & motion implementation mechanics live in `skills/frontend/references/state-and-resilience.md` and `motion-physics.md`.
 
 ### 4.1 Cross-Cutting Coverage Matrix
 - **Composition**: Covered (`SM-01`–`SM-12`: Operate 7, Persuade 2, Read 2, Experience 1; Light 10 / Dark 2).

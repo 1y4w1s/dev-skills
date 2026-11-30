@@ -9,7 +9,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
 2. Load **only** the `active` domain skill(s) matching the task (typically 1–2; never preload unrelated domains).
 3. Read-only lookups that neither change artifacts nor pass judgment load no domain skill.
-4. Never invoke a `planned` domain skill; treat `planned` rows as explicit non-goals until their `SKILL.md` exists.
+4. Never invoke a `planned` standalone domain skill; for frontend-scoped XSS/CSP, Playwright E2E, or LCP/CLS/INP tasks, route to `skills/frontend/SKILL.md` and its lazy-loaded references.
 5. **Cross-Domain Precedence**: When both `ux-design` and `frontend` trigger on a UI task, `ux-design` owns design decisions (Surface Mode, hierarchy, tokens, CJK type, assets) and `frontend` owns engineering execution (state flows, races, motion physics, `ui_gate.py`, `ui_runtime_probe.py`), both obeying `Accessibility > Surface Mode > Frequency Tier > Visual Polish`.
 6. Enforce **Writer != Reviewer** on high-impact outputs (architecture, UI reviews, security, documentation).
 
@@ -20,7 +20,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 | 1 | Product & PRD (`prd`) | `planned` | new project, feature scope, acceptance criteria, non-goals | — |
 | 2 | UI / UX Design (`ux`) | `active` | Surface Mode, visual hierarchy, OKLCH/contrast, CJK typography, real visual assets, anti-AI-slop | `skills/ux-design/SKILL.md` |
 | 3 | System Architecture (`arch`) | `planned` | module boundaries, state machine, API/IPC contract, rollback design | — |
-| 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`, 6-state flows, `AbortController`, motion physics, `tabular-nums`, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
+| 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
 | 5 | Backend & Concurrency (`backend`) | `planned` | APIs, locks, single-flight, race conditions, idempotency, retries | — |
 | 6 | Database & Storage (`storage`) | `planned` | schema, indexes, transactions, migrations, atomic writes | — |
 | 7 | AI / RAG Engineering (`ai`) | `planned` | chunking, retrieval, context budget, tool-call guardrails, evals | — |

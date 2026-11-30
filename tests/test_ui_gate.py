@@ -156,7 +156,13 @@ class TestUiGate(unittest.TestCase):
                 "<div class='mt-[13px]! scale-[0.0]! scale-[0%] transition-all! "
                 "motion-reduce:transition-all motion-reduce:transition-[width] "
                 "[&>*]:mt-[13px] data-[state=open]:mt-[13px] mt-[calc(13px+2px)] "
-                "transition-[width] transition-[height] transition-[margin]'></div><div onclick='go()'></div><button class='btn-danger' autofocus>Del</button><img src='h.png' alt='h' loading='lazy' fetchpriority='high'>\n",
+                "transition-[width] transition-[height] transition-[margin]'></div>"
+                "<div onclick='go()'></div>"
+                "<button class='btn-danger' autofocus>Del</button>"
+                "<img src='h.png' alt='h' loading='lazy' fetchpriority='high'>"
+                "<a href='https://example.com' target='_blank'>Ext</a>"
+                "<a href='javascript:void(0)'>Bad</a>"
+                "<meta name='viewport' content='width=device-width, maximum-scale=1'>\n",
                 encoding="utf-8",
             )
             (base / "Bad.tsx").write_text(
@@ -409,11 +415,41 @@ class TestUiGate(unittest.TestCase):
 
     def test_interaction_a11y_rules(self) -> None:
         cases = [
-            ("html_div_onclick_fail", "a.html", '<div onclick="go()">Open</div>', "FAIL", ["UI_DIV_CLICK_NO_SEMANTICS"]),
-            ("html_div_onclick_role_tabindex_pass", "a.html", '<div onclick="go()" role="button" tabindex="0">Open</div>', "PASS", []),
-            ("jsx_span_onclick_fail", "A.tsx", "export const A = () => <span onClick={go}>Go</span>;", "FAIL", ["UI_DIV_CLICK_NO_SEMANTICS"]),
-            ("html_danger_autofocus_fail", "a.html", '<button class="btn-danger" autofocus>Delete</button>', "FAIL", ["UI_DANGER_AUTOFOCUS"]),
-            ("html_cancel_autofocus_pass", "a.html", '<button class="btn-cancel" autofocus>Cancel</button>', "PASS", []),
+            (
+                "html_div_onclick_fail",
+                "a.html",
+                '<div onclick="go()">Open</div>',
+                "FAIL",
+                ["UI_DIV_CLICK_NO_SEMANTICS"],
+            ),
+            (
+                "html_div_onclick_role_tabindex_pass",
+                "a.html",
+                '<div onclick="go()" role="button" tabindex="0">Open</div>',
+                "PASS",
+                [],
+            ),
+            (
+                "jsx_span_onclick_fail",
+                "A.tsx",
+                "export const A = () => <span onClick={go}>Go</span>;",
+                "FAIL",
+                ["UI_DIV_CLICK_NO_SEMANTICS"],
+            ),
+            (
+                "html_danger_autofocus_fail",
+                "a.html",
+                '<button class="btn-danger" autofocus>Delete</button>',
+                "FAIL",
+                ["UI_DANGER_AUTOFOCUS"],
+            ),
+            (
+                "html_cancel_autofocus_pass",
+                "a.html",
+                '<button class="btn-cancel" autofocus>Cancel</button>',
+                "PASS",
+                [],
+            ),
         ]
         for name, filename, content, exp_status, exp_rules in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
@@ -425,10 +461,37 @@ class TestUiGate(unittest.TestCase):
 
     def test_perf_loading_rules(self) -> None:
         cases = [
-            ("html_lazy_high_fail", "a.html", '<img src="hero.png" alt="Hero" loading="lazy" fetchpriority="high">', "FAIL", ["UI_LAZY_HIGH_PRIORITY_CONFLICT"]),
-            ("jsx_lazy_high_fail", "A.tsx", 'export const A = () => <img src="/a.png" alt="A" loading="lazy" fetchPriority="high" />;', "FAIL", ["UI_LAZY_HIGH_PRIORITY_CONFLICT"]),
-            ("html_high_only_pass", "a.html", '<img src="hero.png" alt="Hero" fetchpriority="high">', "PASS", []),
-            ("html_lazy_only_pass", "a.html", '<img src="below.png" alt="Below" loading="lazy">', "PASS", []),
+            (
+                "html_lazy_high_fail",
+                "a.html",
+                '<img src="hero.png" alt="Hero" loading="lazy" fetchpriority="high">',
+                "FAIL",
+                ["UI_LAZY_HIGH_PRIORITY_CONFLICT"],
+            ),
+            (
+                "jsx_lazy_high_fail",
+                "A.tsx",
+                (
+                    'export const A = () => <img src="/a.png" alt="A" '
+                    'loading="lazy" fetchPriority="high" />;'
+                ),
+                "FAIL",
+                ["UI_LAZY_HIGH_PRIORITY_CONFLICT"],
+            ),
+            (
+                "html_high_only_pass",
+                "a.html",
+                '<img src="hero.png" alt="Hero" fetchpriority="high">',
+                "PASS",
+                [],
+            ),
+            (
+                "html_lazy_only_pass",
+                "a.html",
+                '<img src="below.png" alt="Below" loading="lazy">',
+                "PASS",
+                [],
+            ),
         ]
         for name, filename, content, exp_status, exp_rules in cases:
             with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
@@ -437,6 +500,109 @@ class TestUiGate(unittest.TestCase):
                 rep = ui_gate.check_path_report(p, lang="zh-CN")
                 self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
                 self.assertEqual([f.rule_id for f in rep.findings], exp_rules, msg=name)
+
+    def test_frontend_security_rules(self) -> None:
+        cases = [
+            (
+                "html_blank_no_rel_fail",
+                "a.html",
+                '<a href="https://example.com" target="_blank">Doc</a>',
+                "FAIL",
+                ["UI_UNSAFE_TARGET_BLANK"],
+            ),
+            (
+                "html_blank_noopener_pass",
+                "a.html",
+                '<a href="https://example.com" target="_blank" rel="noopener noreferrer">Doc</a>',
+                "PASS",
+                [],
+            ),
+            (
+                "jsx_blank_no_rel_fail",
+                "A.tsx",
+                'export const A = () => <a href="https://example.com" target="_blank">Doc</a>;',
+                "FAIL",
+                ["UI_UNSAFE_TARGET_BLANK"],
+            ),
+            (
+                "html_js_href_fail",
+                "a.html",
+                '<a href="  JaVaScRiPt:alert(1)">Click</a>',
+                "FAIL",
+                ["UI_JAVASCRIPT_HREF"],
+            ),
+            (
+                "html_https_href_pass",
+                "a.html",
+                '<a href="https://example.com/docs">Docs</a>',
+                "PASS",
+                [],
+            ),
+        ]
+        for name, filename, content, exp_status, exp_rules in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / filename
+                p.write_text(content, encoding="utf-8")
+                rep = ui_gate.check_path_report(p, lang="zh-CN")
+                self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
+                self.assertEqual([f.rule_id for f in rep.findings], exp_rules, msg=name)
+
+    def test_i18n_compat_rules(self) -> None:
+        cases = [
+            (
+                "viewport_no_scale_fail",
+                "a.html",
+                '<meta name="viewport" content="width=device-width, user-scalable=no">',
+                "FAIL",
+                ["UI_ZOOM_DISABLED_VIEWPORT"],
+            ),
+            (
+                "viewport_max1_fail",
+                "a.html",
+                '<meta name="viewport" content="width=device-width, maximum-scale=1.0">',
+                "FAIL",
+                ["UI_ZOOM_DISABLED_VIEWPORT"],
+            ),
+            (
+                "viewport_normal_pass",
+                "a.html",
+                '<meta name="viewport" content="width=device-width, initial-scale=1">',
+                "PASS",
+                [],
+            ),
+        ]
+        for name, filename, content, exp_status, exp_rules in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / filename
+                p.write_text(content, encoding="utf-8")
+                rep = ui_gate.check_path_report(p, lang="zh-CN")
+                self.assertEqual(rep.status, exp_status, msg=f"{name}: {rep}")
+                self.assertEqual([f.rule_id for f in rep.findings], exp_rules, msg=name)
+
+    def test_css_url_comment_scss_nesting_and_empty_dir_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            empty_dir = base / "empty"
+            empty_dir.mkdir()
+            rep_empty = ui_gate.check_path_report(empty_dir, lang="zh-CN")
+            self.assertEqual(rep_empty.status, "UNKNOWN")
+            self.assertIsNone(rep_empty.passed)
+
+            url_css = base / "url.css"
+            url_css.write_text(
+                ".hero{background:url(https://x.test/a.png)} .b{transition:all 200ms}\n",
+                encoding="utf-8",
+            )
+            rep_url = ui_gate.check_path_report(url_css, lang="zh-CN")
+            self.assertEqual([f.rule_id for f in rep_url.findings], ["UI_TRANSITION_ALL"])
+
+            scss = base / "nested.scss"
+            scss.write_text(
+                ".card { transition: all 200ms; .title { color: #111; } }\n",
+                encoding="utf-8",
+            )
+            rep_scss = ui_gate.check_path_report(scss, lang="zh-CN")
+            self.assertEqual([f.rule_id for f in rep_scss.findings], ["UI_TRANSITION_ALL"])
 
     def test_locale_key_parity_and_full_rule_coverage(self) -> None:
         zh = doc_gate.load_locale("zh-CN")

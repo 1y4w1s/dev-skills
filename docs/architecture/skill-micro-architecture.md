@@ -13,7 +13,7 @@ source_files:
 
 # Skill 4 层微架构规范（11 领域统一建域蓝图）
 
-> updated 2026-11-28 · v0.2-dev
+> updated 2026-11-30 · v0.3-dev
 
 ## 1. 为什么需要微架构
 单文件长 Prompt 会引发上下文稀释与规则互搏；而把“依赖运行期上下文、命名意图或自然语言词典”的判断硬塞进静态门禁，必然陷入“修一个误报、开一个假阴性”的打地鼠循环。因此 `dev-skills` 的每个领域按同一套 **4 层正交微架构** 建设，按可验证层级严格分流。
@@ -28,7 +28,7 @@ source_files:
 | **L4 · 回归与变体测试层** | `tests/test_*.py` + `examples/*-before\|after/` | 通过变体矩阵验证已声明规则的正例捕获与对抗干净样本零误报 | 每条静态规则必须同时有正例、边界反例与回归用例；双语 locale 键严格一致 |
 
 ## 3. L3 规则分层诚实原则（彻底终结打地鼠）
-- **L3a · 纯静态语法不变量（`scripts/*_gate.py`）**：只承载**纯静态字面量与常数 `calc()` 即可判定、不依赖命名猜想或人类语言词典**的规则（零第三方依赖、保留 selector 属性并剥离注释与声明体字符串）。例如 `ui_gate.py` 仅校验 6 条语法/结构硬不变量（按属性与 CSS 默认 `0s` 归一的 `transition: all` 与 reflow 过渡、`scale(0)`/常数 `calc(0%)`、`<img>` 缺 `alt`、4px 栅格偏离、水平轴无 `overflow` 保护的 `nowrap`），并以三态模型（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`）将 `var(--*)`、混合单位 `calc()` 与 `v-bind`/`{...props}` 动态绑定显式标为 `UNKNOWN`，交由 L3b/L3c 裁决。
+- **L3a · 纯静态语法不变量（`scripts/*_gate.py`）**：只承载**纯静态字面量与常数 `calc()` 即可判定、不依赖命名猜想或人类语言词典**的规则（零第三方依赖、保留 selector 属性并剥离注释与声明体字符串）。例如 `ui_gate.py` 校验 12 条语法/结构硬不变量（按属性与 CSS 默认 `0s` 归一的 `transition: all` 与 reflow 过渡、`scale(0)`/常数 `calc(0%)`、`<img>` 缺 `alt`、4px 栅格偏离、水平轴无 `overflow` 保护的 `nowrap`），并以三态模型（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`）将 `var(--*)`、混合单位 `calc()` 与 `v-bind`/`{...props}` 动态绑定显式标为 `UNKNOWN`，交由 L3b/L3c 裁决。
 - **L3b · 运行时真实探针（`scripts/*_runtime_probe.py`）**：承载一切依赖真实布局、计算样式、并发执行或 I/O 的验证；强制四态合约（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），页面/执行崩溃返回 `ERROR`（exit `1`），缺运行环境显式返回 `SKIPPED_MISSING_RUNTIME`（严禁假绿灯）。
 - **L3c · 独立裁判评审（Writer != Reviewer）**：所有强依赖交互意图、自然语言语义或视觉审美的规则（如 `ease-in` 入场/退场区分、`animate-pulse` 加载态/静态徽章区分、UI 标题与 CJK 的 800/900 重字重 vs 英文品牌 wordmark、真实配图质感及所有 L3a `UNKNOWN` 项复核），保留在 L2 规范约束生成，并由独立评审按 `| Before | After | Why |` 把关，**绝不强行塞进 L3a 正则**。
 

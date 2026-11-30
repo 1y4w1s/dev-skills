@@ -8,7 +8,7 @@ Framework-agnostic contracts grounded in Dan Abramov (*Writing Resilient Compone
 ## 1. State Ownership & Single Source of Truth (SSoT)
 - **Three-tier state split**: remote data belongs to a server-cache/query layer (keyed, invalidatable, retryable), never copied into a global client store with manual `loading`/`error` flags; shareable filters, pagination, and active entity IDs belong in the URL; ephemeral UI state (open popovers, hover, unsaved drafts) stays colocated in the nearest component.
 - **Single truth for derived & aggregate data**: never mirror input data into secondary state or hand-patch derived counts/facets in scattered mutation handlers; compute derivable values directly during render, and update server-provided aggregates/facets in the same pure state transition as the list mutation (or mark them `stale` and refetch).
-- **Mutually exclusive state models**: replace boolean soup (`isLoading && isError && data`) with a discriminated status union (`idle | loading | error | ready | partial`) so impossible state combinations cannot be represented.
+- **Mutually exclusive state models**: replace boolean soup (`isLoading && isError && data`) with a discriminated status union (`idle | loading | empty | partial | error | success` (canonical 6-state enum shared with `state-and-resilience.md`)) so impossible state combinations cannot be represented.
 - **Controlled vs. draft boundary**: stateful inputs are either controlled (`value` + `onChange`) or uncontrolled (`defaultValue`). Uncommitted edit buffers (`Draft-then-commit`, `state-and-resilience.md` §1) are valid, but each entity may have only **one** draft source shared across inline and drawer editors—never two drifting draft copies.
 
 ## 2. Boundary Parsing & Async Race Safety
@@ -29,7 +29,7 @@ Framework-agnostic contracts grounded in Dan Abramov (*Writing Resilient Compone
 - **Framework-agnostic mechanisms**: enforce the mechanism, not a specific library—server caching may be TanStack Query, Nuxt `useFetch`, or a lightweight `Map + AbortController` controller; boundary parsing may be Zod or a 15-line pure parser.
 - **Optimistic UI vs. Server SSoT**: treat optimistic edits/deletes (`interaction-flow.md` §4) as a short-lived overlay carrying a rollback snapshot; roll back atomically on failure and replace the overlay only with server truth **fetched after the mutation settled** (never an older in-flight response).
 
-## 5. Deterministic 100-Point Architecture & Data-Flow Rubric (Static + Playwright)
+## 5. 100-Point Architecture & Data-Flow Audit Rubric (Static + Playwright)
 **Scoring formula**: equal weight across all sub-assertions within each dimension, `0/1` binary per sub-assertion; `>= 90` PASS. Assertions bind directly to §1–§4 (never narrow them to one framework):
 
 | Dimension | Weight | Binary Sub-Assertions (Equal Weight Within Dimension) |

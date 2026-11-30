@@ -32,6 +32,9 @@
     "UI_UNSAFE_NOWRAP": "white-space: nowrap / whitespace-nowrap without overflow truncation or horizontal scroll risks CJK/long-URL overflow",
     "UI_DIV_CLICK_NO_SEMANTICS": "Avoid click handlers on bare <div>/<span> without role and tabindex; prefer native <button>",
     "UI_DANGER_AUTOFOCUS": "Never put autofocus on destructive/danger buttons; focus Cancel or the confirmation input by default",
-    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "Never combine loading=\"lazy\" and fetchpriority=\"high\" on the same <img>/<iframe> (use fetchpriority=\"high\" without lazy for LCP media, or lazy only below the fold)"
+    "UI_LAZY_HIGH_PRIORITY_CONFLICT": "Never combine loading=\"lazy\" and fetchpriority=\"high\" on the same <img>/<iframe> (use fetchpriority=\"high\" without lazy for LCP media, or lazy only below the fold)",
+    "UI_UNSAFE_TARGET_BLANK": "<a target=\"_blank\"> must include rel=\"noopener noreferrer\" to prevent reverse tabnabbing and referrer leakage",
+    "UI_JAVASCRIPT_HREF": "Never use javascript: URLs in href; use a <button> handler or an allowlisted https:/http:/relative URL",
+    "UI_ZOOM_DISABLED_VIEWPORT": "Never set user-scalable=no or maximum-scale<2 in <meta name=\"viewport\"> (violates WCAG 2.2 1.4.4 Resize Text; prevent iOS input auto-zoom via mobile font-size >= 16px instead)"
   }
 }

@@ -34,6 +34,9 @@ UI_RULE_IDS = (
     "UI_DIV_CLICK_NO_SEMANTICS",
     "UI_DANGER_AUTOFOCUS",
     "UI_LAZY_HIGH_PRIORITY_CONFLICT",
+    "UI_UNSAFE_TARGET_BLANK",
+    "UI_JAVASCRIPT_HREF",
+    "UI_ZOOM_DISABLED_VIEWPORT",
 )
 
 REFLOW_PROPS = {
@@ -189,6 +192,19 @@ def strip_css_comments(text: str) -> str:
                 out.append("\n" if text[i] == "\n" else " ")
                 i += 1
             continue
+        if (
+            text[i : i + 4].lower() == "url("
+            and (i == 0 or not text[i - 1].isalnum())
+        ):
+            out.append(text[i : i + 4])
+            i += 4
+            while i < n:
+                u_ch = text[i]
+                out.append(u_ch)
+                i += 1
+                if u_ch == ")":
+                    break
+            continue
         if ch == "/" and i + 1 < n and text[i + 1] == "/":
             out.append("  ")
             i += 2
@@ -269,6 +285,35 @@ def _iter_css_blocks(
                 i += 1
             body_text = "".join(body_chars)
             if "{" in body_text:
+                own_chars: list[str] = []
+                nd = 0
+                for bc in body_text:
+                    if bc == "{":
+                        nd += 1
+                        own_chars.append(";")
+                    elif bc == "}":
+                        nd = max(0, nd - 1)
+                        own_chars.append(";")
+                    elif nd == 0:
+                        own_chars.append(bc)
+                    elif bc == "\n":
+                        own_chars.append("\n")
+                    else:
+                        own_chars.append(" ")
+                own_decls: list[tuple[int, str, str]] = []
+                cur_line = body_start_line
+                for chunk in _strip_quoted_strings("".join(own_chars)).split(";"):
+                    cs_str = chunk.strip()
+                    if ":" in cs_str and not cs_str.startswith("@"):
+                        prop, val = cs_str.split(":", 1)
+                        if " " not in prop.strip() and prop.strip():
+                            off = chunk[: chunk.find(cs_str)].count("\n")
+                            own_decls.append((cur_line + off, prop.strip().lower(), val.strip()))
+                    cur_line += chunk.count("\n")
+                if own_decls:
+                    blocks.append(
+                        CssBlock(selector=selector, at_context=at_context, decls=own_decls)
+                    )
                 nested_ctx = f"{at_context} {selector}".strip()
                 blocks.extend(_iter_css_blocks(body_text, body_start_line, nested_ctx))
             else:
@@ -919,7 +964,10 @@ class _TemplateCollector(HTMLParser):
 CLICK_HANDLER_ATTRS = {"onclick", "@click", "v-on:click", "(click)"}
 ROLE_ATTRS = {"role", ":role", "v-bind:role", "[attr.role]"}
 TABINDEX_ATTRS = {"tabindex", ":tabindex", "v-bind:tabindex", "[tabindex]"}
-DANGER_HINT_RE = re.compile(r"\b(?:danger|destructive|delete|remove|revoke|purge|destroy)\b", re.IGNORECASE)
+DANGER_HINT_RE = re.compile(
+    r"\b(?:danger|destructive|delete|remove|revoke|purge|destroy)\b",
+    re.IGNORECASE,
+)
 
 
 def _check_interaction_attrs(
@@ -975,6 +1023,60 @@ def _check_interaction_attrs(
                     f"<{tag} loading=lazy fetchpriority=high>",
                 )
             )
+    if tag == "a":
+        target_val = str(attrs.get("target") or "").strip().lower()
+        if target_val == "_blank":
+            has_dynamic_rel = (
+                ":rel" in keys
+                or "v-bind:rel" in keys
+                or attrs.get("rel") == "{expr}"
+            )
+            rel_tokens = set(str(attrs.get("rel") or "").lower().split())
+            if not has_dynamic_rel and "noopener" not in rel_tokens:
+                out.append(
+                    UiFinding(
+                        "UI_UNSAFE_TARGET_BLANK",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_UNSAFE_TARGET_BLANK"],
+                        '<a target="_blank" without rel="noopener">',
+                    )
+                )
+    href_val = attrs.get("href")
+    if isinstance(href_val, str) and href_val != "{expr}":
+        normalized_href = re.sub(r"[\x00-\x20]+", "", href_val).lower()
+        if normalized_href.startswith("javascript:"):
+            out.append(
+                UiFinding(
+                    "UI_JAVASCRIPT_HREF",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages["UI_JAVASCRIPT_HREF"],
+                    f"<{tag} href=javascript:...>",
+                )
+            )
+    if tag == "meta":
+        meta_name = str(attrs.get("name") or "").strip().lower()
+        if meta_name == "viewport":
+            vp_content = str(attrs.get("content") or "").lower()
+            has_no_scale = bool(re.search(r"user-scalable\s*=\s*(?:no|0)\b", vp_content))
+            max_scale_m = re.search(r"maximum-scale\s*=\s*([0-9]+(?:\.[0-9]+)?)", vp_content)
+            blocks_zoom = has_no_scale or (
+                max_scale_m is not None and float(max_scale_m.group(1)) < 2.0
+            )
+            if blocks_zoom:
+                out.append(
+                    UiFinding(
+                        "UI_ZOOM_DISABLED_VIEWPORT",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_ZOOM_DISABLED_VIEWPORT"],
+                        "<meta name=viewport disables zoom>",
+                    )
+                )
     return out
 
 
@@ -1241,7 +1343,11 @@ def _check_jsx_file(
                     break
             continue
         ancestor_guarded = any(g for _, g in stack)
-        findings.extend(_check_interaction_attrs(tag, attrs, rel_file, line_no, messages, has_spread=has_spread))
+        findings.extend(
+            _check_interaction_attrs(
+                tag, attrs, rel_file, line_no, messages, has_spread=has_spread
+            )
+        )
         if tag == "img" and "alt" not in attrs:
             if has_spread:
                 unknowns.append(
@@ -1462,6 +1568,22 @@ def check_path_report(
             and p.suffix.lower() in UI_EXTENSIONS
             and not any(part in SKIP_DIRS for part in p.relative_to(target).parts)
         ]
+        if not ui_files:
+            return UiCheckReport(
+                "UNKNOWN",
+                None,
+                [],
+                [
+                    UiFinding(
+                        "UI_NO_SCANNED_FILES",
+                        "unknown",
+                        target.name,
+                        1,
+                        "No supported UI files found in target directory",
+                        f"supported={sorted(UI_EXTENSIONS)}",
+                    )
+                ],
+            )
         scroll_wrappers, wrapped_classes = _collect_dir_context(ui_files)
         findings = []
         unknowns = []
@@ -1496,7 +1618,7 @@ def check_path(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ui_gate",
-        description="Deterministic static UI quality gate (9 syntax-decidable invariants).",
+        description="Deterministic static UI quality gate (12 syntax-decidable invariants).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check_p = sub.add_parser("check", help="Validate UI files (HTML, CSS, Tailwind, TSX, Vue).")

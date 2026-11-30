@@ -47,10 +47,21 @@ DOM_AUDIT_JS = """
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
   };
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = 1;
+  colorCanvas.height = 1;
+  const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
   const parseRgba = (str) => {
-    const m = (str || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
-    if (!m) return null;
-    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+    if (!str || str === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+    const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+    if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+    if (!colorCtx) return null;
+    colorCtx.clearRect(0, 0, 1, 1);
+    colorCtx.fillStyle = '#000000';
+    colorCtx.fillStyle = str;
+    colorCtx.fillRect(0, 0, 1, 1);
+    const d = colorCtx.getImageData(0, 0, 1, 1).data;
+    return { r: d[0], g: d[1], b: d[2], a: +(d[3] / 255).toFixed(3) };
   };
   const luminance = (rgb) => (
     0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b)
@@ -63,7 +74,9 @@ DOM_AUDIT_JS = """
   const resolveBg = (el) => {
     let cur = el;
     while (cur && cur.nodeType === 1) {
-      const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+      const cs = getComputedStyle(cur);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;
+      const bg = parseRgba(cs.backgroundColor);
       if (bg && bg.a > 0.05) return bg;
       cur = cur.parentElement;
     }
@@ -83,6 +96,12 @@ DOM_AUDIT_JS = """
   const distortedImages = [];
   for (const img of document.querySelectorAll('img')) {
     const rect = img.getBoundingClientRect();
+    const isDeferredLazy = (
+      img.loading === 'lazy' &&
+      !img.complete &&
+      (rect.top >= window.innerHeight || rect.bottom <= 0)
+    );
+    if (isDeferredLazy) continue;
     if (!img.complete || img.naturalWidth === 0) {
       brokenImages.push(img.getAttribute('src') || '(empty src)');
       continue;
@@ -106,7 +125,9 @@ DOM_AUDIT_JS = """
   if (checkHitTargets) {
     const sel = 'a, button, input, select, textarea, [role="button"]';
     for (const el of document.querySelectorAll(sel)) {
-      if (el.closest('[data-density="operate-dense"]')) continue;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'a' && el.closest('p, li, blockquote, dd') && !el.closest('nav')) continue;
+      if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       if (rect.width < 44 || rect.height < 44) {
@@ -163,9 +184,11 @@ DOM_AUDIT_JS = """
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       const cs = getComputedStyle(el);
-      const tDur = cs.transitionProperty !== 'none' ? parseMaxSec(cs.transitionDuration) : 0;
+      const tProp = (cs.transitionProperty || 'none').trim().toLowerCase();
+      const tDur = tProp !== 'none' ? parseMaxSec(cs.transitionDuration) : 0;
       const aDur = cs.animationName !== 'none' ? parseMaxSec(cs.animationDuration) : 0;
-      if (tDur > 0.05 || aDur > 0.05) {
+      const isAllowedOpacityFade = tProp === 'opacity' && tDur <= 0.16 && aDur <= 0.05;
+      if (!isAllowedOpacityFade && (tDur > 0.05 || aDur > 0.05)) {
         activeMotionUnderReduced.push({
           tag: el.tagName.toLowerCase(),
           transitionDuration: cs.transitionDuration,
@@ -245,10 +268,10 @@ def probe_target(
             browser = p.chromium.launch(headless=True)
         except Exception as exc:  # noqa: BLE001
             return {
-                "status": "SKIPPED_MISSING_RUNTIME",
-                "passed": None,
+                "status": "ERROR",
+                "passed": False,
                 "target": url,
-                "reason": f"Headless Chromium binary unavailable: {exc}",
+                "reason": f"Headless Chromium launch failed: {exc}",
                 "viewports": [],
             }
         try:
@@ -363,7 +386,9 @@ def main(
                         f"broken_img={len(vp['broken_images'])}, "
                         f"small_hit={len(vp['small_hit_targets'])}, "
                         f"no_tabular={len(vp['missing_tabular_nums'])}, "
-                        f"low_contrast={len(vp['low_contrast'])}"
+                        f"low_contrast={len(vp['low_contrast'])}, "
+                        f"distorted_img={len(vp['distorted_images'])}, "
+                        f"reduced_motion={len(vp['active_motion_under_reduced_motion'])}"
                     )
 
     if report["status"] == "SKIPPED_MISSING_RUNTIME":
