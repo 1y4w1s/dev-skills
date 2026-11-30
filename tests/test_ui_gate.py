@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import be_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import ui_gate  # noqa: E402
 
@@ -609,7 +610,11 @@ class TestUiGate(unittest.TestCase):
         en = doc_gate.load_locale("en")
         self.assertEqual(set(zh.keys()), set(en.keys()))
         self.assertEqual(set(zh["messages"].keys()), set(en["messages"].keys()))
-        expected_rules = set(doc_gate.DOC_RULE_IDS) | set(ui_gate.UI_RULE_IDS)
+        expected_rules = (
+            set(doc_gate.DOC_RULE_IDS)
+            | set(ui_gate.UI_RULE_IDS)
+            | set(be_gate.BE_RULE_IDS)
+        )
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
     def test_skill_line_budgets_and_examples_red_to_green(self) -> None:
@@ -664,8 +669,8 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(len(router_domains), 11, "Router must declare all 11 domains")
         active_nums = {n for n, (_, st, _) in router_domains.items() if st == "active"}
         planned_nums = {n for n, (_, st, _) in router_domains.items() if st == "planned"}
-        self.assertEqual(active_nums, {1, 2, 3, 4, 11})
-        self.assertEqual(planned_nums, {5, 6, 7, 8, 9, 10})
+        self.assertEqual(active_nums, {1, 2, 3, 4, 5, 11})
+        self.assertEqual(planned_nums, {6, 7, 8, 9, 10})
 
         # Verify every active domain's declared skill entry path exists on disk
         for n in active_nums:
@@ -706,6 +711,23 @@ class TestUiGate(unittest.TestCase):
         ov_planned = next(line for line in overview.splitlines() if "**当前尚未实现" in line)
         self.assertEqual(extract_nums(ov_active), active_nums)
         self.assertEqual(extract_nums(ov_planned), planned_nums)
+        total_rules = (
+            len(doc_gate.DOC_RULE_IDS)
+            + len(ui_gate.UI_RULE_IDS)
+            + len(be_gate.BE_RULE_IDS)
+        )
+        self.assertIn(f"{total_rules} declared rules", readme_en)
+        self.assertIn(f"{total_rules} 条已声明规则", readme_zh)
+        self.assertIn(f"{total_rules} 条已声明静态门禁规则", overview)
+        d_n, u_n, b_n = (
+            len(doc_gate.DOC_RULE_IDS),
+            len(ui_gate.UI_RULE_IDS),
+            len(be_gate.BE_RULE_IDS),
+        )
+        self.assertIn(f"{d_n} docs + {u_n} UI + {b_n} Python backend", readme_en)
+        self.assertIn(f"{d_n} 条文档 + {u_n} 条 UI + {b_n} 条后端", readme_zh)
+        self.assertIn("scripts/be_gate.py", readme_en)
+        self.assertIn("scripts/be_gate.py", readme_zh)
 
 
     def test_skill_hygiene_no_process_chronicle_or_mega_lines(self) -> None:

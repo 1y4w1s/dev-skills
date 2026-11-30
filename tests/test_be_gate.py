@@ -1,0 +1,311 @@
+from __future__ import annotations
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import be_gate  # noqa: E402
+
+
+class TestBeGate(unittest.TestCase):
+    def test_detects_all_six_declared_rules(self) -> None:
+        bad_code = (
+            "import os\n"
+            "import subprocess\n"
+            "import requests\n\n"
+            "SECRET = os.getenv('JWT_SECRET', 'dev-secret')\n\n"
+            "def leaky(items=[]):\n"
+            "    if os.getenv('TESTING'):\n"
+            "        return items\n"
+            "    try:\n"
+            "        requests.get('https://example.com')\n"
+            "        subprocess.run('echo hi', shell=True)\n"
+            "    except Exception:\n"
+            "        return []\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "app.py"
+            p.write_text(bad_code, encoding="utf-8")
+            report = be_gate.check_path_report(p, lang="en")
+            self.assertEqual(report.status, "FAIL")
+            self.assertEqual({f.rule_id for f in report.findings}, set(be_gate.BE_RULE_IDS))
+
+    def test_variant_recall_matrix(self) -> None:
+        cases = [
+            (
+                "import_alias_requests",
+                "import requests as r\nr.post('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "from_requests_import",
+                "from requests import get\nget('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "httpx_client_inline",
+                "import httpx\nhttpx.Client().get('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "httpx_client_var",
+                "import httpx\nc = httpx.Client()\nc.get('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "requests_session_var",
+                "import requests\ns = requests.Session()\ns.post('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "timeout_none",
+                "import requests\nrequests.get('https://a.test', timeout=None)\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "from_subprocess_run",
+                "from subprocess import run\nrun('ls', shell=True)\n",
+                "BE_SUBPROCESS_SHELL_TRUE",
+            ),
+            (
+                "shell_var_true",
+                "import subprocess\nFLAG = True\nsubprocess.run('ls', shell=FLAG)\n",
+                "BE_SUBPROCESS_SHELL_TRUE",
+            ),
+            (
+                "os_system",
+                "import os\nos.system('ls')\n",
+                "BE_SUBPROCESS_SHELL_TRUE",
+            ),
+            (
+                "asyncio_shell",
+                "import asyncio\nasync def f():\n    await asyncio.create_subprocess_shell('ls')\n",
+                "BE_SUBPROCESS_SHELL_TRUE",
+            ),
+            (
+                "from_os_getenv_secret",
+                "from os import getenv\nK = getenv('JWT_SECRET', 'dev-secret')\n",
+                "BE_HARDCODED_SECRET_FALLBACK",
+            ),
+            (
+                "db_pass_or_fallback",
+                "import os\nP = os.getenv('DB_PASS') or 'root'\n",
+                "BE_HARDCODED_SECRET_FALLBACK",
+            ),
+            (
+                "whitespace_secret_fallback",
+                "import os\nK = os.environ.get('API_CREDENTIAL', '   ')\n",
+                "BE_HARDCODED_SECRET_FALLBACK",
+            ),
+            (
+                "multi_stmt_silent_except",
+                (
+                    "import logging\ntry:\n    x = 1\n"
+                    "except Exception:\n    logging.error('e')\n    pass\n"
+                ),
+                "BE_BARE_OR_SILENT_EXCEPT",
+            ),
+            (
+                "continue_silent_except",
+                (
+                    "for i in range(2):\n    try:\n        x = i\n"
+                    "    except Exception:\n        continue\n"
+                ),
+                "BE_BARE_OR_SILENT_EXCEPT",
+            ),
+            (
+                "tuple_broad_except",
+                "try:\n    x = 1\nexcept (ValueError, Exception):\n    pass\n",
+                "BE_BARE_OR_SILENT_EXCEPT",
+            ),
+            (
+                "prod_mode_var_branch",
+                "import os\nTESTING = os.getenv('TESTING')\nif TESTING:\n    pass\n",
+                "BE_PROD_TEST_MODE_BRANCH",
+            ),
+            (
+                "prod_mode_ternary",
+                "import os\nD = True if os.getenv('TEST_MODE') else False\n",
+                "BE_PROD_TEST_MODE_BRANCH",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, code, expected_rule in cases:
+                with self.subTest(case=name):
+                    p = root / f"{name}.py"
+                    p.write_text(code, encoding="utf-8")
+                    rep = be_gate.check_path_report(p, lang="en")
+                    self.assertEqual(rep.status, "FAIL", f"{name}: got {rep}")
+                    self.assertIn(expected_rule, {f.rule_id for f in rep.findings})
+
+    def test_clean_adversarial_corpus_zero_false_positives(self) -> None:
+        clean_code = (
+            "import os\n"
+            "import subprocess\n"
+            "import httpx\n"
+            "import requests\n\n"
+            "SECRET = os.getenv('JWT_SECRET')\n"
+            "EMPTY_OPT = os.getenv('API_TOKEN', '')\n\n"
+            "def safe(items=None):\n"
+            "    items = items or []\n"
+            "    with httpx.Client(timeout=5.0) as client:\n"
+            "        client.get('https://example.com')\n"
+            "    try:\n"
+            "        resp = requests.get('https://example.com', timeout=(3, 5))\n"
+            "        subprocess.run(['echo', 'hi'], check=True)\n"
+            "        return resp.status_code\n"
+            "    except ValueError:\n"
+            "        return None\n"
+            "    except Exception:\n"
+            "        raise\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # UTF-8 BOM file must parse cleanly without BE_PARSE_ERROR
+            (root / "service.py").write_bytes(b"\xef\xbb\xbf" + clean_code.encode("utf-8"))
+            (root / "tests").mkdir()
+            (root / "tests" / "test_service.py").write_text(
+                "import os\nif os.getenv('TESTING'):\n    pass\n",
+                encoding="utf-8",
+            )
+            report = be_gate.check_path_report(root, lang="zh-CN")
+            self.assertEqual(report.status, "PASS", report)
+            self.assertEqual(report.findings, [])
+
+    def test_parent_dir_named_test_does_not_disable_prod_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "test" / "proj"
+            proj.mkdir(parents=True)
+            (proj / "settings.py").write_text(
+                "import os\nif os.getenv('TESTING'):\n    pass\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(proj, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep.findings], ["BE_PROD_TEST_MODE_BRANCH"])
+
+    def test_unknown_and_error_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Nonexistent path -> ERROR exit 2
+            missing = root / "does_not_exist.py"
+            buf_err = io.StringIO()
+            with redirect_stdout(buf_err):
+                rc_err = be_gate.main(["check", str(missing), "--format", "json"])
+            self.assertEqual(rc_err, 2)
+            self.assertEqual(json.loads(buf_err.getvalue())["status"], "ERROR")
+
+            # 2. Invalid locale -> exit 2 without traceback
+            buf_stderr = io.StringIO()
+            with redirect_stderr(buf_stderr):
+                rc_loc = be_gate.main(["check", str(root), "--lang", "xx-INVALID"])
+            self.assertEqual(rc_loc, 2)
+            self.assertIn("[ERROR]", buf_stderr.getvalue())
+
+            # 3. Dynamic kwargs / dynamic secret -> UNKNOWN (strict-unknown exits 1)
+            dyn_cases = [
+                ("dyn_http", "import requests\ndef f(u, **kw): return requests.get(u, **kw)\n"),
+                ("dyn_sub", "import subprocess\ndef f(c, **kw): return subprocess.run(c, **kw)\n"),
+                ("dyn_sec", "import os\nD = 'x'\nK = os.getenv('JWT_SECRET', D)\n"),
+            ]
+            for name, code in dyn_cases:
+                with self.subTest(case=name):
+                    p = root / f"{name}.py"
+                    p.write_text(code, encoding="utf-8")
+                    rep = be_gate.check_path_report(p, lang="en")
+                    self.assertEqual(rep.status, "UNKNOWN", rep)
+                    self.assertEqual(rep.findings, [])
+                    self.assertTrue(rep.unknowns)
+
+    def test_round2_p1_and_p2_edge_variants(self) -> None:
+        cases = [
+            (
+                "client_default_overridden_none",
+                "import httpx\nhttpx.Client(timeout=5).get('https://a.test', timeout=None)\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "derived_testing_eq",
+                "import os\nTESTING = os.getenv('TESTING') == '1'\nif TESTING:\n    pass\n",
+                "BE_PROD_TEST_MODE_BRANCH",
+            ),
+            (
+                "derived_testing_bool",
+                "import os\nFLAG = bool(os.getenv('TEST_MODE'))\nif FLAG:\n    pass\n",
+                "BE_PROD_TEST_MODE_BRANCH",
+            ),
+            (
+                "requests_sessions_submodule",
+                "from requests.sessions import Session\nSession().post('https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "getenv_keyword_key",
+                "import os\nP = os.getenv(key='DB_PASS', default='root')\n",
+                "BE_HARDCODED_SECRET_FALLBACK",
+            ),
+            (
+                "return_set_swallow",
+                "try:\n    x = 1\nexcept Exception:\n    return set()\n",
+                "BE_BARE_OR_SILENT_EXCEPT",
+            ),
+            (
+                "urlopen_pos_none",
+                "from urllib.request import urlopen\nurlopen('https://a.test', None, None)\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+            (
+                "os_popen_shell",
+                "import os\nos.popen('ls')\n",
+                "BE_SUBPROCESS_SHELL_TRUE",
+            ),
+            (
+                "httpx_stream_no_timeout",
+                "import httpx\nhttpx.stream('GET', 'https://a.test')\n",
+                "BE_HTTP_MISSING_TIMEOUT",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, code, expected in cases:
+                with self.subTest(case=name):
+                    p = root / f"{name}.py"
+                    p.write_text(code, encoding="utf-8")
+                    rep = be_gate.check_path_report(p, lang="en")
+                    self.assertEqual(rep.status, "FAIL", f"{name}: got {rep}")
+                    self.assertIn(expected, {f.rule_id for f in rep.findings})
+
+            # Direct scan of tests/ dir + shell=None + UNKNOWN JSON passed=None
+            tdir = root / "tests"
+            tdir.mkdir()
+            (tdir / "helper.py").write_text(
+                "import os\nimport subprocess\n"
+                "if os.getenv('TESTING'):\n    subprocess.run(['ls'], shell=None)\n",
+                encoding="utf-8",
+            )
+            rep_tdir = be_gate.check_path_report(tdir, lang="en")
+            self.assertEqual(rep_tdir.status, "PASS", rep_tdir)
+
+            empty = root / "empty_sub"
+            empty.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = be_gate.main(["check", str(empty), "--format", "json"])
+            self.assertEqual(rc, 0)
+            self.assertIsNone(json.loads(buf.getvalue())["passed"])
+
+    def test_dogfood_own_scripts_directory_passes_clean(self) -> None:
+        report = be_gate.check_path_report(ROOT / "scripts", lang="en")
+        self.assertEqual(report.status, "PASS", f"Findings: {report.findings}")
+
+
+if __name__ == "__main__":
+    unittest.main()

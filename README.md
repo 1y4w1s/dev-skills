@@ -2,22 +2,22 @@
 
 [中文说明 (README.zh-CN.md)](README.zh-CN.md)
 
-**Modular, auto-routed Agent Skills + zero-dependency Python deterministic quality gates (11-domain engineering roadmap; 5 domains active today: PRD, UI/UX Design, System Architecture, Frontend, Docs).**
+**Modular, auto-routed Agent Skills + zero-dependency Python deterministic quality gates (11-domain engineering roadmap; 6 domains active today: PRD, UI/UX Design, System Architecture, Frontend, Backend, Docs).**
 
 > **Distribution**: Repo-first — clone or reference `skills/` and `scripts/` directly in your project/agent harness (not packaged as a PyPI library).
 
 ## Core Architecture
 
 - **Automatic Task Router (`skills/router/SKILL.md`)**: Loads only the 1–2 active domain skills matching the current task phase (with `docs-*` sub-routing, cross-domain precedence, and conflict escalation) so rules stay sharp and never conflict.
-- **Zero-Dependency Deterministic Gates (`scripts/doc_gate.py`, `scripts/ui_gate.py`)**: Parser/lexer-based Python 3.10+ stdlib checks with bilingual rule packs (`locales/zh-CN.json`, `locales/en.json`, 22 declared rules: 10 docs + 12 UI). `doc_gate.py` also provides affected-doc resolution (`affected`), an executable retry circuit breaker (`record-failure --max-retries 2`, exit `2` when tripped), and a single-writer event-preserving deduplicated failure ledger (`docs/failures.md`).
+- **Zero-Dependency Deterministic Gates (`scripts/doc_gate.py`, `scripts/ui_gate.py`, `scripts/be_gate.py`)**: Parser/lexer/AST-based Python 3.10+ stdlib checks with bilingual rule packs (`locales/zh-CN.json`, `locales/en.json`, 28 declared rules: 10 docs + 12 UI + 6 Python backend). `doc_gate.py` also provides affected-doc resolution (`affected`), an executable retry circuit breaker (`record-failure --max-retries 2`, exit `2` when tripped), and a single-writer event-preserving deduplicated failure ledger (`docs/failures.md`).
 - **Optional Live DOM Probe (`scripts/ui_runtime_probe.py`)**: 4-state contract (`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`) inspecting desktop (`1440x900`), mobile (`375x812`), and `prefers-reduced-motion: reduce` via Playwright; page crashes return `ERROR` (exit `1`), while missing Playwright/Chromium explicitly returns `SKIPPED_MISSING_RUNTIME` (exit `3` with `--require-runtime`).
 
-## 11-Domain Lifecycle Status (5 / 11 Active)
+## 11-Domain Lifecycle Status (6 / 11 Active)
 
 | Status | Domains |
 |---|---|
-| **Active (5)** | **1. Product & PRD** (`skills/prd/`) · **2. UI/UX Design** (`skills/ux-design/`) · **3. System Architecture** (`skills/arch/`) · **4. Frontend** (`skills/frontend/`, `scripts/ui_gate.py`, `scripts/ui_runtime_probe.py`, `examples/ui-slop-before\|after/`) · **11. Docs & Knowledge Ops** (`skills/docs-*`, `scripts/doc_gate.py`) |
-| **Planned (6)** | 5. Backend & Concurrency · 6. Database & Storage · 7. AI/RAG · 8. Security · 9. QA & Testing · 10. DevOps & Release |
+| **Active (6)** | **1. Product & PRD** (`skills/prd/`) · **2. UI/UX Design** (`skills/ux-design/`) · **3. System Architecture** (`skills/arch/`) · **4. Frontend** (`skills/frontend/`, `scripts/ui_gate.py`, `scripts/ui_runtime_probe.py`, `examples/ui-slop-before\|after/`) · **5. Backend & Concurrency** (`skills/backend/`, `scripts/be_gate.py`) · **11. Docs & Knowledge Ops** (`skills/docs-*`, `scripts/doc_gate.py`) |
+| **Planned (5)** | 6. Database & Storage · 7. AI/RAG · 8. Security · 9. QA & Testing · 10. DevOps & Release |
 
 ## Use in Another Project (2 Steps)
 
@@ -37,6 +37,9 @@ python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN
 
 # Live DOM runtime probe (explicit SKIPPED_MISSING_RUNTIME if Playwright is absent; --require-runtime exits 3)
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
+
+# Deterministic Python backend AST gate
+python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown
 
 # Run full unit test suite (zero external dependencies)
 python -m unittest discover -s tests -v

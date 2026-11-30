@@ -32,6 +32,10 @@ jobs:
         run: |
           python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN --strict-unknown
           python scripts/ui_gate.py check examples/ui-slop-after --lang en --strict-unknown
+      - name: Dogfood backend AST gate (zh-CN & en)
+        run: |
+          python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown
+          python scripts/be_gate.py check scripts --lang en --strict-unknown
       - name: Verify UI runtime probe explicit SKIPPED when browser absent
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'examples/ui-slop-after/index.html', '--format', 'json'], capture_output=True, text=True, check=True); d = json.loads(p.stdout); assert d['status'] == 'SKIPPED_MISSING_RUNTIME' and d['passed'] is None, d"

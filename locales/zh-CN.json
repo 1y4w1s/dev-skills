@@ -41,6 +41,12 @@
     "UI_LAZY_HIGH_PRIORITY_CONFLICT": "同一 <img>/<iframe> 禁止同时声明 loading=\"lazy\" 与 fetchpriority=\"high\"（首屏 LCP 资源用 fetchpriority=\"high\" 且去掉 lazy，首屏以下仅用 lazy）",
     "UI_UNSAFE_TARGET_BLANK": "<a target=\"_blank\"> 必须包含 rel=\"noopener noreferrer\"，防止反向 Tabnabbing 与来源泄露",
     "UI_JAVASCRIPT_HREF": "禁止在 href 中使用 javascript: 伪协议，请改用 <button> 事件绑定或安全的 https:/http:/相对路径",
-    "UI_ZOOM_DISABLED_VIEWPORT": "禁止在 <meta name=\"viewport\"> 中设置 user-scalable=no 或 maximum-scale<2（违反 WCAG 2.2 1.4.4 缩放要求；修复 iOS 输入框自动放大请改用移动端 >= 16px 字号）"
+    "UI_ZOOM_DISABLED_VIEWPORT": "禁止在 <meta name=\"viewport\"> 中设置 user-scalable=no 或 maximum-scale<2（违反 WCAG 2.2 1.4.4 缩放要求；修复 iOS 输入框自动放大请改用移动端 >= 16px 字号）",
+    "BE_BARE_OR_SILENT_EXCEPT": "禁止裸 except: 或静默吞错（except Exception: pass/return None/[]/{}），请按异常类型显式处理或向上抛出",
+    "BE_HTTP_MISSING_TIMEOUT": "外部 HTTP 请求缺少显式 timeout 参数，下游挂起会耗尽连接池与工作线程",
+    "BE_SUBPROCESS_SHELL_TRUE": "禁止在 subprocess 中使用 shell=True，请改用参数列表传参防止命令注入",
+    "BE_HARDCODED_SECRET_FALLBACK": "禁止为密钥/Token/密码环境变量提供非空硬编码默认值，生产配置缺失必须启动即失败（Fail-Fast）",
+    "BE_MUTABLE_DEFAULT_ARG": "禁止在函数定义中使用可变默认参数（[]/{}/set()），防止跨请求状态污染",
+    "BE_PROD_TEST_MODE_BRANCH": "禁止在非测试生产代码中编写 TESTING/TEST_MODE 环境分支，测试隔离应通过依赖注入实现"
   }
 }

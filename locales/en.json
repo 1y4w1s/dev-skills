@@ -36,6 +36,12 @@
     "UI_LAZY_HIGH_PRIORITY_CONFLICT": "Never combine loading=\"lazy\" and fetchpriority=\"high\" on the same <img>/<iframe> (use fetchpriority=\"high\" without lazy for LCP media, or lazy only below the fold)",
     "UI_UNSAFE_TARGET_BLANK": "<a target=\"_blank\"> must include rel=\"noopener noreferrer\" to prevent reverse tabnabbing and referrer leakage",
     "UI_JAVASCRIPT_HREF": "Never use javascript: URLs in href; use a <button> handler or an allowlisted https:/http:/relative URL",
-    "UI_ZOOM_DISABLED_VIEWPORT": "Never set user-scalable=no or maximum-scale<2 in <meta name=\"viewport\"> (violates WCAG 2.2 1.4.4 Resize Text; prevent iOS input auto-zoom via mobile font-size >= 16px instead)"
+    "UI_ZOOM_DISABLED_VIEWPORT": "Never set user-scalable=no or maximum-scale<2 in <meta name=\"viewport\"> (violates WCAG 2.2 1.4.4 Resize Text; prevent iOS input auto-zoom via mobile font-size >= 16px instead)",
+    "BE_BARE_OR_SILENT_EXCEPT": "Avoid bare except: or silent broad exception swallowing (pass/return None/[]/{}); handle specific errors or propagate",
+    "BE_HTTP_MISSING_TIMEOUT": "Outbound HTTP call is missing an explicit timeout argument; hung upstreams exhaust pools and workers",
+    "BE_SUBPROCESS_SHELL_TRUE": "Avoid subprocess(..., shell=True); pass an argument list to prevent shell injection",
+    "BE_HARDCODED_SECRET_FALLBACK": "Never provide a non-empty hardcoded fallback for secret/token/password env vars; fail fast at startup if missing",
+    "BE_MUTABLE_DEFAULT_ARG": "Avoid mutable default arguments ([]/{}/set()) in function definitions to prevent cross-request state leaks",
+    "BE_PROD_TEST_MODE_BRANCH": "Avoid TESTING/TEST_MODE branches in production code; inject test seams at boundaries instead"
   }
 }

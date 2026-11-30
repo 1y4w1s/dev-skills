@@ -1,0 +1,712 @@
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+BE_RULE_IDS = (
+    "BE_BARE_OR_SILENT_EXCEPT",
+    "BE_HTTP_MISSING_TIMEOUT",
+    "BE_SUBPROCESS_SHELL_TRUE",
+    "BE_HARDCODED_SECRET_FALLBACK",
+    "BE_MUTABLE_DEFAULT_ARG",
+    "BE_PROD_TEST_MODE_BRANCH",
+)
+
+HTTP_VERBS = {
+    "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "send"
+}
+HTTP_CLIENT_CTORS = {
+    "requests.Session",
+    "requests.sessions.Session",
+    "httpx.Client",
+    "httpx.AsyncClient",
+    "httpx._client.Client",
+    "httpx._client.AsyncClient",
+}
+SUBPROCESS_FUNCS = {"run", "Popen", "call", "check_call", "check_output"}
+SECRET_KEY_RE = re.compile(
+    r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|CREDENTIAL)(?:$|_)",
+    re.IGNORECASE,
+)
+TEST_ENV_RE = re.compile(
+    r"^(?:TESTING|TEST_MODE|IS_TEST|PYTEST_CURRENT_TEST)$",
+    re.IGNORECASE,
+)
+SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", ".pytest_cache"}
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class UnknownItem:
+    code: str
+    file: str
+    line: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class GateReport:
+    status: str
+    passed: bool | None
+    scanned_files: int
+    findings: list[Finding]
+    unknowns: list[UnknownItem]
+
+
+def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / "locales")
+    target = base / f"{lang}.json"
+    if not target.is_file():
+        available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
+        raise FileNotFoundError(
+            f"Locale '{lang}' not found in {base}. Available: {available}"
+        )
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def _is_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
+    if root_is_test_dir:
+        return True
+    parts = {part.lower() for part in rel_path.parts[:-1]}
+    if parts & {"tests", "test", "__tests__"}:
+        return True
+    name = rel_path.name.lower()
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or name in {"test.py", "conftest.py"}
+    )
+
+
+def _build_import_map(tree: ast.AST) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                if alias.asname:
+                    aliases[local] = alias.name
+                else:
+                    aliases[local] = local
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                aliases[local] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _resolve_dotted(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        parent = _resolve_dotted(node.value, aliases)
+        return f"{parent}.{node.attr}" if parent else None
+    return None
+
+
+def _has_non_none_timeout(call: ast.Call) -> tuple[bool, bool, bool]:
+    """Return (has_valid_timeout, has_kwargs_unpack, explicit_none)."""
+    has_kwargs = False
+    for kw in call.keywords:
+        if kw.arg is None:
+            has_kwargs = True
+        elif kw.arg == "timeout":
+            if isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                return False, False, True
+            return True, False, False
+    return False, has_kwargs, False
+
+
+def _collect_bindings(
+    tree: ast.AST, aliases: dict[str, str]
+) -> tuple[dict[str, bool], dict[str, bool], set[str]]:
+    """Collect one-hop bindings:
+    - http_clients: var_name -> True if client ctor has valid default timeout
+    - bool_vars: var_name -> constant bool value
+    - test_env_vars: var_names bound to TESTING/TEST_MODE env vars
+    """
+    http_clients: dict[str, bool] = {}
+    bool_vars: dict[str, bool] = {}
+    test_env_vars: set[str] = set()
+
+    def _record_assign(target: ast.AST, value: ast.AST) -> None:
+        if not isinstance(target, ast.Name):
+            return
+        name = target.id
+        if isinstance(value, ast.Constant) and isinstance(value.value, bool):
+            bool_vars[name] = value.value
+            return
+        if isinstance(value, ast.Call):
+            ctor = _resolve_dotted(value.func, aliases)
+            if ctor in HTTP_CLIENT_CTORS:
+                has_to, _, _ = _has_non_none_timeout(value)
+                http_clients[name] = has_to if ctor != "requests.Session" else False
+                return
+        for sub in ast.walk(value):
+            env_key = _extract_env_key(sub, aliases)
+            if env_key and TEST_ENV_RE.match(env_key):
+                test_env_vars.add(name)
+                break
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                _record_assign(tgt, node.value)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            _record_assign(node.target, node.value)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    _record_assign(item.optional_vars, item.context_expr)
+    return http_clients, bool_vars, test_env_vars
+
+
+def _is_broad_exception(exc_type: ast.expr | None) -> bool:
+    if exc_type is None:
+        return True
+    if isinstance(exc_type, ast.Name):
+        return exc_type.id in {"Exception", "BaseException"}
+    if isinstance(exc_type, ast.Tuple):
+        return any(
+            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
+            for elt in exc_type.elts
+        )
+    return False
+
+
+def _is_trivial_swallow_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, (ast.Pass, ast.Continue)):
+        return True
+    if (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and stmt.value.value is Ellipsis
+    ):
+        return True
+    if isinstance(stmt, ast.Return):
+        val = stmt.value
+        if val is None:
+            return True
+        if isinstance(val, ast.Constant) and val.value in (None, "", False, 0):
+            return True
+        if isinstance(val, (ast.List, ast.Dict, ast.Tuple)) and not (
+            val.keys if isinstance(val, ast.Dict) else val.elts
+        ):
+            return True
+        if (
+            isinstance(val, ast.Call)
+            and isinstance(val.func, ast.Name)
+            and val.func.id in {"list", "dict", "set", "tuple"}
+            and not val.args
+            and not val.keywords
+        ):
+            return True
+    return False
+
+
+def _is_logging_only_expr(stmt: ast.stmt) -> bool:
+    if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+        return False
+    func = stmt.value.func
+    if isinstance(func, ast.Name) and func.id in {"print", "log"}:
+        return True
+    if isinstance(func, ast.Attribute) and func.attr in {
+        "debug",
+        "info",
+        "warning",
+        "warn",
+        "error",
+        "exception",
+        "critical",
+        "log",
+    }:
+        return True
+    return False
+
+
+def _is_silent_swallow_body(body: list[ast.stmt]) -> bool:
+    if not body:
+        return True
+    if any(isinstance(s, ast.Raise) for s in body):
+        return False
+    has_swallow_terminator = False
+    for stmt in body:
+        if _is_trivial_swallow_stmt(stmt):
+            has_swallow_terminator = True
+        elif _is_logging_only_expr(stmt):
+            continue
+        else:
+            return False
+    return has_swallow_terminator
+
+
+def _is_mutable_default(node: ast.expr | None) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, (ast.List, ast.Dict, ast.Set)):
+        return True
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id in {"list", "dict", "set"}
+    return False
+
+
+def _extract_env_key(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Call):
+        name = _resolve_dotted(node.func, aliases)
+        if name in {"os.getenv", "os.environ.get"}:
+            key_node: ast.expr | None = node.args[0] if node.args else None
+            if key_node is None:
+                for kw in node.keywords:
+                    if kw.arg == "key":
+                        key_node = kw.value
+                        break
+            if isinstance(key_node, ast.Constant) and isinstance(key_node.value, str):
+                return key_node.value
+    if (
+        isinstance(node, ast.Subscript)
+        and _resolve_dotted(node.value, aliases) == "os.environ"
+        and isinstance(node.slice, ast.Constant)
+        and isinstance(node.slice.value, str)
+    ):
+        return node.slice.value
+    return None
+
+
+def _is_http_call(
+    node: ast.Call, aliases: dict[str, str], http_clients: dict[str, bool]
+) -> tuple[bool, str, bool]:
+    """Return (is_http, label, client_has_default_timeout)."""
+    dotted = _resolve_dotted(node.func, aliases)
+    if dotted is not None:
+        parts = dotted.split(".")
+        if len(parts) >= 2 and parts[0] in {"requests", "httpx"} and parts[-1] in HTTP_VERBS:
+            return True, dotted, False
+        if dotted in {"urllib.request.urlopen", "urlopen"}:
+            return True, dotted, False
+    if isinstance(node.func, ast.Attribute) and node.func.attr in HTTP_VERBS:
+        recv = node.func.value
+        if isinstance(recv, ast.Name) and recv.id in http_clients:
+            return True, f"{recv.id}.{node.func.attr}", http_clients[recv.id]
+        if isinstance(recv, ast.Call):
+            ctor = _resolve_dotted(recv.func, aliases)
+            if ctor in HTTP_CLIENT_CTORS:
+                has_to, _, _ = _has_non_none_timeout(recv)
+                default_ok = has_to if ctor != "requests.Session" else False
+                return True, f"{ctor}().{node.func.attr}", default_ok
+    return False, "", False
+
+
+def _check_test_expr(
+    expr: ast.AST,
+    aliases: dict[str, str],
+    test_env_vars: set[str],
+) -> str | None:
+    for sub in ast.walk(expr):
+        env_key = _extract_env_key(sub, aliases)
+        if env_key and TEST_ENV_RE.match(env_key):
+            return env_key
+        if isinstance(sub, ast.Name) and sub.id in test_env_vars:
+            return sub.id
+    return None
+
+
+def _scan_python_file(
+    path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    root_is_test_dir: bool = False,
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    findings: list[Finding] = []
+    unknowns: list[UnknownItem] = []
+    try:
+        source = path.read_text(encoding="utf-8-sig")
+        tree = ast.parse(source, filename=rel_str)
+    except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+        unknowns.append(UnknownItem("BE_PARSE_ERROR", rel_str, 1, str(exc)[:120]))
+        return findings, unknowns
+
+    is_test = _is_test_file(rel_path, root_is_test_dir)
+    aliases = _build_import_map(tree)
+    http_clients, bool_vars, test_env_vars = _collect_bindings(tree, aliases)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler):
+            if node.type is None or (
+                _is_broad_exception(node.type) and _is_silent_swallow_body(node.body)
+            ):
+                detail = "bare except:" if node.type is None else "silent broad except"
+                findings.append(
+                    Finding(
+                        "BE_BARE_OR_SILENT_EXCEPT",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        messages["BE_BARE_OR_SILENT_EXCEPT"],
+                        detail,
+                    )
+                )
+
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defaults = list(node.args.defaults) + list(node.args.kw_defaults)
+            if any(_is_mutable_default(d) for d in defaults):
+                findings.append(
+                    Finding(
+                        "BE_MUTABLE_DEFAULT_ARG",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        messages["BE_MUTABLE_DEFAULT_ARG"],
+                        f"def {node.name}(...)",
+                    )
+                )
+
+        elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+            if len(node.values) >= 2:
+                env_key = _extract_env_key(node.values[0], aliases)
+                if env_key and SECRET_KEY_RE.search(env_key):
+                    rhs = node.values[1]
+                    if isinstance(rhs, ast.Constant) and isinstance(rhs.value, str) and rhs.value:
+                        findings.append(
+                            Finding(
+                                "BE_HARDCODED_SECRET_FALLBACK",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_HARDCODED_SECRET_FALLBACK"],
+                                f"{env_key!r} or <non-empty literal>",
+                            )
+                        )
+                    elif not (isinstance(rhs, ast.Constant) and rhs.value in ("", None)):
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_SECRET_DYNAMIC_FALLBACK",
+                                rel_str,
+                                node.lineno,
+                                f"{env_key!r} or <dynamic fallback>",
+                            )
+                        )
+
+        elif isinstance(node, ast.Call):
+            # 1. HTTP client calls missing explicit non-None timeout
+            is_http, http_label, client_has_to = _is_http_call(node, aliases, http_clients)
+            if is_http:
+                has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
+                has_pos_to = (
+                    http_label.endswith("urlopen")
+                    and len(node.args) >= 3
+                    and not (
+                        isinstance(node.args[2], ast.Constant)
+                        and node.args[2].value is None
+                    )
+                )
+                if explicit_none:
+                    findings.append(
+                        Finding(
+                            "BE_HTTP_MISSING_TIMEOUT",
+                            "error",
+                            rel_str,
+                            node.lineno,
+                            messages["BE_HTTP_MISSING_TIMEOUT"],
+                            f"{http_label}(..., timeout=None) disables timeout",
+                        )
+                    )
+                elif not client_has_to and not has_to and not has_pos_to:
+                    if has_kwargs:
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_HTTP_DYNAMIC_KWARGS",
+                                rel_str,
+                                node.lineno,
+                                f"{http_label}(**kwargs) timeout not statically resolvable",
+                            )
+                        )
+                    else:
+                        findings.append(
+                            Finding(
+                                "BE_HTTP_MISSING_TIMEOUT",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_HTTP_MISSING_TIMEOUT"],
+                                f"{http_label}(...) missing non-None timeout=",
+                            )
+                        )
+                elif client_has_to and has_kwargs and not has_to:
+                    unknowns.append(
+                        UnknownItem(
+                            "BE_HTTP_DYNAMIC_KWARGS",
+                            rel_str,
+                            node.lineno,
+                            f"{http_label}(**kwargs) may override client timeout",
+                        )
+                    )
+
+            dotted = _resolve_dotted(node.func, aliases)
+            if dotted is None:
+                continue
+
+            # 2. Shell execution: subprocess(..., shell=True), os.system, asyncio shell
+            if dotted in {"os.system", "os.popen", "asyncio.create_subprocess_shell"}:
+                findings.append(
+                    Finding(
+                        "BE_SUBPROCESS_SHELL_TRUE",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        messages["BE_SUBPROCESS_SHELL_TRUE"],
+                        f"{dotted}(...)",
+                    )
+                )
+            elif dotted.startswith("subprocess.") and dotted.split(".")[-1] in SUBPROCESS_FUNCS:
+                shell_kw = next((kw for kw in node.keywords if kw.arg == "shell"), None)
+                has_kwargs = any(kw.arg is None for kw in node.keywords)
+                if shell_kw is not None:
+                    val = shell_kw.value
+                    is_true = (isinstance(val, ast.Constant) and val.value is True) or (
+                        isinstance(val, ast.Name) and bool_vars.get(val.id) is True
+                    )
+                    is_false = (
+                        isinstance(val, ast.Constant) and val.value in (False, None, 0)
+                    ) or (
+                        isinstance(val, ast.Name) and bool_vars.get(val.id) is False
+                    )
+                    if is_true:
+                        findings.append(
+                            Finding(
+                                "BE_SUBPROCESS_SHELL_TRUE",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_SUBPROCESS_SHELL_TRUE"],
+                                f"{dotted}(..., shell=True)",
+                            )
+                        )
+                    elif not is_false:
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_SUBPROCESS_DYNAMIC_SHELL",
+                                rel_str,
+                                node.lineno,
+                                f"{dotted}(..., shell=<dynamic>)",
+                            )
+                        )
+                elif has_kwargs:
+                    unknowns.append(
+                        UnknownItem(
+                            "BE_SUBPROCESS_DYNAMIC_SHELL",
+                            rel_str,
+                            node.lineno,
+                            f"{dotted}(..., **kwargs) shell flag not statically resolvable",
+                        )
+                    )
+
+            # 3. Secret env fallback: os.getenv / os.environ.get
+            if dotted in {"os.getenv", "os.environ.get"}:
+                arg0: ast.expr | None = node.args[0] if node.args else None
+                default_node: ast.expr | None = node.args[1] if len(node.args) >= 2 else None
+                for kw in node.keywords:
+                    if kw.arg == "key" and arg0 is None:
+                        arg0 = kw.value
+                    elif kw.arg == "default" and default_node is None:
+                        default_node = kw.value
+            if dotted in {"os.getenv", "os.environ.get"} and arg0 is not None:
+                if default_node is not None:
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        if SECRET_KEY_RE.search(arg0.value):
+                            if isinstance(default_node, ast.Constant):
+                                if isinstance(default_node.value, str) and default_node.value != "":
+                                    findings.append(
+                                        Finding(
+                                            "BE_HARDCODED_SECRET_FALLBACK",
+                                            "error",
+                                            rel_str,
+                                            node.lineno,
+                                            messages["BE_HARDCODED_SECRET_FALLBACK"],
+                                            f"{dotted}({arg0.value!r}, <non-empty literal>)",
+                                        )
+                                    )
+                            else:
+                                unknowns.append(
+                                    UnknownItem(
+                                        "BE_SECRET_DYNAMIC_FALLBACK",
+                                        rel_str,
+                                        node.lineno,
+                                        f"{dotted}({arg0.value!r}, <dynamic default>)",
+                                    )
+                                )
+                    else:
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_SECRET_DYNAMIC_KEY",
+                                rel_str,
+                                node.lineno,
+                                f"{dotted}(<dynamic key>, <default>)",
+                            )
+                        )
+
+        elif isinstance(node, (ast.If, ast.IfExp, ast.While)) and not is_test:
+            hit = _check_test_expr(node.test, aliases, test_env_vars)
+            if hit:
+                findings.append(
+                    Finding(
+                        "BE_PROD_TEST_MODE_BRANCH",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        messages["BE_PROD_TEST_MODE_BRANCH"],
+                        f"env={hit}",
+                    )
+                )
+
+    return findings, unknowns
+
+
+def _collect_python_files(target: Path) -> list[tuple[Path, Path]]:
+    if target.is_file():
+        return [(target, Path(target.name))] if target.suffix == ".py" else []
+    files: list[tuple[Path, Path]] = []
+    for p in sorted(target.rglob("*.py")):
+        rel = p.relative_to(target)
+        if any(part in SKIP_DIRS for part in rel.parts[:-1]):
+            continue
+        files.append((p, rel))
+    return files
+
+
+def check_path_report(
+    target: Path,
+    lang: str = "zh-CN",
+    locales_dir: Path | None = None,
+) -> GateReport:
+    target = target.resolve()
+    locale = load_locale(lang, locales_dir=locales_dir)
+    messages: dict[str, str] = locale["messages"]
+    if not target.exists():
+        return GateReport(
+            status="ERROR",
+            passed=False,
+            scanned_files=0,
+            findings=[],
+            unknowns=[
+                UnknownItem("BE_TARGET_NOT_FOUND", target.as_posix(), 0, "target path not found")
+            ],
+        )
+
+    py_files = _collect_python_files(target)
+    if not py_files:
+        return GateReport(
+            status="UNKNOWN",
+            passed=None,
+            scanned_files=0,
+            findings=[],
+            unknowns=[UnknownItem("BE_NO_SCANNED_FILES", target.as_posix(), 0, "no .py files")],
+        )
+
+    all_findings: list[Finding] = []
+    all_unknowns: list[UnknownItem] = []
+    root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
+    for py_path, rel_path in py_files:
+        f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+        all_findings.extend(f_list)
+        all_unknowns.extend(u_list)
+
+    if all_findings:
+        status = "FAIL"
+    elif all_unknowns:
+        status = "UNKNOWN"
+    else:
+        status = "PASS"
+    return GateReport(
+        status=status,
+        passed=(True if status == "PASS" else (None if status == "UNKNOWN" else False)),
+        scanned_files=len(py_files),
+        findings=all_findings,
+        unknowns=all_unknowns,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="be_gate",
+        description="Zero-dependency AST static quality gate for Python backends.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    chk = sub.add_parser("check", help="Scan Python backend files for structural/safety defects.")
+    chk.add_argument("target", nargs="?", default=".", help="File or directory to scan.")
+    chk.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
+    chk.add_argument(
+        "--strict-unknown",
+        action="store_true",
+        help="Exit non-zero when status is UNKNOWN.",
+    )
+    chk.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    if args.command == "check":
+        try:
+            report = check_path_report(Path(args.target), lang=args.lang)
+        except FileNotFoundError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+
+        if report.status == "UNKNOWN":
+            effective_pass: bool | None = False if args.strict_unknown else None
+        else:
+            effective_pass = report.passed
+        payload = {
+            "status": report.status,
+            "passed": effective_pass,
+            "scanned_files": report.scanned_files,
+            "count": len(report.findings),
+            "unknown_count": len(report.unknowns),
+            "findings": [asdict(f) for f in report.findings],
+            "unknowns": [asdict(u) for u in report.unknowns],
+        }
+        if args.format == "json":
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            if report.status == "PASS":
+                print(f"[PASS] backend gate clean ({args.lang}, {report.scanned_files} file(s))")
+            else:
+                for f in report.findings:
+                    print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+                for u in report.unknowns:
+                    tag = "ERROR" if report.status == "ERROR" else "UNKNOWN"
+                    print(f"[{tag}] {u.code} {u.file}:{u.line} - {u.detail}")
+                if report.findings:
+                    print(f"Total findings: {len(report.findings)}")
+        if report.status == "ERROR":
+            return 2
+        if report.status == "FAIL":
+            return 1
+        if report.status == "UNKNOWN" and args.strict_unknown:
+            return 1
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
