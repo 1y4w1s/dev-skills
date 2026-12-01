@@ -14,7 +14,7 @@ Before marking any view done, test it against hostile data:
 - **Dynamic numbers**: apply `font-variant-numeric: tabular-nums` to counters, timers, currency, percentages, and table columns; annotate dynamic elements with `data-numeric`, `data-counter`, `.kpi-value`, or `td.num` (e.g. `<span data-counter style="font-variant-numeric: tabular-nums">1,234</span>`) so `ui_runtime_probe.py` verifies them alongside numeric `td` / `[role="cell"]` cells.
 - **Overflow & CJK/long-URL defense**:
   - Flex/grid text containers must set `min-width: 0` + `overflow-wrap: anywhere` (or `break-words`) so unbroken 300-char URLs or German/CJK strings never trigger horizontal scroll.
-  - Never use `white-space: nowrap` without pairing `overflow: hidden; text-overflow: ellipsis` or an explicit horizontal scroll wrapper (`overflow-x: auto`).
+  - Never use `white-space: nowrap` without pairing `overflow: hidden; text-overflow: ellipsis` or an explicit horizontal scroll wrapper (`overflow-x: auto`); when the scroll wrapper is created dynamically in JS, scope child `nowrap` CSS selectors under the wrapper (e.g. `.table-scroll th`, `.table-scroll .status-pill`) so `ui_gate.py` recognizes the scroll ancestor statically.
 - **Cardinality extremes**: verify `0` items, `1` item, and `10,000` items (pagination or virtualization; never render unbounded DOM lists).
 - **Hover bridge**: hover-revealed menus must share parent hover scope with inner padding (no dead gap where moving the cursor closes the menu).
 - **Non-distorting SVG charts**: render axis labels and peak callouts as real HTML outside pure-vector `<svg preserveAspectRatio="none">` plots so typography never stretches across `1440px` and `820px`.
