@@ -46,7 +46,6 @@ class TestHandoffGate(unittest.TestCase):
             )
         self.assertEqual(handoff_gate.main(["self-test"]), 0)
 
-
     def test_structured_oq_table_detects_unapproved_and_ignores_resolved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -66,6 +65,94 @@ class TestHandoffGate(unittest.TestCase):
             self.assertEqual(len(rep["findings"]), 1)
             self.assertEqual(rep["findings"][0]["rule_id"], "HANDOFF_OPEN_BLOCKER")
             self.assertIn("OQ-01", rep["findings"][0]["detail"])
+
+    def test_oq_exact_status_tokens_and_zero_cap_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                "| ID | Question | Status | Owner |\n"
+                "|---|---|---|---|\n"
+                "| OQ-01 | OpenAPI schema owner | approved | PM |\n"
+                "| OQ-02 | pending_payment owner | approved | PM |\n"
+                "| OQ-03 | Keep socket open | approved | PM |\n"
+                "| OQ-04 | Audit | approved (PM) | PM |\n| OQ-05 | Tag | ✅ approved | PM |\n",
+                encoding="utf-8",
+            )
+            arch.write_text("# Arch\n- CAP-01 -> Auth\n", encoding="utf-8")
+            self.assertEqual(handoff_gate.check_handoff(prd, arch)["status"], "PASS")
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                "| ID | Question | Status | Owner |\n"
+                "|---|---|---|---|\n"
+                "| OQ-01 | SLA | blocked | PM |\n"
+                "| OQ-02 | Auth | unresolved | PM |\n"
+                "| OQ-03 | Cache | deferred | PM |\n"
+                "| OQ-04 | Quota | TBD | PM |\n",
+                encoding="utf-8",
+            )
+            rep_fail = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_fail["status"], "FAIL")
+            self.assertEqual(len(rep_fail["findings"]), 4)
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                "| ID | Question | Status | Owner |\n"
+                "|---|---|---|---|\n"
+                "| OQ-01 | Auth | not approved | PM |\n"
+                "| OQ-02 | Rate | not done | PM |\n"
+                "| OQ-03 | SLA |  | PM |\n",
+                encoding="utf-8",
+            )
+            rep_neg = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_neg["status"], "FAIL")
+            self.assertEqual(len(rep_neg["findings"]), 3)
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                '- OQ-08 Status = "not approved"\n'
+                '- OQ-09 Status = "not done"\n'
+                '- OQ-10 Status = ""\n'
+                '- OQ-11 Status = "not yet approved"\n'
+                "- OQ-12 awaiting approval\n- OQ-13 未完成\n- OQ-14: \n- OQ-15\n- OQ-16 评审阻塞\n",
+                encoding="utf-8",
+            )
+            rep_list = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_list["status"], "FAIL")
+            self.assertEqual(len(rep_list["findings"]), 9)
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                "| ID | Question | Status/Owner |\n"
+                "|---|---|---|\n"
+                "| OQ-01 | SLA | awaiting approval |\n"
+                "| OQ-02 | Retry | resolved |\n"
+                "| OQ-03 | Short |\n"
+                "| OQ-04 | Check | ✅ |\n\n"
+                "| OQ-05 | Cache | awaiting approval |\n"
+                "| OQ-06 | Audit | 未完成 |\n"
+                "| OQ-07 |  |  |\n",
+                encoding="utf-8",
+            )
+            rep_mixed = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_mixed["status"], "FAIL")
+            self.assertEqual(len(rep_mixed["findings"]), 5)
+
+            prd.write_text("# PRD\nNo capabilities\n", encoding="utf-8")
+            rep_zero = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_zero["status"], "UNKNOWN")
+            self.assertFalse(rep_zero["passed"])
+
+            prd.write_text("# PRD\n- CAP-01 Login\n", encoding="utf-8")
+            arch.write_text("# Arch\n- CAP-01 -> Auth\n- BND-01 Stripe\n", encoding="utf-8")
+            impl_miss = base / "miss_bnd.py"
+            impl_miss.write_text("def login():\n    return True\n", encoding="utf-8")
+            rep_bnd = handoff_gate.check_handoff(prd, arch, [impl_miss])
+            self.assertEqual(rep_bnd["status"], "FAIL")
+            self.assertEqual([f["rule_id"] for f in rep_bnd["findings"]], ["HANDOFF_UNMAPPED_BND"])
 
 
 if __name__ == "__main__":

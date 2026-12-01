@@ -9,3 +9,7 @@
 ## 质量红线与失败沉淀
 - [反面素材库（Anti-Patterns）](anti-patterns/catalog.md) — 流水账、虚构现状、源码照抄等典型错例与正例对照。
 - [门禁失败教训库（Failure Ledger）](failures.md) — 由 `scripts/doc_gate.py record-failure` 自动去重写入的历史失败记录。
+
+## 规划与架构决策
+- [v1 统一交付卡口 PRD](plans/v1-deliver-gate-prd.md) — `deliver_gate.py` 的 CAP-01/02 能力与 Hook 契约。
+- [ADR-001：零第三方依赖标准库门禁](decisions/001-zero-dep-gates.md) — 核心门禁采用零依赖 Python 标准库实现的技术决策。

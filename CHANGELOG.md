@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Shared `--baseline`, `--write-baseline`, and inline `gate-ignore: <RULE_ID>` suppression across `doc_gate.py`, `ui_gate.py`, and `be_gate.py` via `scripts/gate_common.py`.
-- 20-case table-driven routing suite in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
+- 22-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
+- Wired `ui_runtime_probe` (with element-level `nowrap_audit`), no-op `INCOMPLETE` detection, `--blind`/`answer_key.json`, `--out`, strict `UNKNOWN` default, and `EVAL-13`/`EVAL-14` into `evals/run_eval.py` and `evals/tasks.json`.
+- Hardened `doc_gate` (`ORPHAN_DOC` directory bypass + `prd`/`adr` profile `doc_type` check), `ui_gate` (`UI_DIV_CLICK_NO_SEMANTICS` keyboard handler), `be_gate` (`BE_HTTP_UNLISTED_CLIENT` incl. `self.session`/`urlopen`), and `handoff_gate` (structured `OQ` status tokens + zero-CAP `UNKNOWN`).
+- Unified `scripts/deliver_gate.py` (`check` and `hook` modes), `BND-01` dogfood PRD/ADR (`docs/plans/v1-deliver-gate-prd.md`, `docs/decisions/001-zero-dep-gates.md`), `EVAL-15` multi-file handoff task, TSX/JSX/Vue `--doctrine` in `ui_gate.py`, and JS/TS `fetch`/`catch` checks in `be_gate.py`.
 - MIT `LICENSE`, `.claude-plugin/plugin.json` manifest, and `CHANGELOG.md` for standardized skill distribution.
 
 ### Changed
 - Aligned `skills/router/SKILL.md` frontmatter `name` to `router` to match its parent directory per the Agent Skills specification.
+- Replaced the unbacked >=80% mutation-kill requirement in `skills/frontend/references/testing-and-gates.md` with executable canary negative fixtures (consistent with ADR-001 zero-third-party-dependency policy, avoiding external mutation frameworks such as Stryker/mutmut).
 - Added `data-non-tabular` cell/ancestor exemption, `networkidle`/rAF stability wait, and Porter-Duff alpha compositing (`resolveBg` and translucent `fg`) in `scripts/ui_runtime_probe.py`.
 
 ### Fixed

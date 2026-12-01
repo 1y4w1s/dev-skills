@@ -9,11 +9,12 @@
 ## 核心机制
 
 1. **按任务自动路由（`skills/router/SKILL.md`）**：按当前任务域与阶段仅加载 1~2 个 `active` 领域 Skill（含 `docs-*` 子路由、跨领域仲裁优先级与冲突升级路径），杜绝上下文膨胀和左右脑互搏。
-2. **零依赖确定性门禁（`scripts/doc_gate.py`、`scripts/ui_gate.py`、`scripts/be_gate.py`）**：基于 Python 3.10+ 标准库词法/解析器/AST 执行检查，配套双语规则包（`locales/zh-CN.json`、`locales/en.json`，覆盖 31 条已声明规则：29 条静态不变量 + 2 条编码故障规则，共 12 条文档 + 13 条 UI + 6 条后端）；三门禁统一支持 `--write-baseline <file>`、`--baseline <file>`（按出现次数计数并绑定仓库根）与行内 `gate-ignore: <RULE_ID>` 抑制；`ui_gate.py` 还支持 `--doctrine` 输出 `anti-slop.md` 静态警告（仅覆盖 `html/css/scss`，TSX/JSX/Vue 会输出 `UI_DOCTRINE_UNSUPPORTED_EXT` 须人工核对；静态门禁通过仅代表语法合规，**不代表视觉验收**，UI 交付仍需 L3c 独立审查）；其中 `doc_gate.py` 还支持受影响文档追踪（`affected`）、单写入者事件保留式去重失败台账（`docs/failures.md`）与重试熔断（`record-failure --max-retries 2`，超限返回退出码 `2`）。
+2. **零依赖确定性门禁（`scripts/doc_gate.py`、`scripts/ui_gate.py`、`scripts/be_gate.py`）**：基于 Python 3.10+ 标准库词法/解析器/AST 执行检查，配套双语规则包（`locales/zh-CN.json`、`locales/en.json`，覆盖 31 条已声明规则：29 条静态不变量 + 2 条编码故障规则，共 12 条文档 + 13 条 UI + 6 条后端）；三门禁统一支持 `--write-baseline <file>`、`--baseline <file>`（按出现次数计数并绑定仓库根）与行内 `gate-ignore: <RULE_ID>` 抑制；`ui_gate.py` 还支持 `--doctrine` 输出 `anti-slop.md` 静态警告（覆盖 `html/css/scss/vue` 及 `.tsx`/`.jsx` 类名检查；完整视觉与内联样式审查仍在 L3c；静态门禁通过仅代表语法合规，**不代表视觉验收**，UI 交付仍需 L3c 独立审查）；其中 `doc_gate.py` 还支持受影响文档追踪（`affected`）、单写入者事件保留式去重失败台账（`docs/failures.md`）与重试熔断（`record-failure --max-retries 2`，超限返回退出码 `2`）。
 3. **可选运行时真实 DOM 探针（`scripts/ui_runtime_probe.py`）**：四态合约（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），基于 Playwright 检查桌面 `1440x900`、半屏 `820x900`、移动 `375x812` 及 `prefers-reduced-motion: reduce` 下的溢出、破图、对比度、热区、等宽数字与减动效抑制；页面崩溃返回 `ERROR`（退出码 `1`），缺少浏览器运行时显式输出 `SKIPPED_MISSING_RUNTIME`（代表 L3b 未执行，必须在 L3c 中披露；加 `--require-runtime` 返回退出码 `3`）。
 4. **多语言原生 Linter 聚合器（`scripts/native_lint.py`）**：按仓库语言自动聚合 `ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`，缺失工具链时显式输出 `SKIPPED_MISSING_RUNTIME`（加 `--require-runtime` 返回退出码 `3`）。
 5. **跨阶段契约与过期门禁（`scripts/handoff_gate.py`）**：校验 `PRD -> Arch -> Impl` 交接完整性（`CAP-xx`、`BND-xx`、未闭环 `OQ-xx` 阻塞项）及 `stamp` SHA256 清单新鲜度。
-6. **盲测 A/B 评测集（`evals/run_eval.py`、`evals/tasks.json`）**：覆盖全部 6 个活跃域的 12 条独立盲测任务（支持 `validate` / `prepare` / `grade`），离线量化 `bare` 与 `with_skill` 通过率差异。
+6. **一键交付卡口与宿主 Hook（`scripts/deliver_gate.py`）**：统一 `check` / `hook` 入口，支持 `--exclude <路径前缀>`（作用于 `doc_gate`/`ui_gate`/`be_gate`）、`stop_hook_active`、`Stop`（`decision: block`）与 `PreToolUse`（`hookSpecificOutput.permissionDecision: deny`，自动放行 `Read`/`Glob`/`Grep` 等只读工具）标准输入 JSON；按条件校验 `doc_gate`（存在 `docs/` 时）、`ui_gate` 与 `be_gate`（传 `--prd`/`--arch` 时联动 `handoff_gate`，传 `--require-runtime --html` 时联动 `ui_runtime_probe`）。
+7. **盲测 A/B 评测集（`evals/run_eval.py`、`evals/tasks.json`）**：覆盖全部 6 个活跃域的 15 条独立盲测任务（支持 `validate`、`prepare --blind`、`grade --require-runtime --out --min-with-skill`），默认严格拦截 `UNKNOWN`（`grade` 默认要求全部任务通过才退出 `0`，可用 `--min-with-skill` 或 `--allow-fail` 覆盖），离线量化 `bare` 与 `with_skill` 通过率差异。
 
 ## 11 领域建设状态（当前 6 / 11 已上线）
 
@@ -46,6 +47,9 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 # 运行 Python 后端 AST 静态门禁
 python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown
 python scripts/be_gate.py self-test
+
+# 运行一键交付门禁（自动联动 doc_gate / ui_gate / be_gate）
+python scripts/deliver_gate.py check . --exclude examples/ui-slop-before
 
 # 运行多语言原生 linter 聚合与跨阶段交接门禁
 python scripts/native_lint.py check .

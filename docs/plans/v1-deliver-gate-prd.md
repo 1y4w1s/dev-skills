@@ -1,0 +1,37 @@
+---
+doc_type: plan
+status: active
+lang: zh-CN
+source_files:
+  - scripts/deliver_gate.py
+  - tests/test_deliver_gate.py
+---
+
+# v1 统一交付卡口（deliver_gate）PRD
+
+> updated 2026-12-01 · v0.1.0
+
+## 1. 目标与边界
+
+为宿主 Agent 与 CI 提供单一入口，在提交或交付前串联文档、前端、后端与跨阶段契约门禁，消除“单门禁遗漏”与“只跑静态不报运行时缺失”的假绿风险。
+
+### Non-Goals
+- 不替代语言原生类型检查或全量单测套件（由 `native_lint.py` 与 `pytest` 负责）。
+- 不自动修复代码或自动提交 Git。
+
+## 2. 能力清单（Capabilities）
+
+- **CAP-01**：统一 CLI 校验（`deliver_gate.py check`），按条件编排 `doc_gate`、`ui_gate`、`be_gate`，并在显式传参时联动 `handoff_gate` 与 `ui_runtime_probe`，支持 `--exclude` 排除刻意保留的负向夹具。
+- **CAP-02**：宿主 Hook 协议（`deliver_gate.py hook`），解析 `Stop` / `PreToolUse` 标准输入 JSON，防死循环（`stop_hook_active`）并自动放行只读工具（`Read`/`Glob`/`Grep` 等）。
+
+## 3. 负向约束与门禁契约
+
+| ID | 触发条件 | 阻断行为 | 不适用边界 |
+|---|---|---|---|
+| PRD-01 | 任一底层门禁返回 `FAIL` 或严格模式下返回 `UNKNOWN` | `check` 退出码 `1`，`hook` 返回 `decision: block`（`Stop`）或 `permissionDecision: deny`（`PreToolUse`，退出码 `2`） | 命中 `--exclude` 前缀的负向夹具目录不计入阻断 |
+
+## 4. Open Questions
+
+| ID | 问题 | Status | 结论 |
+|---|---|---|---|
+| OQ-01 | `PreToolUse` Hook 是否拦截 `Read`/`Glob` 等只读工具？ | resolved | 不拦截，只读工具直接放行（退出码 `0`），仅阻断写入/执行类工具。 |

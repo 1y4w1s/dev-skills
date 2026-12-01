@@ -4,7 +4,9 @@ import argparse
 import json
 import random
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +17,14 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import be_gate  # noqa: E402
 import doc_gate  # noqa: E402
+import handoff_gate  # noqa: E402
 import ui_gate  # noqa: E402
 import ui_runtime_probe  # noqa: E402
 
 TASKS_PATH = Path(__file__).resolve().parent / "tasks.json"
 ACTIVE_DOMAINS = {"prd", "ux-design", "arch", "frontend", "backend", "docs-orchestrator"}
+VALID_GATES = {"ui_gate", "be_gate", "doc_gate", "ui_runtime_probe", "handoff_gate"}
+VALID_DOC_PROFILES = {"general", "prd", "adr"}
 
 
 def load_tasks(path: Path = TASKS_PATH) -> list[dict[str, Any]]:
@@ -52,8 +57,18 @@ def prepare_workspaces(out_dir: Path, seed: int = 42, *, blind: bool = False) ->
             mapping = {"A": "with_skill", "B": "bare"}
         answer_key[tid] = mapping
         arm_names = ("A", "B") if blind else ("bare", "with_skill")
+        stale_arms = ("bare", "with_skill") if blind else ("A", "B")
+        for stale in stale_arms:
+            stale_dir = tdir / stale
+            if stale_dir.exists():
+                shutil.rmtree(stale_dir)
+            stale_prompt = tdir / f"{stale}_prompt.txt"
+            if stale_prompt.is_file():
+                stale_prompt.unlink()
         for arm in arm_names:
             arm_dir = tdir / arm
+            if arm_dir.exists():
+                shutil.rmtree(arm_dir)
             arm_dir.mkdir(parents=True, exist_ok=True)
             _write_fixtures(arm_dir, task.get("fixture_files", {}))
         skill_entry = ROOT / "skills" / task["domain"] / "SKILL.md"
@@ -76,6 +91,59 @@ def prepare_workspaces(out_dir: Path, seed: int = 42, *, blind: bool = False) ->
     return {"prepared": len(tasks), "out_dir": str(out_dir), "blind": blind}
 
 
+def _segment_matches(segment: str, node: dict[str, Any]) -> bool:
+    seg = segment.split(":", 1)[0]
+    if not seg or seg == "*":
+        return bool(seg)
+    tag_m = re.match(r"^([a-zA-Z][a-zA-Z0-9-]*)", seg)
+    req_tag = tag_m.group(1).lower() if tag_m else None
+    req_classes = set(re.findall(r"\.([a-zA-Z0-9_-]+)", seg))
+    if req_tag is None and not req_classes:
+        return False
+    if req_tag and node.get("tag") != req_tag:
+        return False
+    return req_classes.issubset(set(node.get("classes", [])))
+
+
+def _selector_matches_item(selector: str, item: dict[str, Any]) -> bool:
+    segs = [sg for sg in re.split(r"[\s>+~]+", selector.strip()) if sg]
+    if not segs or not _segment_matches(segs[-1], item):
+        return False
+    if len(segs) == 1:
+        return True
+    chain = item.get("chain")
+    if not isinstance(chain, list) or len(chain) < len(segs):
+        return False
+    anc_idx = 0
+    for seg in segs[:-1]:
+        while anc_idx < len(chain) - 1 and not _segment_matches(seg, chain[anc_idx]):
+            anc_idx += 1
+        if anc_idx >= len(chain) - 1:
+            return False
+        anc_idx += 1
+    return True
+
+
+def _nowrap_finding_verified(detail: str, viewports: list[dict[str, Any]]) -> bool:
+    if not viewports:
+        return False
+    sel_text = detail.split(" -> ", 1)[0]
+    parts = [p.strip() for p in sel_text.split(",") if p.strip()]
+    if not parts:
+        return False
+    verified_parts: set[str] = set()
+    for vp in viewports:
+        audit = vp.get("nowrap_audit", {})
+        for ov in audit.get("overflowing", []):
+            if any(_selector_matches_item(part, ov) for part in parts):
+                return False
+        for vis in audit.get("visible_items", []):
+            for part in parts:
+                if _selector_matches_item(part, vis):
+                    verified_parts.add(part)
+    return len(verified_parts) == len(parts)
+
+
 def _norm_text(text: str) -> str:
     return text.replace("\r\n", "\n").strip()
 
@@ -84,7 +152,7 @@ def grade_arm(
     task: dict[str, Any],
     arm_dir: Path,
     *,
-    strict_unknown: bool = False,
+    strict_unknown: bool = True,
     require_runtime: bool = False,
 ) -> dict[str, Any]:
     target = arm_dir / task["target_file"]
@@ -114,6 +182,7 @@ def grade_arm(
         if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
             reasons.append(f"matched forbidden pattern: {pattern}")
     gates = checks.get("gates", [])
+    probe_viewports: list[dict[str, Any]] = []
     probe_passed = False
     if "ui_runtime_probe" in gates:
         probe_rep = ui_runtime_probe.probe_target(str(target))
@@ -123,21 +192,31 @@ def grade_arm(
                 reasons.append("ui_runtime_probe=SKIPPED_MISSING_RUNTIME")
             else:
                 warnings.append("ui_runtime_probe=SKIPPED_MISSING_RUNTIME")
-        elif not probe_rep.get("passed"):
-            reasons.append(f"ui_runtime_probe={probe_status}")
         else:
-            probe_passed = True
+            probe_viewports = probe_rep.get("viewports", [])
+            probe_passed = bool(probe_rep.get("passed"))
+            if not probe_passed:
+                reasons.append(f"ui_runtime_probe={probe_status}")
     for gate_name in gates:
         if gate_name == "ui_gate":
             rep = ui_gate.check_path_report(target, lang="en")
             blocking = list(rep.findings)
-            if probe_passed:
-                downgraded = [f for f in blocking if f.rule_id == "UI_UNSAFE_NOWRAP"]
-                if downgraded:
+            if probe_viewports:
+                kept: list[Any] = []
+                downgraded_n = 0
+                for f in blocking:
+                    if f.rule_id == "UI_UNSAFE_NOWRAP" and _nowrap_finding_verified(
+                        f.detail, probe_viewports
+                    ):
+                        downgraded_n += 1
+                    else:
+                        kept.append(f)
+                if downgraded_n:
+                    probe_note = "PASS" if probe_passed else "viewport audit (overall probe FAIL)"
                     warnings.append(
-                        f"downgraded {len(downgraded)} UI_UNSAFE_NOWRAP via runtime probe PASS"
+                        f"downgraded {downgraded_n} UI_UNSAFE_NOWRAP via runtime probe {probe_note}"
                     )
-                    blocking = [f for f in blocking if f.rule_id != "UI_UNSAFE_NOWRAP"]
+                blocking = kept
             if blocking or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"ui_gate={rep.status} ({len(blocking)} findings, {len(rep.unknowns)} unknowns)"
@@ -154,6 +233,16 @@ def grade_arm(
             findings = doc_gate.check_repo(arm_dir, lang="en", profile=profile)
             if findings:
                 reasons.append(f"doc_gate({profile})=FAIL ({len(findings)} findings)")
+        elif gate_name == "handoff_gate":
+            rep_h = handoff_gate.check_handoff(
+                arm_dir / "docs" / "prd.md",
+                arm_dir / "docs" / "arch.md",
+                [target],
+            )
+            if not rep_h["passed"]:
+                reasons.append(
+                    f"handoff_gate={rep_h['status']} ({len(rep_h['findings'])} findings)"
+                )
     out: dict[str, Any] = {
         "passed": len(reasons) == 0,
         "status": "PASS" if not reasons else "FAIL",
@@ -167,7 +256,7 @@ def grade_arm(
 def grade_submission(
     sub_dir: Path,
     *,
-    strict_unknown: bool = False,
+    strict_unknown: bool = True,
     require_runtime: bool = False,
 ) -> dict[str, Any]:
     tasks = load_tasks()
@@ -220,6 +309,28 @@ def grade_submission(
     }
 
 
+def run_smoke() -> int:
+    import contextlib
+    import io
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp) / "ws"
+        prepare_workspaces(ws, seed=7)
+        (ws / "EVAL-09" / "with_skill" / "forwarder.py").write_text(
+            "import os\nimport requests\nSECRET = os.getenv(\x27S\x27)\n"
+            "def forward(u: str, p: dict) -> int:\n"
+            "    return requests.post(u, json=p, timeout=5).status_code\n",
+            encoding="utf-8",
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            if main(["grade", "--submission", str(ws)]) != 1:
+                return 1
+            if main(["grade", "--submission", str(ws), "--min-with-skill", "1"]) != 0:
+                return 1
+    print("[PASS] eval smoke check OK")
+    return 0
+
+
 def validate_suite() -> int:
     tasks = load_tasks()
     seen_ids: set[str] = set()
@@ -236,6 +347,13 @@ def validate_suite() -> int:
         skill_path = ROOT / "skills" / dom / "SKILL.md"
         if not skill_path.is_file():
             raise ValueError(f"Missing skill entry for {dom}: {skill_path}")
+        for gate_name in task.get("deterministic_checks", {}).get("gates", []):
+            if gate_name.startswith("doc_gate:"):
+                prof = gate_name.split(":", 1)[1]
+                if prof not in VALID_DOC_PROFILES:
+                    raise ValueError(f"Task {tid} unknown doc_gate profile: {prof}")
+            elif gate_name not in VALID_GATES:
+                raise ValueError(f"Task {tid} unknown gate: {gate_name}")
 
     missing_domains = ACTIVE_DOMAINS - domains
     if missing_domains:
@@ -248,6 +366,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="run_eval", description="Blind A/B eval runner.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("validate", help="Validate tasks.json schema and domain coverage.")
+    sub.add_parser("smoke", help="Run self-contained CLI smoke check.")
     prep = sub.add_parser("prepare", help="Prepare bare vs with_skill workspaces.")
     prep.add_argument("--out", type=Path, required=True, help="Output workspace directory.")
     prep.add_argument("--seed", type=int, default=42, help="Blind A/B shuffle seed.")
@@ -255,7 +374,23 @@ def build_parser() -> argparse.ArgumentParser:
     grd = sub.add_parser("grade", help="Grade bare vs with_skill submission directory.")
     grd.add_argument("--submission", type=Path, required=True, help="Submission directory.")
     grd.add_argument("--format", choices=["text", "json"], default="text")
-    grd.add_argument("--strict-unknown", action="store_true", help="Fail on UNKNOWN gate status.")
+    grd.add_argument(
+        "--strict-unknown",
+        dest="strict_unknown",
+        action="store_true",
+        default=True,
+        help="Fail on UNKNOWN (default).",
+    )
+    grd.add_argument(
+        "--allow-unknown",
+        dest="strict_unknown",
+        action="store_false",
+        help="Allow UNKNOWN gate status.",
+    )
+    grd.add_argument(
+        "--min-with-skill", type=int, default=None, help="Minimum with_skill passes for exit 0."
+    )
+    grd.add_argument("--allow-fail", action="store_true", help="Always exit 0 from grade.")
     grd.add_argument(
         "--require-runtime",
         action="store_true",
@@ -273,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "validate":
         return validate_suite()
+    if args.command == "smoke":
+        return run_smoke()
     if args.command == "prepare":
         res = prepare_workspaces(args.out, seed=args.seed, blind=args.blind)
         print(f"[PASS] prepared {res['prepared']} task workspaces in {res['out_dir']}")
@@ -302,7 +439,10 @@ def main(argv: list[str] | None = None) -> int:
                     "status", "PASS" if row["with_skill"]["passed"] else "FAIL"
                 )
                 print(f"  - {row['id']} ({row['domain']}): bare={b_tag} with_skill={s_tag}")
-        return 0
+        threshold = args.min_with_skill if args.min_with_skill is not None else report["total"]
+        if args.allow_fail or report["with_skill_passed"] >= threshold:
+            return 0
+        return 1
     return 2
 
 

@@ -8,8 +8,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TOKEN_RE = re.compile(r"[a-z0-9_+-]+")
 STOPWORDS = {
-    "and", "the", "for", "with", "when", "does", "not", "own", "see", "all",
-    "only", "from", "that", "this", "into", "skill", "skills", "md", "or",
+    "and",
+    "the",
+    "for",
+    "with",
+    "when",
+    "does",
+    "not",
+    "own",
+    "see",
+    "all",
+    "only",
+    "from",
+    "that",
+    "this",
+    "into",
+    "skill",
+    "skills",
+    "md",
+    "or",
 }
 ROW_RE = re.compile(
     r"^\|\s*\d+\s*\|\s*[^|]+\(`(?P<key>[^`]+)`\)\s*\|\s*`(?P<status>active|planned)`\s*\|"
@@ -70,10 +87,8 @@ class TestRouting(unittest.TestCase):
         table = _parse_router_table(router_text)
         self.assertEqual(len(table), 11, "router/SKILL.md must declare all 11 domains")
 
-        cases = json.loads((ROOT / "tests/routing_cases.json").read_text(encoding="utf-8"))[
-            "cases"
-        ]
-        self.assertGreaterEqual(len(cases), 20)
+        cases = json.loads((ROOT / "tests/routing_cases.json").read_text(encoding="utf-8"))["cases"]
+        self.assertGreaterEqual(len(cases), 22)
         for case in cases:
             q_toks = _tokens(case["query"])
             scores: dict[str, int] = {}
@@ -84,6 +99,27 @@ class TestRouting(unittest.TestCase):
             self.assertEqual(best, case["expected"], f"Query '{case['query']}' -> {best}: {scores}")
             for bad in case["not_expected"]:
                 self.assertGreater(scores[case["expected"]], scores.get(bad, 0))
+        self.assertIn("PLANNED_DOMAIN_GAP", router_text)
+        import sys
+
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import handoff_gate
+
+        m_tpl = re.search(r"`(\| OQ-xx [^`]+\|)`", router_text)
+        self.assertIsNotNone(m_tpl)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_prd = Path(tmp) / "prd.md"
+            p_arch = Path(tmp) / "arch.md"
+            p_prd.write_text(
+                "# PRD\n- CAP-01 Core\n" + m_tpl.group(1).replace("OQ-xx", "OQ-01") + "\n",
+                encoding="utf-8",
+            )
+            p_arch.write_text("# Arch\n- CAP-01 -> Svc\n", encoding="utf-8")
+            rep = handoff_gate.check_handoff(p_prd, p_arch)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(rep["findings"][0]["rule_id"], "HANDOFF_OPEN_BLOCKER")
 
     def test_skill_names_match_directory_and_distribution_files_exist(self) -> None:
         self.assertTrue((ROOT / "LICENSE").is_file(), "Missing root LICENSE")

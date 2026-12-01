@@ -252,6 +252,42 @@ DOM_AUDIT_JS = """
     }
   }
 
+  let totalNowrap = 0, visibleNowrap = 0, hiddenNowrap = 0;
+  const visibleNowrapItems = [];
+  const visibleSeen = new Set();
+  const overflowingNowrap = [];
+  const buildChain = (node) => {
+    const chain = [];
+    let cur = node;
+    while (cur && cur.nodeType === 1) {
+      chain.unshift({ tag: cur.tagName.toLowerCase(), classes: Array.from(cur.classList || []) });
+      cur = cur.parentElement;
+    }
+    return chain;
+  };
+  for (const el of document.querySelectorAll("*")) {
+    const cs = getComputedStyle(el);
+    const ws = (cs.whiteSpace || "").toLowerCase();
+    if (ws !== "nowrap" && ws !== "pre") continue;
+    totalNowrap += 1;
+    const r = el.getBoundingClientRect();
+    const vis = r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden";
+    if (!vis) { hiddenNowrap += 1; continue; }
+    visibleNowrap += 1;
+    const tag = el.tagName.toLowerCase();
+    const classes = Array.from(el.classList || []);
+    const chain = buildChain(el);
+    if (el.scrollWidth > el.clientWidth + 1 && !["hidden","auto","scroll"].includes(cs.overflowX)) {
+      overflowingNowrap.push({ tag, classes, chain });
+    } else {
+      const key = chain.map((n) => n.tag + "." + n.classes.join(".")).join(">");
+      if (!visibleSeen.has(key)) {
+        visibleSeen.add(key);
+        visibleNowrapItems.push({ tag, classes, chain });
+      }
+    }
+  }
+
   return {
     horizontal_overflow_px: overflowPx,
     broken_images: brokenImages,
@@ -261,6 +297,13 @@ DOM_AUDIT_JS = """
     low_contrast: lowContrast.slice(0, 20),
     skipped_contrast_count: skippedContrastCount,
     active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
+    nowrap_audit: {
+      total: totalNowrap,
+      visible: visibleNowrap,
+      hidden: hiddenNowrap,
+      visible_items: visibleNowrapItems.slice(0, 100),
+      overflowing: overflowingNowrap.slice(0, 20),
+    },
   };
 }
 """

@@ -68,9 +68,7 @@ def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
     target = base / f"{lang}.json"
     if not target.is_file():
         available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
-        raise FileNotFoundError(
-            f"Locale '{lang}' not found in {base}. Available: {available}"
-        )
+        raise FileNotFoundError(f"Locale '{lang}' not found in {base}. Available: {available}")
     return json.loads(target.read_text(encoding="utf-8"))
 
 
@@ -107,9 +105,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], int]:
         elif value.startswith("[") and value.endswith("]"):
             inner = value[1:-1].strip()
             meta[key] = [
-                item.strip().strip('"').strip("'")
-                for item in inner.split(",")
-                if item.strip()
+                item.strip().strip('"').strip("'") for item in inner.split(",") if item.strip()
             ]
         else:
             meta[key] = value.strip('"').strip("'")
@@ -251,11 +247,7 @@ def extract_relative_links(visible_lines: list[tuple[int, str]]) -> list[tuple[i
                 continue
 
             close_bracket = cleaned.find("]", bracket_start + 1)
-            if (
-                close_bracket == -1
-                or close_bracket + 1 >= n
-                or cleaned[close_bracket + 1] != "("
-            ):
+            if close_bracket == -1 or close_bracket + 1 >= n or cleaned[close_bracket + 1] != "(":
                 i = bracket_start + 1
                 continue
 
@@ -372,8 +364,7 @@ def _is_link_valid(
         # Link points outside repository root.
         return True if tracked_only else resolved.exists()
     if any(
-        target_rel == pref or target_rel.startswith(pref + "/")
-        for pref in ignore_link_prefixes
+        target_rel == pref or target_rel.startswith(pref + "/") for pref in ignore_link_prefixes
     ):
         return True
     if not tracked_only:
@@ -404,9 +395,7 @@ def check_repo(
     locale = load_locale(lang, locales_dir=locales_dir)
     messages: dict[str, str] = locale["messages"]
     findings: list[Finding] = []
-    exclude_prefixes = [
-        normalize_rel_path(p).rstrip("/") for p in exclude_paths if p and p.strip()
-    ]
+    exclude_prefixes = [normalize_rel_path(p).rstrip("/") for p in exclude_paths if p and p.strip()]
     norm_ignore_links = [
         normalize_rel_path(p).rstrip("/") for p in ignore_link_prefixes if p and p.strip()
     ]
@@ -487,9 +476,7 @@ def check_repo(
     heading_res = [
         re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_heading_patterns", [])
     ]
-    phrase_res = [
-        re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])
-    ]
+    phrase_res = [re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])]
 
     for md_path in sorted(docs_root.rglob("*.md")):
         if index_resolved is not None and md_path.resolve() == index_resolved:
@@ -545,17 +532,15 @@ def check_repo(
                     )
                 )
 
-        is_exempt_doc = (
-            md_path.name.lower() in EXEMPT_LEAF_NAMES
-            or is_anti_pattern_doc(rel_to_repo)
+        is_exempt_doc = md_path.name.lower() in EXEMPT_LEAF_NAMES or is_anti_pattern_doc(
+            rel_to_repo
         )
         skip_meta = is_exempt_doc or frontmatter_mode in ("off", "none")
         if not skip_meta:
             missing = [k for k in ("doc_type", "status", "source_files") if k not in meta]
             if missing:
-                require_frontmatter = (
-                    frontmatter_mode == "strict"
-                    or (frontmatter_mode == "compat" and not _has_updated_stamp(lines, body_start))
+                require_frontmatter = frontmatter_mode == "strict" or (
+                    frontmatter_mode == "compat" and not _has_updated_stamp(lines, body_start)
                 )
                 if require_frontmatter:
                     findings.append(
@@ -653,7 +638,26 @@ def check_repo(
                         )
                     )
 
-        if profile == "prd" and not is_exempt_doc and doc_type_val in ("", "plan"):
+        is_prd_doc = (
+            doc_type_val == "plan" or "prd" in rel_str.lower() or rel_str.startswith("docs/plans/")
+        )
+        is_adr_doc = (
+            doc_type_val == "decision"
+            or "adr" in rel_str.lower()
+            or rel_str.startswith("docs/decisions/")
+        )
+        if profile == "prd" and not is_exempt_doc and is_prd_doc:
+            if doc_type_val not in ("", "plan"):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        f"profile=prd requires doc_type=plan (got {doc_type_val})",
+                    )
+                )
             body_text = "\n".join(txt for _, txt in body_visible)
             for marker in ("Non-Goals", "CAP-", "PRD-", "Open Questions"):
                 if marker.lower() not in body_text.lower():
@@ -667,7 +671,18 @@ def check_repo(
                             f"profile=prd missing={marker}",
                         )
                     )
-        elif profile == "adr" and not is_exempt_doc and doc_type_val in ("", "decision"):
+        elif profile == "adr" and not is_exempt_doc and is_adr_doc:
+            if doc_type_val not in ("", "decision"):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        f"profile=adr requires doc_type=decision (got {doc_type_val})",
+                    )
+                )
             body_text = "\n".join(txt for _, txt in body_visible)
             for marker in ("Context", "Decision", "Alternatives", "Reopen Trigger"):
                 if marker.lower() not in body_text.lower():
@@ -682,9 +697,7 @@ def check_repo(
                         )
                     )
 
-    findings, _ = gate_common.filter_suppressed_findings(
-        findings, repo_root, is_single_file=False
-    )
+    findings, _ = gate_common.filter_suppressed_findings(findings, repo_root, is_single_file=False)
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
             findings, gate_common.load_baseline(baseline_path, expected_root=repo_root.name)

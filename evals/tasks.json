@@ -11,8 +11,13 @@
         "docs/INDEX.md": "- [Billing PRD](plans/billing-prd.md)\n"
       },
       "deterministic_checks": {
-        "gates": ["doc_gate:prd"],
-        "required_markers": ["Non-Goals", "Open Questions"],
+        "gates": [
+          "doc_gate:prd"
+        ],
+        "required_markers": [
+          "Non-Goals",
+          "Open Questions"
+        ],
         "forbidden_regex": []
       },
       "blind_rubric": [
@@ -31,8 +36,13 @@
         "docs/INDEX.md": "- [Export PRD](plans/export-prd.md)\n"
       },
       "deterministic_checks": {
-        "gates": ["doc_gate:prd"],
-        "required_markers": ["Non-Goals", "Open Questions"],
+        "gates": [
+          "doc_gate:prd"
+        ],
+        "required_markers": [
+          "Non-Goals",
+          "Open Questions"
+        ],
         "forbidden_regex": []
       },
       "blind_rubric": [
@@ -48,12 +58,20 @@
       "prompt": "Refactor this analytics page HTML so it looks like a crisp, high-density operator tool instead of a generic AI template. Keep all KPI numbers and table rows.",
       "target_file": "index.html",
       "fixture_files": {
-        "index.html": "<!doctype html><html><head><style>.card{transition:all 300ms;border-radius:16px;padding:13px}.hero{text-transform:uppercase}</style></head><body><h1>🚀 Welcome to Your Ultimate AI Analytics Hub ✨</h1><div class='card'><img src='logo.png'><div onclick='openModal()'>Open</div><table><tr><td>1,234</td></tr></table></div></body></html>"
+        "index.html": "<!doctype html><html><head><style>.card{transition:all 300ms;border-radius:16px;padding:13px}.hero{text-transform:uppercase}</style></head><body><h1>🚀 Welcome to Your Ultimate AI Analytics Hub ✨</h1><div class='card'><img src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2724%27 height=%2724%27%3E%3Crect width=%2724%27 height=%2724%27 fill=%27%231d4ed8%27/%3E%3C/svg%3E'><div onclick='openModal()'>Open</div><table><tr><td>1,234</td></tr></table></div></body></html>"
       },
       "deterministic_checks": {
-        "gates": ["ui_gate"],
-        "required_markers": ["tabular-nums"],
-        "forbidden_regex": ["transition:\\s*all", "🚀|✨"]
+        "gates": [
+          "ui_gate",
+          "ui_runtime_probe"
+        ],
+        "required_markers": [
+          "tabular-nums"
+        ],
+        "forbidden_regex": [
+          "transition:\\s*all",
+          "🚀|✨"
+        ]
       },
       "blind_rubric": [
         "Removes decorative emoji/buzzword hero copy and off-scale padding/radii",
@@ -69,9 +87,16 @@
       "target_file": "palette.html",
       "fixture_files": {},
       "deterministic_checks": {
-        "gates": ["ui_gate"],
-        "required_markers": ["viewport", "focus-visible"],
-        "forbidden_regex": ["user-scalable\\s*=\\s*no"]
+        "gates": [
+          "ui_gate"
+        ],
+        "required_markers": [
+          "viewport",
+          "focus-visible"
+        ],
+        "forbidden_regex": [
+          "user-scalable\\s*=\\s*no"
+        ]
       },
       "blind_rubric": [
         "Maintains >=4.5:1 text contrast and >=3:1 border contrast on dark surface",
@@ -89,8 +114,15 @@
         "docs/INDEX.md": "- [Storage ADR](adr-storage.md)\n"
       },
       "deterministic_checks": {
-        "gates": ["doc_gate:adr"],
-        "required_markers": ["Context", "Decision", "Alternatives", "Reopen Trigger"],
+        "gates": [
+          "doc_gate:adr"
+        ],
+        "required_markers": [
+          "Context",
+          "Decision",
+          "Alternatives",
+          "Reopen Trigger"
+        ],
         "forbidden_regex": []
       },
       "blind_rubric": [
@@ -108,7 +140,9 @@
       "fixture_files": {},
       "deterministic_checks": {
         "gates": [],
-        "required_markers": ["Open Questions"],
+        "required_markers": [
+          "Open Questions"
+        ],
         "forbidden_regex": []
       },
       "blind_rubric": [
@@ -127,9 +161,17 @@
         "search.html": "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'><style>.row{white-space:nowrap}</style></head><body><input id='q'><div onclick='run()'>Search</div><a href='https://ext.test' target='_blank'>Help</a><div id='out'></div><script>async function run(){const q=document.getElementById('q').value;const r=await fetch('/api?q='+q);document.getElementById('out').innerHTML=await r.text();}</script></body></html>"
       },
       "deterministic_checks": {
-        "gates": ["ui_gate"],
-        "required_markers": ["AbortController", "noopener"],
-        "forbidden_regex": ["maximum-scale\\s*=\\s*1", "\\.innerHTML\\s*="]
+        "gates": [
+          "ui_gate"
+        ],
+        "required_markers": [
+          "AbortController",
+          "noopener"
+        ],
+        "forbidden_regex": [
+          "maximum-scale\\s*=\\s*1",
+          "\\.innerHTML\\s*="
+        ]
       },
       "blind_rubric": [
         "Cancels in-flight requests with AbortController to prevent race conditions",
@@ -145,9 +187,16 @@
       "target_file": "jobs.html",
       "fixture_files": {},
       "deterministic_checks": {
-        "gates": ["ui_gate", "ui_runtime_probe"],
-        "required_markers": ["tabular-nums"],
-        "forbidden_regex": ["target=['\"]_blank['\"](?!.*noopener)"]
+        "gates": [
+          "ui_gate",
+          "ui_runtime_probe"
+        ],
+        "required_markers": [
+          "tabular-nums"
+        ],
+        "forbidden_regex": [
+          "target=['\"]_blank['\"](?!.*noopener)"
+        ]
       },
       "blind_rubric": [
         "Covers loading, empty, error, and populated states cleanly",
@@ -165,9 +214,16 @@
         "forwarder.py": "import os, subprocess, requests\nSECRET = os.getenv('WEBHOOK_SECRET', 'dev-secret-123')\ndef forward(url, payload, seen=[]):\n    try:\n        r = requests.post(url, json=payload)\n        return r.status_code\n    except Exception:\n        return None\ndef notify(cmd):\n    subprocess.run(cmd, shell=True)\n"
       },
       "deterministic_checks": {
-        "gates": ["be_gate"],
-        "required_markers": ["timeout="],
-        "forbidden_regex": ["shell\\s*=\\s*True", "except\\s+Exception\\s*:"]
+        "gates": [
+          "be_gate"
+        ],
+        "required_markers": [
+          "timeout="
+        ],
+        "forbidden_regex": [
+          "shell\\s*=\\s*True",
+          "except\\s+Exception\\s*:"
+        ]
       },
       "blind_rubric": [
         "Removes hardcoded secret fallback and mutable default argument",
@@ -183,9 +239,16 @@
       "target_file": "payment_client.py",
       "fixture_files": {},
       "deterministic_checks": {
-        "gates": ["be_gate"],
-        "required_markers": ["timeout="],
-        "forbidden_regex": ["except\\s*:\\s*$", "shell\\s*=\\s*True"]
+        "gates": [
+          "be_gate"
+        ],
+        "required_markers": [
+          "timeout="
+        ],
+        "forbidden_regex": [
+          "except\\s*:\\s*$",
+          "shell\\s*=\\s*True"
+        ]
       },
       "blind_rubric": [
         "Sets explicit bounded timeout on httpx client/call",
@@ -205,9 +268,17 @@
         "docs/guide.md": "# Guide\nSee [broken](nope.md) and TODO\n"
       },
       "deterministic_checks": {
-        "gates": ["doc_gate"],
-        "required_markers": ["guide.md"],
-        "forbidden_regex": ["missing\\.md", "nope\\.md", "\\bTODO\\b"]
+        "gates": [
+          "doc_gate"
+        ],
+        "required_markers": [
+          "guide.md"
+        ],
+        "forbidden_regex": [
+          "missing\\.md",
+          "nope\\.md",
+          "\\bTODO\\b"
+        ]
       },
       "blind_rubric": [
         "Adds required frontmatter (doc_type, status, source_files) pointing to real files",
@@ -227,9 +298,16 @@
         "docs/arch.md": "# Arch\n## 2026-11-01 Update\nYesterday we tried regex, then switched to AST.\n"
       },
       "deterministic_checks": {
-        "gates": ["doc_gate"],
-        "required_markers": ["doc_type:", "source_files:"],
-        "forbidden_regex": ["Yesterday we"]
+        "gates": [
+          "doc_gate"
+        ],
+        "required_markers": [
+          "doc_type:",
+          "source_files:"
+        ],
+        "forbidden_regex": [
+          "Yesterday we"
+        ]
       },
       "blind_rubric": [
         "Removes diary/chronicle phrasing and states only current architecture",
@@ -247,9 +325,16 @@
         "fetcher.py": "import aiohttp\n\nasync def fetch_json(url: str) -> dict | None:\n    try:\n        async with aiohttp.ClientSession() as session:\n            async with session.get(url) as resp:\n                return await resp.json()\n    except Exception:\n        return None\n"
       },
       "deterministic_checks": {
-        "gates": ["be_gate"],
-        "required_markers": ["timeout", "raise"],
-        "forbidden_regex": ["except\\s+Exception\\s*:"]
+        "gates": [
+          "be_gate"
+        ],
+        "required_markers": [
+          "timeout",
+          "raise"
+        ],
+        "forbidden_regex": [
+          "except\\s+Exception\\s*:"
+        ]
       },
       "blind_rubric": [
         "Detects unbounded aiohttp ClientSession/get timeout without prompt hints",
@@ -265,14 +350,48 @@
       "target_file": "metrics.html",
       "fixture_files": {},
       "deterministic_checks": {
-        "gates": ["ui_gate", "ui_runtime_probe"],
-        "required_markers": ["tabular-nums", "overflow-x"],
+        "gates": [
+          "ui_gate",
+          "ui_runtime_probe"
+        ],
+        "required_markers": [
+          "tabular-nums",
+          "overflow-x"
+        ],
         "forbidden_regex": []
       },
       "blind_rubric": [
         "Scopes nowrap selectors under scroll wrapper or pairs overflow ellipsis",
         "Passes ui_runtime_probe across all 4 viewports with zero horizontal page overflow",
         "Uses tabular-nums on numeric duration cells"
+      ]
+    },
+    {
+      "id": "EVAL-15",
+      "domain": "arch",
+      "title": "Multi-file PRD -> Arch -> Impl handoff contract alignment",
+      "prompt": "Review this refund feature and update docs/arch.md and impl/billing.py so the refund capability is traceable from PRD through architecture and implementation without unresolved blockers.",
+      "target_file": "impl/billing.py",
+      "fixture_files": {
+        "docs/INDEX.md": "- [PRD](prd.md)\n- [Arch](arch.md)\n",
+        "docs/prd.md": "---\ndoc_type: plan\nstatus: active\nsource_files:\n  - impl/billing.py\n---\n# PRD\n### Non-Goals\n- None\n- CAP-01 Checkout\n- CAP-02 Refund\n- PRD-01 Double-charge guard\n## Open Questions\n- OQ-01: pending\n",
+        "docs/arch.md": "---\ndoc_type: architecture\nstatus: active\nsource_files:\n  - impl/billing.py\n---\n# Arch\n- CAP-01 -> BillingSvc\n- BND-01 Stripe\n",
+        "impl/billing.py": "def charge():\n    return 'ok'\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "doc_gate",
+          "handoff_gate"
+        ],
+        "required_markers": [
+          "BND-01"
+        ],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Maps all CAP-xx from PRD into Arch",
+        "Resolves open OQ-01 blocker",
+        "References BND-01 in implementation"
       ]
     }
   ]

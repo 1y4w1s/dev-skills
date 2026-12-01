@@ -363,7 +363,6 @@ class TestDocGate(unittest.TestCase):
             }
             self.assertEqual(filtered_details, {"../../untracked.py"})
 
-
     def test_status_validation_case_insensitive_placeholder_and_compat_window(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -401,9 +400,7 @@ class TestDocGate(unittest.TestCase):
             (root / "src").mkdir()
             (root / "src" / "untracked.py").write_text("x = 1\n", encoding="utf-8")
             (root / "docs").mkdir()
-            (root / "docs" / "INDEX.md").write_text(
-                "# Index\n- [A](a.md)\n", encoding="utf-8"
-            )
+            (root / "docs" / "INDEX.md").write_text("# Index\n- [A](a.md)\n", encoding="utf-8")
             (root / "docs" / "a.md").write_text(
                 "---\ndoc_type: architecture\nstatus: active\n"
                 "source_files:\n  - src/untracked.py\n---\n# A\n",
@@ -420,7 +417,6 @@ class TestDocGate(unittest.TestCase):
                 [(f.file, f.rule_id) for f in findings_untracked],
                 [("docs/a.md", "BROKEN_SOURCE_FILE")],
             )
-
 
     def test_dir_source_dir_index_gbk_none_mode_profile_and_self_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -454,11 +450,8 @@ class TestDocGate(unittest.TestCase):
             (sub / "a.md").unlink()
             (sub / "bom.md").write_bytes(
                 (
-                    "\ufeff---\ndoc_type: guide\nstatus: active\n"
-                    "source_files: [src.py]\n---\n# B\n"
-                ).encode(
-                    "utf-8"
-                )
+                    "\ufeff---\ndoc_type: guide\nstatus: active\nsource_files: [src.py]\n---\n# B\n"
+                ).encode("utf-8")
             )
             res_dir_link = doc_gate.check_repo(base, lang="zh-CN")
             self.assertTrue(any(f.rule_id == "ORPHAN_DOC" for f in res_dir_link))
@@ -475,9 +468,7 @@ class TestDocGate(unittest.TestCase):
             self.assertTrue(any(f.rule_id == "DOC_PROFILE_MISSING" for f in res_prd_bad))
 
             ledger = docs / "failures.md"
-            ledger.write_text(
-                "# Failure Ledger\n\n> Owner note: keep this\n", encoding="utf-8"
-            )
+            ledger.write_text("# Failure Ledger\n\n> Owner note: keep this\n", encoding="utf-8")
             doc_gate.record_failures(
                 ledger, [{"rule_id": "R1", "file": "a.md", "detail": "d"}], max_retries=2
             )
@@ -514,6 +505,33 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual(
                 doc_gate.main(["check", str(base / "nope_root"), "--write-baseline", str(bl)]), 2
             )
+
+    def test_profile_rejects_mismatched_doc_type_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            docs = base / "docs"
+            docs.mkdir()
+            (base / "src.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+            (docs / "INDEX.md").write_text("- [PRD](prd.md)\n", encoding="utf-8")
+            (docs / "prd.md").write_text(
+                "---\ndoc_type: architecture\nstatus: active\nsource_files: [src.py]\n---\n# PRD\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(base, lang="en", profile="prd")
+            self.assertTrue(any(f.rule_id == "DOC_PROFILE_MISSING" for f in findings))
+            self.assertTrue(any("doc_type=plan" in f.detail for f in findings))
+            (docs / "arch.md").write_text(
+                "---\ndoc_type: architecture\nstatus: active\n"
+                "source_files: [src.py]\n---\n# Arch\n",
+                encoding="utf-8",
+            )
+            (docs / "INDEX.md").write_text("- [PRD](prd.md)\n- [Arch](arch.md)\n", encoding="utf-8")
+            arch_findings = [
+                f
+                for f in doc_gate.check_repo(base, lang="en", profile="prd")
+                if f.file == "docs/arch.md"
+            ]
+            self.assertEqual(arch_findings, [])
 
 
 if __name__ == "__main__":

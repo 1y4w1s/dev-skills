@@ -20,7 +20,7 @@ Framework-agnostic contracts grounded in Kent C. Dodds (*The Testing Trophy*, *T
 
 ## 4. Negative-Control / Canary Discipline (Anti-False-Green)
 - **Full action-matrix negative paths**: cover failure, validation, or cancel paths for **every state-mutating user action** (query, create, update, delete)—never treat a single list-500 test as sufficient negative coverage.
-- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against a **pre-registered non-equivalent mutation set** spanning all declared flows (recording mutation IDs and anchors) or known-bad canary fixtures, requiring `>= 80%` non-equivalent mutation kill rate (and `100%` on core validation/primary error flows).
+- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against known-bad canary fixtures (`examples/ui-slop-before` or invalid form/API payloads) so every core validation and primary error path is proven to fail when broken.
 - **Zero fake greens & HTTP runtime parity**: never treat `SKIPPED`, empty test bodies, swallowed `try/catch` assertions, or tautological checks as `PASS`. For apps calling `fetch('/api/...')`, run `scripts/ui_runtime_probe.py` against a served HTTP URL with `--require-runtime` (never `file://` or silent `SKIPPED_MISSING_RUNTIME`).
 
 ## 5. Anti-Dogma Guardrails
@@ -28,8 +28,8 @@ Framework-agnostic contracts grounded in Kent C. Dodds (*The Testing Trophy*, *T
 - **No giant DOM snapshots**: forbid whole-page or large-subtree HTML snapshot assertions that break on harmless styling edits and train developers to blindly update snapshots.
 - **No `data-testid` spam**: if an interactive control lacks a role/label, fix its accessibility semantics first instead of papering over it with `data-testid`.
 
-## 6. 100-Point Testing & Negative-Control Audit Rubric (Static + Execution + Mutation)
-**Measurement protocol**: inspect test source statically, execute the suite twice (normal + reversed order, checking threads/ports/temp files), and run a pre-registered non-equivalent mutation set across all declared flows on a temporary copy of the target app.
+## 6. 100-Point Testing & Negative-Control Audit Rubric (Static + Execution)
+**Measurement protocol**: inspect test source statically, execute the suite twice (normal + reversed order, checking threads/ports/temp files), and run canary failure checks plus `scripts/ui_runtime_probe.py --require-runtime` on the target app.
 **Scoring formula**: equal weight across applicable sub-assertions within each dimension (`0/1` binary); `N/A` is permitted **only** when the app itself lacks that surface (with evidence)—never because tests omitted it; `>= 90` PASS:
 
 | Dimension | Weight | Binary Sub-Assertions (Bound Directly to §1–§5) |
@@ -37,5 +37,5 @@ Framework-agnostic contracts grounded in Kent C. Dodds (*The Testing Trophy*, *T
 | **Behavior-First & Decoupled (§1)** | 25 | (1a) Locators prioritize semantic `role`/`label`/`text` with zero brittle deep positional CSS/XPath chains; (1b) Zero assertions on private internal state, helper call counts, or custom internal projection attributes (`data-phase` rename preserves `100%` pass) |
 | **Web-First & Zero Sleeps (§2)** | 20 | (2a) Zero `waitForTimeout` / `time.sleep` blind synchronization calls; (2b) Async assertions use auto-retrying web-first matchers or explicit state convergence waits |
 | **Boundary Mock & Isolation (§3)** | 20 | (3a) Mocks stay strictly at external network/clock boundaries (never internal app logic); (3b) Suite passes identically across 2 consecutive runs and reversed test order with zero leaked threads/ports/temp files |
-| **Negative-Control Proof (§4)** | 25 | (4a) Every state-mutating action (query/create/update/delete) has explicit failure/validation/cancel coverage; (4b) Pre-registered non-equivalent mutation set across declared flows achieves `>= 80%` kill rate (with `100%` kill on core validation & primary error flows) |
+| **Negative-Control Proof (§4)** | 25 | (4a) Every state-mutating action (query/create/update/delete) has explicit failure/validation/cancel coverage; (4b) Canary/negative-control fixtures on core validation & primary error flows are proven to fail when broken (`ui_gate`, `be_gate`, `ui_runtime_probe.py --require-runtime`) |
 | **Restraint & Zero Fake Green (§4, §5)** | 10 | (5a) Zero giant DOM snapshot assertions and zero `data-testid` spam on labeled controls; (5b) Zero `SKIPPED`, empty tests, or swallowed assertion exceptions reported as `PASS` (`--require-runtime` enforced) |

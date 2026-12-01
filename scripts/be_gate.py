@@ -21,7 +21,17 @@ BE_RULE_IDS = (
 )
 
 HTTP_VERBS = {
-    "get", "post", "put", "patch", "delete", "head", "options", "request", "stream", "send"
+    "get",
+    "post",
+    "put",
+    "patch",
+    "delete",
+    "head",
+    "options",
+    "request",
+    "stream",
+    "send",
+    "urlopen",
 }
 HTTP_CLIENT_CTORS = {
     "requests.Session",
@@ -94,9 +104,7 @@ def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
     target = base / f"{lang}.json"
     if not target.is_file():
         available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
-        raise FileNotFoundError(
-            f"Locale '{lang}' not found in {base}. Available: {available}"
-        )
+        raise FileNotFoundError(f"Locale '{lang}' not found in {base}. Available: {available}")
     return json.loads(target.read_text(encoding="utf-8"))
 
 
@@ -108,9 +116,7 @@ def _is_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
         return True
     name = rel_path.name.lower()
     return (
-        name.startswith("test_")
-        or name.endswith("_test.py")
-        or name in {"test.py", "conftest.py"}
+        name.startswith("test_") or name.endswith("_test.py") or name in {"test.py", "conftest.py"}
     )
 
 
@@ -167,9 +173,7 @@ def _is_inprocess_http_client(
     call: ast.Call, aliases: dict[str, str], inprocess_transports: set[str]
 ) -> bool:
     for kw in call.keywords:
-        if kw.arg == "app" and not (
-            isinstance(kw.value, ast.Constant) and kw.value.value is None
-        ):
+        if kw.arg == "app" and not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
             return True
         if kw.arg == "transport":
             if isinstance(kw.value, ast.Call):
@@ -208,10 +212,17 @@ def _collect_bindings(
     dynamic_transport_clients: set[str] = set()
     unlisted_http_clients: set[str] = set()
 
+    def _target_key(target: ast.AST) -> str | None:
+        if isinstance(target, ast.Name):
+            return target.id
+        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+            return f"{target.value.id}.{target.attr}"
+        return None
+
     def _record_assign(target: ast.AST, value: ast.AST) -> None:
-        if not isinstance(target, ast.Name):
+        name = _target_key(target)
+        if name is None:
             return
-        name = target.id
         if isinstance(value, ast.Constant) and isinstance(value.value, bool):
             bool_vars[name] = value.value
             return
@@ -391,12 +402,21 @@ def _is_http_call(
             return True, dotted, False, False
     if isinstance(node.func, ast.Attribute) and node.func.attr in HTTP_VERBS:
         recv = node.func.value
-        if isinstance(recv, ast.Name) and recv.id in http_clients:
+        recv_key = (
+            recv.id
+            if isinstance(recv, ast.Name)
+            else (
+                f"{recv.value.id}.{recv.attr}"
+                if isinstance(recv, ast.Attribute) and isinstance(recv.value, ast.Name)
+                else None
+            )
+        )
+        if recv_key and recv_key in http_clients:
             return (
                 True,
-                f"{recv.id}.{node.func.attr}",
-                http_clients[recv.id],
-                recv.id in dynamic_transport_clients,
+                f"{recv_key}.{node.func.attr}",
+                http_clients[recv_key],
+                recv_key in dynamic_transport_clients,
             )
         if isinstance(recv, ast.Call):
             ctor = _resolve_dotted(recv.func, aliases)
@@ -404,9 +424,7 @@ def _is_http_call(
                 has_to, _, _ = _has_non_none_timeout(recv)
                 inproc = _is_inprocess_http_client(recv, aliases, inprocess_transports)
                 dyn_t = (
-                    not has_to
-                    and not inproc
-                    and _has_dynamic_transport(recv, inprocess_transports)
+                    not has_to and not inproc and _has_dynamic_transport(recv, inprocess_transports)
                 )
                 default_ok = (has_to or inproc) if ctor != "requests.Session" else False
                 return True, f"{ctor}().{node.func.attr}", default_ok, dyn_t
@@ -527,30 +545,49 @@ def _scan_python_file(
                             f"{dotted_call} (unlisted HTTP client; verify timeout)",
                         )
                     )
-                elif (
-                    isinstance(node.func, ast.Attribute)
-                    and node.func.attr in HTTP_VERBS
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id in unlisted_http_clients
-                ):
-                    unknowns.append(
-                        UnknownItem(
-                            "BE_HTTP_UNLISTED_CLIENT",
-                            rel_str,
-                            node.lineno,
-                            f"{node.func.value.id}.{node.func.attr} "
-                            "(unlisted HTTP client; verify timeout)",
+                elif isinstance(node.func, ast.Attribute) and node.func.attr in HTTP_VERBS:
+                    recv = node.func.value
+                    recv_key = (
+                        recv.id
+                        if isinstance(recv, ast.Name)
+                        else (
+                            f"{recv.value.id}.{recv.attr}"
+                            if isinstance(recv, ast.Attribute) and isinstance(recv.value, ast.Name)
+                            else None
                         )
                     )
+                    inline_ctor = (
+                        _resolve_dotted(recv.func, aliases) if isinstance(recv, ast.Call) else None
+                    )
+                    if recv_key and recv_key in unlisted_http_clients:
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_HTTP_UNLISTED_CLIENT",
+                                rel_str,
+                                node.lineno,
+                                f"{recv_key}.{node.func.attr} "
+                                "(unlisted HTTP client; verify timeout)",
+                            )
+                        )
+                    elif (
+                        inline_ctor in UNLISTED_HTTP_CLIENT_CTORS
+                        and not _has_non_none_timeout(recv)[0]
+                    ):
+                        unknowns.append(
+                            UnknownItem(
+                                "BE_HTTP_UNLISTED_CLIENT",
+                                rel_str,
+                                node.lineno,
+                                f"{inline_ctor}().{node.func.attr} "
+                                "(unlisted HTTP client; verify timeout)",
+                            )
+                        )
             if is_http:
                 has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
                 has_pos_to = (
                     http_label.endswith("urlopen")
                     and len(node.args) >= 3
-                    and not (
-                        isinstance(node.args[2], ast.Constant)
-                        and node.args[2].value is None
-                    )
+                    and not (isinstance(node.args[2], ast.Constant) and node.args[2].value is None)
                 )
                 if explicit_none:
                     findings.append(
@@ -629,9 +666,7 @@ def _scan_python_file(
                     )
                     is_false = (
                         isinstance(val, ast.Constant) and val.value in (False, None, 0)
-                    ) or (
-                        isinstance(val, ast.Name) and bool_vars.get(val.id) is False
-                    )
+                    ) or (isinstance(val, ast.Name) and bool_vars.get(val.id) is False)
                     if is_true:
                         findings.append(
                             Finding(
@@ -735,14 +770,229 @@ def _is_excluded_py(rel: Path, excludes: list[str]) -> bool:
     return any(norm == pref or norm.startswith(pref + "/") for pref in excludes)
 
 
-def _collect_python_files(
+JS_TS_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs"}
+JS_FETCH_RE = re.compile(r"\bfetch\s*\(")
+JS_SILENT_CATCH_RE = re.compile(
+    r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return(?:\s+(?:null|undefined))?\s*;?\s*)?\}"
+)
+
+
+def _is_js_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
+    if root_is_test_dir:
+        return True
+    parts = {part.lower() for part in rel_path.parts[:-1]}
+    if parts & {"tests", "test", "__tests__"}:
+        return True
+    name = rel_path.name.lower()
+    return ".test." in name or ".spec." in name
+
+
+def _strip_js_comments_keep_lines(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str: str | None = None
+    while i < n:
+        ch = text[i]
+        if in_str is not None:
+            if ch == "\\" and i + 1 < n:
+                out.append("\n" if text[i + 1] == "\n" else "  ")
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+                out.append(ch)
+            else:
+                out.append("\n" if ch == "\n" else " ")
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] not in ("/", "*"):
+            tail = "".join(out).rstrip()
+            is_regex_start = (
+                not tail
+                or tail[-1] in "=(,[{:;!?&|~^+"
+                or tail.endswith("=>")
+                or bool(
+                    re.search(
+                        r"\b(?:return|case|typeof|in|of|throw|yield|await|delete|void|else)$",
+                        tail,
+                    )
+                )
+            )
+            if is_regex_start:
+                out.append(ch)
+                i += 1
+                in_cc = False
+                while i < n and text[i] != "\n":
+                    rc = text[i]
+                    if rc == "\\" and i + 1 < n and text[i + 1] != "\n":
+                        out.append("  ")
+                        i += 2
+                        continue
+                    if rc == "[":
+                        in_cc = True
+                    elif rc == "]":
+                        in_cc = False
+                    elif rc == "/" and not in_cc:
+                        out.append(rc)
+                        i += 1
+                        break
+                    out.append(" ")
+                    i += 1
+                continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _has_valid_fetch_signal(call_body: str) -> bool:
+    inner = call_body[1:-1] if len(call_body) >= 2 else ""
+    args: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in inner:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            args.append("".join(buf).strip())
+            buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        args.append("".join(buf).strip())
+    if len(args) < 2:
+        return False
+    opts = args[1]
+    if not opts.startswith("{"):
+        return bool(re.search(r"\bsignal\b|AbortSignal\.timeout", opts))
+    top_chars: list[str] = []
+    brace_depth = 0
+    for ch in opts:
+        if ch == "{":
+            brace_depth += 1
+            if brace_depth == 1:
+                continue
+        elif ch == "}":
+            if brace_depth == 1:
+                brace_depth = 0
+                break
+            brace_depth = max(0, brace_depth - 1)
+        if brace_depth == 1:
+            top_chars.append(ch)
+    top_opts = "".join(top_chars)
+    m = re.search(r"\bsignal\b(?:\s*:\s*([^,}]+))?", top_opts)
+    if not m:
+        return False
+    val = (m.group(1) or "").strip()
+    if not m.group(1):
+        return True
+    val = re.sub(r"\s+as\s+[A-Za-z0-9_$.<>|&\s]+$", "", val).strip()
+    while len(val) >= 2 and val.startswith("(") and val.endswith(")"):
+        val = val[1:-1].strip()
+    val = re.sub(r"\s+as\s+[A-Za-z0-9_$.<>|&\s]+$", "", val).strip()
+    return val not in ("", "null", "undefined", "void 0")
+
+
+def _scan_js_ts_file(
+    js_path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    root_is_test_dir: bool = False,
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    try:
+        raw = js_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [UnknownItem("BE_DECODE_ERROR", rel_str, 1, str(exc)[:120])]
+    cleaned = _strip_js_comments_keep_lines(raw)
+    findings: list[Finding] = []
+    if _is_js_test_file(rel_path, root_is_test_dir):
+        return findings, []
+
+    for m in JS_FETCH_RE.finditer(cleaned):
+        start = m.end() - 1
+        depth = 0
+        end = start
+        while end < len(cleaned):
+            ch = cleaned[end]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        call_body = cleaned[start : end + 1]
+        if not _has_valid_fetch_signal(call_body):
+            line_no = cleaned[: m.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    "BE_HTTP_MISSING_TIMEOUT",
+                    "error",
+                    rel_str,
+                    line_no,
+                    messages["BE_HTTP_MISSING_TIMEOUT"],
+                    "fetch() missing signal / AbortSignal.timeout",
+                )
+            )
+    for m in JS_SILENT_CATCH_RE.finditer(cleaned):
+        line_no = cleaned[: m.start()].count("\n") + 1
+        findings.append(
+            Finding(
+                "BE_BARE_OR_SILENT_EXCEPT",
+                "error",
+                rel_str,
+                line_no,
+                messages["BE_BARE_OR_SILENT_EXCEPT"],
+                "empty or silent catch block",
+            )
+        )
+    return findings, []
+
+
+def _collect_backend_files(
     target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
 ) -> list[tuple[Path, Path]]:
     excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
-        return [(target, Path(target.name))] if target.suffix == ".py" else []
+        if target.suffix == ".py" or (
+            target.suffix.lower() in JS_TS_EXTENSIONS and not target.name.endswith(".d.ts")
+        ):
+            return [(target, Path(target.name))]
+        return []
     files: list[tuple[Path, Path]] = []
-    for p in sorted(target.rglob("*.py")):
+    for p in sorted(target.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.suffix != ".py" and (
+            p.suffix.lower() not in JS_TS_EXTENSIONS or p.name.endswith(".d.ts")
+        ):
+            continue
         rel = p.relative_to(target)
         if any(part in SKIP_DIRS for part in rel.parts[:-1]):
             continue
@@ -773,21 +1023,26 @@ def check_path_report(
             ],
         )
 
-    py_files = _collect_python_files(target, exclude_paths=exclude_paths)
+    py_files = _collect_backend_files(target, exclude_paths=exclude_paths)
     if not py_files:
         return GateReport(
             status="UNKNOWN",
             passed=None,
             scanned_files=0,
             findings=[],
-            unknowns=[UnknownItem("BE_NO_SCANNED_FILES", target.as_posix(), 0, "no .py files")],
+            unknowns=[
+                UnknownItem("BE_NO_SCANNED_FILES", target.as_posix(), 0, "no backend source files")
+            ],
         )
 
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
     for py_path, rel_path in py_files:
-        f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+        if py_path.suffix == ".py":
+            f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+        else:
+            f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
         all_findings.extend(f_list)
         all_unknowns.extend(u_list)
 

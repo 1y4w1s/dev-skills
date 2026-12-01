@@ -306,7 +306,6 @@ class TestBeGate(unittest.TestCase):
         report = be_gate.check_path_report(ROOT / "scripts", lang="en")
         self.assertEqual(report.status, "PASS", f"Findings: {report.findings}")
 
-
     def test_exclude_and_self_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -357,9 +356,7 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(be_gate.main(["check", str(legacy), "--write-baseline", str(bl)]), 0)
             self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 0)
             legacy.write_text(
-                "import requests\n"
-                "# comment shift\n"
-                "requests.get('https://a.test')\n",
+                "import requests\n# comment shift\nrequests.get('https://a.test')\n",
                 encoding="utf-8",
             )
             self.assertEqual(be_gate.main(["check", str(legacy), "--baseline", str(bl)]), 0)
@@ -374,9 +371,7 @@ class TestBeGate(unittest.TestCase):
             # Occurrence counting: 2 identical violations in baseline must catch a 3rd new one
             dup = base / "dup.py"
             dup.write_text(
-                "import requests\n"
-                "requests.get('https://a.test')\n"
-                "requests.get('https://a.test')\n",
+                "import requests\nrequests.get('https://a.test')\nrequests.get('https://a.test')\n",
                 encoding="utf-8",
             )
             bl2 = base / "bl2.json"
@@ -412,7 +407,6 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_dyn.status, "UNKNOWN")
             self.assertEqual(rep_dyn.unknowns[0].code, "BE_HTTP_DYNAMIC_TRANSPORT")
 
-
             unlisted = base / "unlisted.py"
             unlisted.write_text(
                 "import aiohttp\nasync def fetch(url):\n"
@@ -423,6 +417,99 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_un.status, "UNKNOWN")
             self.assertEqual(rep_un.unknowns[0].code, "BE_HTTP_UNLISTED_CLIENT")
             self.assertEqual(be_gate.main(["check", str(unlisted), "--strict-unknown"]), 1)
+
+            self_sess = base / "self_sess.py"
+            self_sess.write_text(
+                "import aiohttp\nclass Client:\n    def __init__(self):\n"
+                "        self.session = aiohttp.ClientSession()\n    async def get(self, url):\n"
+                "        return await self.session.get(url)\n",
+                encoding="utf-8",
+            )
+            rep_ss = be_gate.check_path_report(self_sess, lang="en")
+            self.assertEqual(rep_ss.status, "UNKNOWN")
+            self.assertEqual(rep_ss.unknowns[0].code, "BE_HTTP_UNLISTED_CLIENT")
+
+            u3 = base / "u3.py"
+            u3.write_text(
+                "import urllib3\ndef fetch(url):\n"
+                "    return urllib3.PoolManager().urlopen(\x27GET\x27, url)\n",
+                encoding="utf-8",
+            )
+            rep_u3 = be_gate.check_path_report(u3, lang="en")
+            self.assertEqual(rep_u3.status, "UNKNOWN")
+            self.assertEqual(rep_u3.unknowns[0].code, "BE_HTTP_UNLISTED_CLIENT")
+
+            bad_ts = base / "api.ts"
+            bad_ts.write_text(
+                "export async function load(u: string) {\n"
+                "  try { return await fetch(u); } catch (e) {}\n}\n",
+                encoding="utf-8",
+            )
+            rep_ts = be_gate.check_path_report(bad_ts, lang="en")
+            self.assertEqual(rep_ts.status, "FAIL")
+            self.assertEqual(
+                {f.rule_id for f in rep_ts.findings},
+                {"BE_HTTP_MISSING_TIMEOUT", "BE_BARE_OR_SILENT_EXCEPT"},
+            )
+
+            good_ts = base / "ok.ts"
+            good_ts.write_text(
+                "export async function load() {\n"
+                '  return await fetch("https://api.example.com/items", '
+                "{ signal: AbortSignal.timeout(5000) });\n}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.check_path_report(good_ts, lang="en").status, "PASS")
+
+            url_fail_ts = base / "url_fail.ts"
+            url_fail_ts.write_text(
+                "export async function load() {\n"
+                '  await fetch("https://api.example.com/items");\n'
+                "  try { return 1; } catch (e) { return; }\n"
+                "  const later = { signal: null };\n  return later;\n}\n",
+                encoding="utf-8",
+            )
+            rep_url_fail = be_gate.check_path_report(url_fail_ts, lang="en")
+            self.assertEqual(rep_url_fail.status, "FAIL")
+            self.assertEqual(
+                {f.rule_id for f in rep_url_fail.findings},
+                {"BE_HTTP_MISSING_TIMEOUT", "BE_BARE_OR_SILENT_EXCEPT"},
+            )
+
+            dts = base / "types.d.ts"
+            dts.write_text("declare function fetch(u: string): Promise<void>;\n", encoding="utf-8")
+            self.assertEqual(
+                be_gate.check_path_report(dts, lang="en").unknowns[0].code,
+                "BE_NO_SCANNED_FILES",
+            )
+
+            ts_test = base / "api.test.ts"
+            ts_test.write_text("fetch('https://x.test');\n", encoding="utf-8")
+            self.assertEqual(be_gate.check_path_report(ts_test, lang="en").status, "PASS")
+
+            decoy_js = base / "decoy.js"
+            decoy_js.write_text(
+                'const a = "fetch(url)";\nconst b = "catch (e) { return; }";\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(be_gate.check_path_report(decoy_js, lang="en").status, "PASS")
+
+            null_sig = base / "null_sig.js"
+            null_sig.write_text(
+                "fetch('https://x.test', { signal: null });\n"
+                "fetch('https://x.test', { signal: undefined });\n"
+                "fetch('https://x.test', { signal: null as any });\n"
+                "fetch('https://x.test', { signal: (null) });\n"
+                "fetch('https://x.test', { signal: void 0 });\n"
+                "fetch('https://x.test', { headers: { signal: 'x' } });\n"
+                "const q = /'/;\nfetch('https://x.test');\n"
+                "function clean(s) { return /['\"]/.test(s); }\nfetch('https://x.test');\n"
+                "const arrow = () => /'/;\nfetch('https://x.test');\n",
+                encoding="utf-8",
+            )
+            rep_null = be_gate.check_path_report(null_sig, lang="en")
+            self.assertEqual(rep_null.status, "FAIL")
+            self.assertEqual(len(rep_null.findings), 9)
 
 
 if __name__ == "__main__":

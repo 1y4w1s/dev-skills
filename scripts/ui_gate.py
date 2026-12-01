@@ -1769,17 +1769,55 @@ def _check_doctrine_file(file_path: Path, rel_file: str) -> list[UiFinding]:
         for s_line, body in scanner.style_blocks:
             out.extend(_collect_doctrine_css(body, rel_file, s_line))
         return out
-    if suffix in (".tsx", ".jsx", ".vue"):
-        return [
-            UiFinding(
-                "UI_DOCTRINE_UNSUPPORTED_EXT",
-                "doctrine",
-                rel_file,
-                1,
-                "--doctrine covers html/htm/css/scss only; manually audit TSX/JSX/Vue in L3c",
-                f"skipped={suffix}",
-            )
-        ]
+    if suffix in (".tsx", ".jsx"):
+        out: list[UiFinding] = []
+        for _tag, attrs, line_no, _is_close, _sc, _spread in _extract_jsx_tags(text):
+            cls_val = attrs.get("classname") or attrs.get("class") or ""
+            if not cls_val or cls_val == "{expr}":
+                continue
+            toks = cls_val.split()
+            is_card = any(t.lower() in ("card", "panel") for t in toks)
+            is_kicker = any(t.lower() in ("kicker", "eyebrow") for t in toks)
+            for tok in toks:
+                _, base_tok = _split_tw_variants(tok)
+                if is_card:
+                    rm = TW_PUFFY_ROUNDED_RE.match(base_tok)
+                    if rm:
+                        px = _eval_const_expr(rm.group(1), "px") if rm.group(1) else 12.0
+                        if px is not None and px > 8.0:
+                            out.append(
+                                UiFinding(
+                                    "UI_DOCTRINE_PUFFY_RADIUS",
+                                    "doctrine",
+                                    rel_file,
+                                    line_no,
+                                    "Panel/card border-radius > 8px; crisp 6-8px preferred",
+                                    tok,
+                                )
+                            )
+                if is_kicker and base_tok == "uppercase":
+                    out.append(
+                        UiFinding(
+                            "UI_DOCTRINE_UPPERCASE_KICKER",
+                            "doctrine",
+                            rel_file,
+                            line_no,
+                            "Uppercase kicker; drop decorative kickers",
+                            tok,
+                        )
+                    )
+        return out
+    if suffix == ".vue":
+        out = []
+        for m in re.finditer(r"<template\b[^>]*>(.*?)</template>", text, re.DOTALL | re.IGNORECASE):
+            base_line = text[: m.start(1)].count("\n") + 1
+            scanner = _DoctrineHtmlScanner(rel_file, base_line)
+            scanner.feed(m.group(1))
+            out.extend(scanner.warnings)
+        for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
+            base_line = text[: m.start(1)].count("\n") + 1
+            out.extend(_collect_doctrine_css(m.group(1), rel_file, base_line))
+        return out
     return []
 
 

@@ -57,8 +57,7 @@ class TestUiGate(unittest.TestCase):
                 encoding="utf-8",
             )
             (base / "wrap.css").write_text(
-                ".wrap { overflow-x: auto; }\n"
-                ".title { white-space: nowrap; }\n",
+                ".wrap { overflow-x: auto; }\n.title { white-space: nowrap; }\n",
                 encoding="utf-8",
             )
             (base / "clean.html").write_text(
@@ -619,9 +618,7 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(set(zh.keys()), set(en.keys()))
         self.assertEqual(set(zh["messages"].keys()), set(en["messages"].keys()))
         expected_rules = (
-            set(doc_gate.DOC_RULE_IDS)
-            | set(ui_gate.UI_RULE_IDS)
-            | set(be_gate.BE_RULE_IDS)
+            set(doc_gate.DOC_RULE_IDS) | set(ui_gate.UI_RULE_IDS) | set(be_gate.BE_RULE_IDS)
         )
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
@@ -665,7 +662,6 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(code_after, 0)
         after_out = json.loads(buf_after.getvalue())
         self.assertTrue(after_out["passed"])
-
 
     def test_router_and_docs_active_domain_ssot_parity(self) -> None:
         import re
@@ -727,9 +723,7 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(extract_nums(ov_active), active_nums)
         self.assertEqual(extract_nums(ov_planned), planned_nums)
         total_rules = (
-            len(doc_gate.DOC_RULE_IDS)
-            + len(ui_gate.UI_RULE_IDS)
-            + len(be_gate.BE_RULE_IDS)
+            len(doc_gate.DOC_RULE_IDS) + len(ui_gate.UI_RULE_IDS) + len(be_gate.BE_RULE_IDS)
         )
         self.assertIn(f"{total_rules} declared rules", readme_en)
         self.assertIn(f"{total_rules} 条已声明规则", readme_zh)
@@ -743,7 +737,17 @@ class TestUiGate(unittest.TestCase):
         self.assertIn(f"{d_n} 条文档 + {u_n} 条 UI + {b_n} 条后端", readme_zh)
         self.assertIn("scripts/be_gate.py", readme_en)
         self.assertIn("scripts/be_gate.py", readme_zh)
+        import json
 
+        tasks_n = len(json.loads((ROOT / "evals/tasks.json").read_text(encoding="utf-8"))["tasks"])
+        cases_n = len(
+            json.loads((ROOT / "tests/routing_cases.json").read_text(encoding="utf-8"))["cases"]
+        )
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"{tasks_n} held-out tasks", readme_en)
+        self.assertIn(f"{tasks_n} 条独立盲测任务", readme_zh)
+        self.assertIn(f"{tasks_n} 条盲测 A/B 任务集", overview)
+        self.assertIn(f"{cases_n}-case table-driven routing suite", changelog)
 
     def test_skill_hygiene_no_process_chronicle_or_mega_lines(self) -> None:
         import re
@@ -762,7 +766,6 @@ class TestUiGate(unittest.TestCase):
                     limit,
                     f"Mega-line ({len(line)} > {limit} chars) in {rel}:{lineno}",
                 )
-
 
     def test_doctrine_mode_catches_issue1_repro_without_failing_default_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -817,10 +820,29 @@ class TestUiGate(unittest.TestCase):
             self.assertEqual(rep_clean.warnings, ())
 
             tsx_p = Path(tmp) / "Card.tsx"
-            tsx_p.write_text("export const Card = () => <h2>🚀 Hi</h2>;", encoding="utf-8")
+            tsx_p.write_text(
+                "export const Card = () => ("
+                "<div className='card rounded-2xl'>"
+                "<span className='kicker uppercase'>Tag</span></div>);",
+                encoding="utf-8",
+            )
             rep_tsx = ui_gate.check_path_report(tsx_p, lang="zh-CN", doctrine=True)
-            self.assertEqual([w.rule_id for w in rep_tsx.warnings], ["UI_DOCTRINE_UNSUPPORTED_EXT"])
+            self.assertEqual(
+                {w.rule_id for w in rep_tsx.warnings},
+                {"UI_DOCTRINE_PUFFY_RADIUS", "UI_DOCTRINE_UPPERCASE_KICKER"},
+            )
 
+            vue_p = Path(tmp) / "Panel.vue"
+            vue_p.write_text(
+                "<template><div class='panel rounded-xl'>Hi</div></template>"
+                "<style>h1 { font-size: 28px; }</style>",
+                encoding="utf-8",
+            )
+            rep_vue = ui_gate.check_path_report(vue_p, lang="zh-CN", doctrine=True)
+            self.assertEqual(
+                {w.rule_id for w in rep_vue.warnings},
+                {"UI_DOCTRINE_PUFFY_RADIUS", "UI_DOCTRINE_HEADING_SIZE"},
+            )
 
     def test_single_file_unsupported_ext_gbk_exclude_and_self_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -20,6 +20,7 @@ source_files:
   - scripts/be_gate.py
   - scripts/native_lint.py
   - scripts/handoff_gate.py
+  - scripts/deliver_gate.py
   - evals/run_eval.py
   - evals/tasks.json
   - locales/zh-CN.json
@@ -48,9 +49,15 @@ source_files:
 | `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 12 条结构与元数据不变量 | 支持 `--tracked-only` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查 |
 | `scripts/native_lint.py` | 多语言原生 Linter 聚合器（`ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`） | 缺失运行时显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`），不静默跳过 |
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl` 契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
-| `evals/` | 12 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 6 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
+| `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
+| `evals/` | 15 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 6 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
 | `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 31 条已声明静态门禁规则（12 条文档 + 13 条 UI + 6 条后端） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
+
+### 跨阶段边界契约
+| ID | 边界范围 | 触发条件 | 阻断行为 | 不适用边界 |
+|---|---|---|---|---|
+| `BND-01` | 宿主 Hook stdin/stdout JSON 协议边界（`scripts/deliver_gate.py`） | `deliver_gate.py hook` 从非 TTY UTF-8 标准输入读取负载并执行门禁 | `PreToolUse` 非只读工具输出 `permissionDecision: deny`、`Stop` 输出 `decision: block`，均返回退出码 `2` | `stop_hook_active=true` 或 `READ_ONLY_TOOLS`（直接退出码 `0`） |
 
 ## 3. 11 领域建设状态与明确未实现范围（防幻觉声明）
 - **当前已实现（6 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`11. 技术文档与知识治理（docs）`。

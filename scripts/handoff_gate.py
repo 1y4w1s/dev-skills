@@ -12,18 +12,34 @@ from typing import Any
 CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
 BND_RE = re.compile(r"\bBND-\d{2,3}\b")
 OQ_LINE_RE = re.compile(r"\b(OQ-\d{2,3})\b")
-OPEN_BLOCKER_MARKERS = (
-    "blocking",
+OPEN_STATUS_TOKENS = {
     "open",
-    "unapproved",
+    "blocked",
+    "blocking",
     "pending",
+    "unapproved",
+    "unresolved",
     "unconfirmed",
+    "tbd",
+    "deferred",
     "待确认",
     "阻塞",
     "未确认",
     "未决",
+}
+WORD_TOKEN_RE = re.compile(r"[a-z0-9_/-]+|[\u4e00-\u9fff]+")
+NEGATION_RE = re.compile(
+    r"\bnot\s+(?:yet\s+)?(?:approved|done|resolved|closed)\b|未完成|未批准|未通过|待确认|待审批|阻塞|未决|未确认"
 )
-RESOLVED_MARKERS = ("resolved", "closed", "n/a", "done", "已解决", "已关闭")
+PENDING_PHRASE_RE = re.compile(
+    r"\b(?:awaiting\s+approval|in\s+review|pending\s+review|under\s+review)\b"
+)
+RESOLVED_HEAD_RE = re.compile(
+    r"^(?:resolved|closed|approved|done|n/a|已解决|已关闭)(?:\b|\s|\(|:|—|-|$)"
+)
+EMPTY_STATUS_RE = re.compile(
+    r"(?:\bstatus\s*[:=]\s*(?:[\x22\x27]\s*[\x22\x27]|$)|oq-\d{2,3}\s*(?:[:=]\s*(?:[\x22\x27]\s*[\x22\x27]|$)|$))"
+)
 
 
 @dataclass(frozen=True)
@@ -44,15 +60,77 @@ def _extract_ids(text: str, pattern: re.Pattern[str]) -> list[str]:
 
 def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
     blockers: list[HandoffFinding] = []
+    status_col: int | None = None
     for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.count("|") >= 3:
+            raw_cells = [c.strip() for c in stripped.strip("|").split("|")]
+            cells = [c.lower() for c in raw_cells]
+            if not OQ_LINE_RE.search(line):
+                for idx, cell in enumerate(cells):
+                    if re.search(r"\bstatus\b|状态", cell):
+                        status_col = idx
+                        break
+                if status_col is not None:
+                    continue
+            m = OQ_LINE_RE.search(line)
+            if not m:
+                continue
+            oq_id = m.group(1)
+            if status_col is not None:
+                if status_col >= len(cells):
+                    is_resolved = False
+                else:
+                    raw_st = cells[status_col]
+                    st = raw_st.lstrip("✅✓☑️ ")
+                    if not st and raw_st:
+                        is_resolved = True
+                    else:
+                        st_words = set(WORD_TOKEN_RE.findall(st))
+                        is_resolved = (
+                            bool(st)
+                            and bool(RESOLVED_HEAD_RE.match(st))
+                            and not NEGATION_RE.search(st)
+                            and not PENDING_PHRASE_RE.search(st)
+                            and not (st_words & OPEN_STATUS_TOKENS)
+                        )
+                if not is_resolved:
+                    blockers.append(
+                        HandoffFinding(
+                            "HANDOFF_OPEN_BLOCKER",
+                            "error",
+                            rel_file,
+                            f"Unresolved blocking question: {oq_id}",
+                        )
+                    )
+                continue
+            target_raw = [rc for rc in raw_cells if not OQ_LINE_RE.search(rc)]
+            target_cells = [rc.lower().lstrip("✅✓☑️ ") for rc in target_raw]
+            joined = " ".join(target_cells)
+            cell_words = {w for c in target_cells for w in WORD_TOKEN_RE.findall(c)}
+            neg_hit = bool(NEGATION_RE.search(joined) or PENDING_PHRASE_RE.search(joined))
+            has_check_only = any(rc and not rc.lower().lstrip("✅✓☑️ ") for rc in target_raw)
+            all_empty = (not has_check_only) and all(not c.strip() for c in target_cells)
+            if neg_hit or all_empty or (cell_words & OPEN_STATUS_TOKENS):
+                blockers.append(
+                    HandoffFinding(
+                        "HANDOFF_OPEN_BLOCKER",
+                        "error",
+                        rel_file,
+                        f"Unresolved blocking question: {oq_id}",
+                    )
+                )
+            continue
+        status_col = None
         m = OQ_LINE_RE.search(line)
         if not m:
             continue
         oq_id = m.group(1)
         lowered = line.lower()
-        if any(tok in lowered for tok in RESOLVED_MARKERS):
-            continue
-        if any(tok in lowered for tok in OPEN_BLOCKER_MARKERS):
+        words = set(WORD_TOKEN_RE.findall(lowered))
+        neg_hit = bool(NEGATION_RE.search(lowered) or PENDING_PHRASE_RE.search(lowered))
+        empty_status = bool(EMPTY_STATUS_RE.search(lowered))
+        if neg_hit or empty_status or (words & OPEN_STATUS_TOKENS):
             blockers.append(
                 HandoffFinding(
                     "HANDOFF_OPEN_BLOCKER",
@@ -96,6 +174,15 @@ def check_handoff(
     arch_caps = set(_extract_ids(arch_text, CAP_RE))
     bnds = _extract_ids(arch_text, BND_RE)
 
+    if not caps:
+        findings.append(
+            HandoffFinding(
+                "HANDOFF_NO_CAPS_DECLARED",
+                "error",
+                prd_path.as_posix(),
+                "No CAP-xx capabilities declared in PRD; handoff contract is empty",
+            )
+        )
     for cap in caps:
         if cap not in arch_caps:
             findings.append(
@@ -151,8 +238,9 @@ def check_handoff(
             )
 
     passed = len(findings) == 0
+    status = "PASS" if passed else ("UNKNOWN" if not caps and len(findings) == 1 else "FAIL")
     return {
-        "status": "PASS" if passed else "FAIL",
+        "status": status,
         "passed": passed,
         "findings": [asdict(f) for f in findings],
         "caps": caps,
