@@ -9,7 +9,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
 2. Load **only** 1–2 `active` domain skills per phase; for end-to-end tasks run sequentially (`prd -> ux-design -> arch -> frontend / backend -> docs`).
 3. Read-only lookups that neither change artifacts nor pass judgment load no domain skill.
-4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains (`storage`, `ai`, `security`, `testing`, `release`), state the gap and escalate rather than inventing rules.
+4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains, state the gap and escalate via `OQ-xx` (`#8 security` crypto/key/token, `#6 storage` destructive DDL) rather than inventing rules.
 5. **Cross-Domain Precedence & Conflict Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design decisions; `frontend` owns engineering execution and gates.
    - **Product & Architecture (`prd` + `arch`)**: `Data Integrity & Security Invariants > User & Business Scope & Non-Goals > Architecture Elegance`.

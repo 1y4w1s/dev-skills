@@ -24,4 +24,4 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 
 ## Persistence & Verification
 - `prd` is the sole content author for `docs/plans/<slug>-prd.md` (`doc_type: plan`, `status: draft | proposed | active`, `lang`, `source_files: []` for greenfield or baseline paths for brownfield).
-- Pre-register the doc in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --lang <lang>`, and pass independent `docs-reviewer` using `L3C-PRD-01..05` (`Writer != Reviewer`).
+- Pre-register the doc in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile prd --lang <lang>`, and pass independent `docs-reviewer` using `L3C-PRD-01..05` (`Writer != Reviewer`).

@@ -429,7 +429,7 @@ class TestDocGate(unittest.TestCase):
             sub = docs / "guide"
             sub.mkdir(parents=True)
             (base / "src.py").write_text("x = 1\n", encoding="utf-8")
-            (docs / "INDEX.md").write_text("- [Guide](guide/)\n", encoding="utf-8")
+            (docs / "INDEX.md").write_text("- [A](guide/a.md)\n", encoding="utf-8")
             (sub / "a.md").write_text(
                 "---\ndoc_type: plan\nstatus: draft\nsource_files: [docs/guide]\n---\n"
                 "# Draft PRD\n",
@@ -460,6 +460,9 @@ class TestDocGate(unittest.TestCase):
                     "utf-8"
                 )
             )
+            res_dir_link = doc_gate.check_repo(base, lang="zh-CN")
+            self.assertTrue(any(f.rule_id == "ORPHAN_DOC" for f in res_dir_link))
+            (docs / "INDEX.md").write_text("- [B](guide/bom.md)\n", encoding="utf-8")
             res_bom = doc_gate.check_repo(base, lang="zh-CN")
             self.assertEqual(res_bom, [])
 

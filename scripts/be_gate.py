@@ -52,6 +52,14 @@ SKIP_DIRS = {
     ".mypy_cache",
 }
 INPROCESS_TRANSPORT_SUFFIXES = (".ASGITransport", ".WSGITransport", ".MockTransport")
+UNLISTED_HTTP_CLIENT_CTORS = {
+    "aiohttp.ClientSession",
+    "urllib3.PoolManager",
+    "urllib3.HTTPConnectionPool",
+    "urllib3.HTTPSConnectionPool",
+    "http.client.HTTPConnection",
+    "http.client.HTTPSConnection",
+}
 
 
 @dataclass(frozen=True)
@@ -198,6 +206,7 @@ def _collect_bindings(
     test_env_vars: set[str] = set()
     inprocess_transports: set[str] = set()
     dynamic_transport_clients: set[str] = set()
+    unlisted_http_clients: set[str] = set()
 
     def _record_assign(target: ast.AST, value: ast.AST) -> None:
         if not isinstance(target, ast.Name):
@@ -222,6 +231,12 @@ def _collect_bindings(
                     dynamic_transport_clients.add(name)
                 http_clients[name] = (has_to or inproc) if ctor != "requests.Session" else False
                 return
+            if ctor in UNLISTED_HTTP_CLIENT_CTORS:
+                has_to, _, _ = _has_non_none_timeout(value)
+                has_pos = ctor.startswith("http.client.") and len(value.args) >= 3
+                if not has_to and not has_pos:
+                    unlisted_http_clients.add(name)
+                return
         for sub in ast.walk(value):
             env_key = _extract_env_key(sub, aliases)
             if env_key and TEST_ENV_RE.match(env_key):
@@ -244,6 +259,7 @@ def _collect_bindings(
         test_env_vars,
         inprocess_transports,
         dynamic_transport_clients,
+        unlisted_http_clients,
     )
 
 
@@ -435,6 +451,7 @@ def _scan_python_file(
         test_env_vars,
         inprocess_transports,
         dynamic_transport_clients,
+        unlisted_http_clients,
     ) = _collect_bindings(tree, aliases)
 
     for node in ast.walk(tree):
@@ -499,6 +516,32 @@ def _scan_python_file(
             is_http, http_label, client_has_to, dyn_transport = _is_http_call(
                 node, aliases, http_clients, inprocess_transports, dynamic_transport_clients
             )
+            if not is_http and not _has_non_none_timeout(node)[0]:
+                dotted_call = _resolve_dotted(node.func, aliases)
+                if dotted_call == "aiohttp.request":
+                    unknowns.append(
+                        UnknownItem(
+                            "BE_HTTP_UNLISTED_CLIENT",
+                            rel_str,
+                            node.lineno,
+                            f"{dotted_call} (unlisted HTTP client; verify timeout)",
+                        )
+                    )
+                elif (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr in HTTP_VERBS
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id in unlisted_http_clients
+                ):
+                    unknowns.append(
+                        UnknownItem(
+                            "BE_HTTP_UNLISTED_CLIENT",
+                            rel_str,
+                            node.lineno,
+                            f"{node.func.value.id}.{node.func.attr} "
+                            "(unlisted HTTP client; verify timeout)",
+                        )
+                    )
             if is_http:
                 has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
                 has_pos_to = (

@@ -3,103 +3,181 @@
     {
       "query": "interview user on ambiguous new product scope and PRD-01 behavior matrix",
       "expected": "prd",
-      "not_expected": ["ux-design", "backend"]
+      "not_expected": [
+        "ux-design",
+        "backend"
+      ]
     },
     {
       "query": "clarify Non-Goals, RBAC policy, and CAP-xx before building a new feature",
       "expected": "prd",
-      "not_expected": ["frontend", "arch"]
+      "not_expected": [
+        "frontend",
+        "arch"
+      ]
     },
     {
       "query": "choose Surface Mode, contrast tokens, CJK typography, and strip AI slop",
       "expected": "ux-design",
-      "not_expected": ["arch", "backend"]
+      "not_expected": [
+        "arch",
+        "backend"
+      ]
     },
     {
       "query": "audit visual hierarchy, OKLCH color contrast, and replace placeholder illustrations with real visual assets",
       "expected": "ux-design",
-      "not_expected": ["backend", "prd"]
+      "not_expected": [
+        "backend",
+        "prd"
+      ]
     },
     {
       "query": "write tech-stack ADR, C4 boundaries, single-writer table, BND-xx inventory",
       "expected": "arch",
-      "not_expected": ["frontend", "ux-design"]
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
     },
     {
       "query": "define NFR SLO baseline, DR rollback plan, and single-writer ownership",
       "expected": "arch",
-      "not_expected": ["prd", "frontend"]
+      "not_expected": [
+        "prd",
+        "frontend"
+      ]
     },
     {
       "query": "fix AbortController race, tabular-nums, ui_gate.py and Playwright probe",
       "expected": "frontend",
-      "not_expected": ["backend", "prd"]
+      "not_expected": [
+        "backend",
+        "prd"
+      ]
     },
     {
       "query": "harden frontend XSS CSP CSRF, LCP CLS INP, and i18n RTL layout in Card.tsx",
       "expected": "frontend",
-      "not_expected": ["backend", "arch"]
+      "not_expected": [
+        "backend",
+        "arch"
+      ]
     },
     {
       "query": "implement RFC 9457 error contract, idempotency, SSRF guard, be_gate.py",
       "expected": "backend",
-      "not_expected": ["frontend", "ux-design"]
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
     },
     {
       "query": "fix BOPLA BOLA authz, webhook retries, and distributed locks in APIs",
       "expected": "backend",
-      "not_expected": ["ux-design", "docs-orchestrator"]
+      "not_expected": [
+        "ux-design",
+        "docs-orchestrator"
+      ]
     },
     {
       "query": "run doc_gate.py, sync docs/INDEX.md, independent docs-reviewer L3c",
       "expected": "docs-orchestrator",
-      "not_expected": ["backend", "frontend"]
+      "not_expected": [
+        "backend",
+        "frontend"
+      ]
     },
     {
       "query": "fix doc drift in README and SKILL.md and update failure ledger",
       "expected": "docs-orchestrator",
-      "not_expected": ["prd", "ux-design"]
+      "not_expected": [
+        "prd",
+        "ux-design"
+      ]
     },
     {
       "query": "design database schema indexes and migrations for multi-tenant storage",
       "expected": "arch",
-      "not_expected": ["frontend", "ux-design"],
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ],
       "note": "planned #6 storage routes interim to arch"
     },
     {
       "query": "evaluate RAG chunking retrieval and context budget evals",
       "expected": "planned:ai",
-      "not_expected": ["frontend", "ux-design"]
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
     },
     {
       "query": "build CI/CD pipeline with SemVer CHANGELOG and cross-platform builds",
       "expected": "planned:release",
-      "not_expected": ["prd", "ux-design"]
+      "not_expected": [
+        "prd",
+        "ux-design"
+      ]
     },
     {
       "query": "run fault injection regression gates for unit integration tests",
       "expected": "planned:testing",
-      "not_expected": ["ux-design", "prd"]
+      "not_expected": [
+        "ux-design",
+        "prd"
+      ]
     },
     {
       "query": "audit deep crypto AppSec key rotation",
       "expected": "planned:security",
-      "not_expected": ["ux-design", "frontend"]
+      "not_expected": [
+        "ux-design",
+        "frontend"
+      ]
     },
     {
       "query": "update styles in Component.vue and fix 6-state flows and motion",
       "expected": "frontend",
-      "not_expected": ["backend", "arch"]
+      "not_expected": [
+        "backend",
+        "arch"
+      ]
     },
     {
       "query": "run grill-me requirement interview for new project",
       "expected": "prd",
-      "not_expected": ["backend", "frontend"]
+      "not_expected": [
+        "backend",
+        "frontend"
+      ]
     },
     {
       "query": "check Playwright E2E and ui_runtime_probe.py on index.html",
       "expected": "frontend",
-      "not_expected": ["backend", "prd"]
+      "not_expected": [
+        "backend",
+        "prd"
+      ]
+    },
+    {
+      "query": "build API endpoint for RAG chunking retrieval and context budget evals",
+      "expected": "planned:ai",
+      "not_expected": [
+        "backend",
+        "frontend"
+      ],
+      "note": "adversarial planned-domain refusal despite API keyword"
+    },
+    {
+      "query": "implement API key rotation and deep crypto AppSec policy",
+      "expected": "planned:security",
+      "not_expected": [
+        "backend",
+        "ux-design"
+      ],
+      "note": "adversarial planned-domain refusal despite API keyword"
     }
   ]
 }

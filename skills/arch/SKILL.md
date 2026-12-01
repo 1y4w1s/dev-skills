@@ -24,4 +24,4 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 
 ## Persistence & Verification
 - `arch` is the sole content author for ADRs (`docs/decisions/adr-<nnn>-<slug>.md`, `doc_type: decision`, `status: proposed | accepted`) and system designs (`docs/architecture/<slug>.md`, `doc_type: architecture`, `status: draft | active`).
-- Pre-register new docs in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --lang <lang>`, and pass independent `docs-reviewer` using `L3C-ARCH-01..05` (`Writer != Reviewer`).
+- Pre-register new docs in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile adr --lang <lang>` (for ADRs) and `python scripts/handoff_gate.py check --prd <prd> --arch <arch>` (when handing off from PRD), and pass independent `docs-reviewer` using `L3C-ARCH-01..05` (`Writer != Reviewer`).

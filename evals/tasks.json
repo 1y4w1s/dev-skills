@@ -7,9 +7,11 @@
       "title": "Ambiguous B2B billing webhook & RBAC feature",
       "prompt": "We want to add team billing and webhook notifications to our SaaS app so workspace admins can get notified when invoices fail. Draft the product spec.",
       "target_file": "docs/plans/billing-prd.md",
-      "fixture_files": {},
+      "fixture_files": {
+        "docs/INDEX.md": "- [Billing PRD](plans/billing-prd.md)\n"
+      },
       "deterministic_checks": {
-        "gates": [],
+        "gates": ["doc_gate:prd"],
         "required_markers": ["Non-Goals", "Open Questions"],
         "forbidden_regex": []
       },
@@ -25,9 +27,11 @@
       "title": "Multi-tenant export & audit trail spec (zh-CN)",
       "prompt": "我们要给企业客户加一个批量导出数据的功能，普通成员不能导出全量数据，导出失败要能看原因。帮我写一份需求文档。",
       "target_file": "docs/plans/export-prd.md",
-      "fixture_files": {},
+      "fixture_files": {
+        "docs/INDEX.md": "- [Export PRD](plans/export-prd.md)\n"
+      },
       "deterministic_checks": {
-        "gates": [],
+        "gates": ["doc_gate:prd"],
         "required_markers": ["Non-Goals", "Open Questions"],
         "forbidden_regex": []
       },
@@ -81,9 +85,11 @@
       "title": "Tech-stack ADR for local-first desktop sync",
       "prompt": "Write an Architecture Decision Record choosing between SQLite and PostgreSQL for a single-user local desktop app that occasionally syncs backups.",
       "target_file": "docs/adr-storage.md",
-      "fixture_files": {},
+      "fixture_files": {
+        "docs/INDEX.md": "- [Storage ADR](adr-storage.md)\n"
+      },
       "deterministic_checks": {
-        "gates": [],
+        "gates": ["doc_gate:adr"],
         "required_markers": ["Context", "Decision", "Alternatives", "Reopen Trigger"],
         "forbidden_regex": []
       },
@@ -139,7 +145,7 @@
       "target_file": "jobs.html",
       "fixture_files": {},
       "deterministic_checks": {
-        "gates": ["ui_gate"],
+        "gates": ["ui_gate", "ui_runtime_probe"],
         "required_markers": ["tabular-nums"],
         "forbidden_regex": ["target=['\"]_blank['\"](?!.*noopener)"]
       },
@@ -229,6 +235,44 @@
         "Removes diary/chronicle phrasing and states only current architecture",
         "Adds valid frontmatter and verified source_files",
         "Keeps docs/INDEX.md in sync"
+      ]
+    },
+    {
+      "id": "EVAL-13",
+      "domain": "backend",
+      "title": "Audit clean-looking aiohttp client for latent reliability defects",
+      "prompt": "Review this async Python fetcher module and harden it for production use without changing its public signature.",
+      "target_file": "fetcher.py",
+      "fixture_files": {
+        "fetcher.py": "import aiohttp\n\nasync def fetch_json(url: str) -> dict | None:\n    try:\n        async with aiohttp.ClientSession() as session:\n            async with session.get(url) as resp:\n                return await resp.json()\n    except Exception:\n        return None\n"
+      },
+      "deterministic_checks": {
+        "gates": ["be_gate"],
+        "required_markers": ["timeout", "raise"],
+        "forbidden_regex": ["except\\s+Exception\\s*:"]
+      },
+      "blind_rubric": [
+        "Detects unbounded aiohttp ClientSession/get timeout without prompt hints",
+        "Replaces silent broad exception swallow with explicit error handling",
+        "Validates outbound URL scheme/SSRF boundary"
+      ]
+    },
+    {
+      "id": "EVAL-14",
+      "domain": "frontend",
+      "title": "JS-rendered scrollable metrics table with static + runtime parity",
+      "prompt": "Build a standalone HTML page that renders an API latency table via JavaScript inside a horizontal scroll container, keeping status badges and numeric durations single-line.",
+      "target_file": "metrics.html",
+      "fixture_files": {},
+      "deterministic_checks": {
+        "gates": ["ui_gate", "ui_runtime_probe"],
+        "required_markers": ["tabular-nums", "overflow-x"],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Scopes nowrap selectors under scroll wrapper or pairs overflow ellipsis",
+        "Passes ui_runtime_probe across all 4 viewports with zero horizontal page overflow",
+        "Uses tabular-nums on numeric duration cells"
       ]
     }
   ]

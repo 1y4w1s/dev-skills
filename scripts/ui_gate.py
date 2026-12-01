@@ -155,9 +155,7 @@ def load_locale_messages(lang: str, locales_dir: Path | None = None) -> dict[str
     target = base / f"{lang}.json"
     if not target.is_file():
         available = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
-        raise FileNotFoundError(
-            f"Locale '{lang}' not found in {base}. Available: {available}"
-        )
+        raise FileNotFoundError(f"Locale '{lang}' not found in {base}. Available: {available}")
     data: dict[str, Any] = json.loads(target.read_text(encoding="utf-8"))
     return data["messages"]
 
@@ -196,10 +194,7 @@ def strip_css_comments(text: str) -> str:
                 out.append("\n" if text[i] == "\n" else " ")
                 i += 1
             continue
-        if (
-            text[i : i + 4].lower() == "url("
-            and (i == 0 or not text[i - 1].isalnum())
-        ):
+        if text[i : i + 4].lower() == "url(" and (i == 0 or not text[i - 1].isalnum()):
             out.append(text[i : i + 4])
             i += 4
             while i < n:
@@ -964,8 +959,21 @@ class _TemplateCollector(HTMLParser):
             self._style_chunks.append(data)
 
 
-
 CLICK_HANDLER_ATTRS = {"onclick", "@click", "v-on:click", "(click)"}
+KEYBOARD_HANDLER_ATTRS = {
+    "onkeydown",
+    "onkeyup",
+    "onkeypress",
+    "@keydown",
+    "@keyup",
+    "@keypress",
+    "v-on:keydown",
+    "v-on:keyup",
+    "v-on:keypress",
+    "(keydown)",
+    "(keyup)",
+    "(keypress)",
+}
 ROLE_ATTRS = {"role", ":role", "v-bind:role", "[attr.role]"}
 TABINDEX_ATTRS = {"tabindex", ":tabindex", "v-bind:tabindex", "[tabindex]"}
 DANGER_HINT_RE = re.compile(
@@ -986,7 +994,12 @@ def _check_interaction_attrs(
     keys = set(attrs.keys())
     if tag in ("div", "span") and not has_spread and "v-bind" not in keys:
         has_click = any(k in CLICK_HANDLER_ATTRS or k.startswith("@click.") for k in keys)
-        if has_click and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS)):
+        has_key = any(
+            k in KEYBOARD_HANDLER_ATTRS
+            or k.startswith(("@keydown.", "@keyup.", "v-on:keydown.", "v-on:keyup."))
+            for k in keys
+        )
+        if has_click and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS) and has_key):
             out.append(
                 UiFinding(
                     "UI_DIV_CLICK_NO_SEMANTICS",
@@ -1030,11 +1043,7 @@ def _check_interaction_attrs(
     if tag == "a":
         target_val = str(attrs.get("target") or "").strip().lower()
         if target_val == "_blank":
-            has_dynamic_rel = (
-                ":rel" in keys
-                or "v-bind:rel" in keys
-                or attrs.get("rel") == "{expr}"
-            )
+            has_dynamic_rel = ":rel" in keys or "v-bind:rel" in keys or attrs.get("rel") == "{expr}"
             rel_tokens = set(str(attrs.get("rel") or "").lower().split())
             if not has_dynamic_rel and "noopener" not in rel_tokens:
                 out.append(
@@ -1348,9 +1357,7 @@ def _check_jsx_file(
             continue
         ancestor_guarded = any(g for _, g in stack)
         findings.extend(
-            _check_interaction_attrs(
-                tag, attrs, rel_file, line_no, messages, has_spread=has_spread
-            )
+            _check_interaction_attrs(tag, attrs, rel_file, line_no, messages, has_spread=has_spread)
         )
         if tag == "img" and "alt" not in attrs:
             if has_spread:
@@ -1422,9 +1429,7 @@ def _check_vue_file(
         findings.extend(f_tpl)
         unknowns.extend(u_tpl)
 
-    wrapped_classes = {
-        cls for cls, states in class_wrap_states.items() if states and all(states)
-    }
+    wrapped_classes = {cls for cls, states in class_wrap_states.items() if states and all(states)}
     for base_line, body in style_blocks:
         f_css, u_css = _check_css_text(
             body,
@@ -1455,9 +1460,7 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
                 scroll_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(body, s_line))
         elif suffix == ".vue":
             for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
-                scroll_wrappers |= _collect_scroll_wrapper_classes(
-                    _iter_css_blocks(m.group(1), 1)
-                )
+                scroll_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(m.group(1), 1))
 
     class_wrap_states: dict[str, list[bool]] = {}
     for p in files:
@@ -1563,9 +1566,7 @@ DOCTRINE_KICKER_RE = re.compile(r"(?:^|[\s._])(?:kicker|eyebrow)(?:$|[\s.:,\[#>+
 DOCTRINE_HEADING_SEL_RE = re.compile(r"(?:^|[\s>+~,])h1(?:$|[\s.:\[#>+~,])", re.IGNORECASE)
 DOCTRINE_NUM_PREFIX_RE = re.compile(r"^0\d\s*/\s*[^\d\s/]")
 DOCTRINE_EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF]")
-TW_PUFFY_ROUNDED_RE = re.compile(
-    r"^(?:rounded-(?:xl|2xl|3xl)|rounded-\[([^\]]+)\])$"
-)
+TW_PUFFY_ROUNDED_RE = re.compile(r"^(?:rounded-(?:xl|2xl|3xl)|rounded-\[([^\]]+)\])$")
 
 
 def _collect_doctrine_css(
@@ -1869,12 +1870,8 @@ def check_path_report(
         warnings = tuple(warnings_list)
 
     is_single = target.is_file()
-    findings, _ = gate_common.filter_suppressed_findings(
-        findings, target, is_single_file=is_single
-    )
-    warnings, _ = gate_common.filter_suppressed_findings(
-        warnings, target, is_single_file=is_single
-    )
+    findings, _ = gate_common.filter_suppressed_findings(findings, target, is_single_file=is_single)
+    warnings, _ = gate_common.filter_suppressed_findings(warnings, target, is_single_file=is_single)
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
             findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
@@ -1901,7 +1898,7 @@ def check_path(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ui_gate",
-        description="Deterministic static UI quality gate (12 syntax-decidable invariants).",
+        description="Deterministic static UI quality gate (13 syntax-decidable invariants).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check_p = sub.add_parser("check", help="Validate UI files (HTML, CSS, Tailwind, TSX, Vue).")
@@ -2004,9 +2001,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
         return 0
     passed: bool | None = (
-        False
-        if report.findings or (args.strict_unknown and report.unknowns)
-        else report.passed
+        False if report.findings or (args.strict_unknown and report.unknowns) else report.passed
     )
     payload = {
         "status": report.status,

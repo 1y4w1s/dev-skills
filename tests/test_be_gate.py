@@ -413,5 +413,17 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_dyn.unknowns[0].code, "BE_HTTP_DYNAMIC_TRANSPORT")
 
 
+            unlisted = base / "unlisted.py"
+            unlisted.write_text(
+                "import aiohttp\nasync def fetch(url):\n"
+                "    async with aiohttp.ClientSession() as s:\n        return await s.get(url)\n",
+                encoding="utf-8",
+            )
+            rep_un = be_gate.check_path_report(unlisted, lang="en")
+            self.assertEqual(rep_un.status, "UNKNOWN")
+            self.assertEqual(rep_un.unknowns[0].code, "BE_HTTP_UNLISTED_CLIENT")
+            self.assertEqual(be_gate.main(["check", str(unlisted), "--strict-unknown"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

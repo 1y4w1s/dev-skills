@@ -11,7 +11,18 @@ from typing import Any
 
 CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
 BND_RE = re.compile(r"\bBND-\d{2,3}\b")
-OQ_LINE_RE = re.compile(r"\b(OQ-\d{2,3})\b(.*)$")
+OQ_LINE_RE = re.compile(r"\b(OQ-\d{2,3})\b")
+OPEN_BLOCKER_MARKERS = (
+    "blocking",
+    "open",
+    "unapproved",
+    "pending",
+    "unconfirmed",
+    "待确认",
+    "阻塞",
+    "未确认",
+    "未决",
+)
 RESOLVED_MARKERS = ("resolved", "closed", "n/a", "done", "已解决", "已关闭")
 
 
@@ -38,10 +49,10 @@ def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
         if not m:
             continue
         oq_id = m.group(1)
-        rest = m.group(2).lower()
-        if any(tok in rest for tok in RESOLVED_MARKERS):
+        lowered = line.lower()
+        if any(tok in lowered for tok in RESOLVED_MARKERS):
             continue
-        if "blocking" in rest or "open" in rest or "待确认" in rest or "阻塞" in rest:
+        if any(tok in lowered for tok in OPEN_BLOCKER_MARKERS):
             blockers.append(
                 HandoffFinding(
                     "HANDOFF_OPEN_BLOCKER",

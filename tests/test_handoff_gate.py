@@ -47,5 +47,26 @@ class TestHandoffGate(unittest.TestCase):
         self.assertEqual(handoff_gate.main(["self-test"]), 0)
 
 
+    def test_structured_oq_table_detects_unapproved_and_ignores_resolved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n"
+                "| ID | Question | Status | Owner |\n"
+                "|---|---|---|---|\n"
+                "| OQ-01 | Timeout SLA | unapproved | PM |\n"
+                "| OQ-02 | Retry | resolved | PM |\n",
+                encoding="utf-8",
+            )
+            arch.write_text("# Arch\n- CAP-01 -> Auth\n", encoding="utf-8")
+            rep = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(len(rep["findings"]), 1)
+            self.assertEqual(rep["findings"][0]["rule_id"], "HANDOFF_OPEN_BLOCKER")
+            self.assertIn("OQ-01", rep["findings"][0]["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

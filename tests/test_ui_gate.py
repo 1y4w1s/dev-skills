@@ -425,9 +425,16 @@ class TestUiGate(unittest.TestCase):
                 ["UI_DIV_CLICK_NO_SEMANTICS"],
             ),
             (
-                "html_div_onclick_role_tabindex_pass",
+                "html_div_onclick_role_tabindex_no_key_fail",
                 "a.html",
                 '<div onclick="go()" role="button" tabindex="0">Open</div>',
+                "FAIL",
+                ["UI_DIV_CLICK_NO_SEMANTICS"],
+            ),
+            (
+                "html_div_onclick_role_tabindex_key_pass",
+                "a.html",
+                '<div onclick="go()" onkeydown="go()" role="button" tabindex="0">Open</div>',
                 "PASS",
                 [],
             ),

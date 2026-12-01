@@ -21,7 +21,8 @@
 | `BND-01` | Order -> ERP API | HTTPS `/v1` JSON | 3s, 2x exp backoff + jitter | Non-compensable -> nightly reconciliation + runbook | Hold `pending_sync`; alert Ops |
 
 ## 3. Enterprise Cross-Cutting Checkpoints (Address All or Mark `N/A — <scope reason>`)
-- **Schema Evolution & Data Migration**: `expand -> backfill -> dual-read/verify -> cutover -> contract`, cutover rollback path, legacy-to-new state mapping, and **quantified parity sign-off** (row/amount/hash parity + Owner).
+- **Schema Evolution & Data Migration (`#6 storage` Interim Floor)**: `expand -> backfill -> dual-read/verify -> cutover -> contract`, cutover rollback path, legacy-to-new state mapping, and **quantified parity sign-off** (row/amount/hash parity + Owner).
+- **Storage Safety Floor (`#6 storage` Interim)**: never ship unguarded destructive DDL (`DROP TABLE`/`DROP COLUMN`/`TRUNCATE`) alongside live readers; bound DDL locks (`lock_timeout` / `statement_timeout`), batch large backfills, and enforce atomic writes (`temp + fsync + replace` or single DB transaction).
 - **API & Event Evolution**: Versioning scheme, backward-compatibility window, deprecation policy, event ordering, DLQ, and replay strategy.
 - **Authz Enforcement & Audit**: Enforcement point (gateway / service / tenant-scoped query filter) + immutable audit trail for sensitive/admin/impersonation actions.
 - **Observability, Env Parity & DR/Rollback**: `request_id`/`correlation_id`, PII log redaction, SLO alerts/runbook, **dev/CI-to-prod parity** (OS case/path, UTF-8, DB engine constraints), backup restore drill, and release rollback (feature flag / canary).

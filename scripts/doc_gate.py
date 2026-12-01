@@ -466,17 +466,8 @@ def check_repo(
                 ignore_link_prefixes=norm_ignore_links,
                 ignored_cache=ignored_cache,
             ):
-                if not is_image:
-                    if resolved.is_dir():
-                        if resolved != docs_root.resolve():
-                            for sub_md in resolved.rglob("*.md"):
-                                sub_rel = normalize_rel_path(
-                                    sub_md.relative_to(repo_root).as_posix()
-                                )
-                                if not tracked_only or sub_rel in tracked_files:
-                                    indexed_targets.add(sub_md.resolve())
-                    else:
-                        indexed_targets.add(resolved)
+                if not is_image and not resolved.is_dir():
+                    indexed_targets.add(resolved)
             else:
                 findings.append(
                     Finding(
