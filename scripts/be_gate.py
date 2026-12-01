@@ -1008,6 +1008,7 @@ def check_path_report(
     locales_dir: Path | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
     baseline_path: Path | None = None,
+    no_suppress: bool = False,
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -1047,7 +1048,7 @@ def check_path_report(
         all_unknowns.extend(u_list)
 
     all_findings, _ = gate_common.filter_suppressed_findings(
-        all_findings, target, is_single_file=target.is_file()
+        all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
     )
     if baseline_path is not None:
         all_findings, _ = gate_common.filter_baseline(
@@ -1091,6 +1092,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Repeatable relative path prefix to exclude (e.g. vendor).",
     )
+    chk.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
     chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
     chk.add_argument(
         "--write-baseline",
@@ -1134,6 +1136,7 @@ def main(argv: list[str] | None = None) -> int:
                 lang=args.lang,
                 exclude_paths=args.exclude,
                 baseline_path=args.baseline,
+                no_suppress=args.no_suppress,
             )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)

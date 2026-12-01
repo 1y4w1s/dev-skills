@@ -154,6 +154,37 @@ class TestHandoffGate(unittest.TestCase):
             self.assertEqual(rep_bnd["status"], "FAIL")
             self.assertEqual([f["rule_id"] for f in rep_bnd["findings"]], ["HANDOFF_UNMAPPED_BND"])
 
+            rep_missing_manifest = handoff_gate.check_handoff(
+                prd, arch, [impl_miss], base / "missing_manifest.json"
+            )
+            self.assertEqual(rep_missing_manifest["status"], "FAIL")
+            self.assertIn(
+                "HANDOFF_MANIFEST_MISSING",
+                {f["rule_id"] for f in rep_missing_manifest["findings"]},
+            )
+
+            empty_manifest = base / "empty_manifest.json"
+            empty_manifest.write_text("{}\n", encoding="utf-8")
+            rep_invalid_manifest = handoff_gate.check_handoff(
+                prd, arch, [impl_miss], empty_manifest
+            )
+            self.assertEqual(rep_invalid_manifest["status"], "FAIL")
+            self.assertIn(
+                "HANDOFF_MANIFEST_INVALID",
+                {f["rule_id"] for f in rep_invalid_manifest["findings"]},
+            )
+
+            bad_manifest = base / "bad_manifest.json"
+            bad_manifest.write_text("{bad\n", encoding="utf-8")
+            rep_bad_manifest = handoff_gate.check_handoff(
+                prd, arch, [impl_miss], bad_manifest
+            )
+            self.assertEqual(rep_bad_manifest["status"], "FAIL")
+            self.assertIn(
+                "HANDOFF_MANIFEST_INVALID",
+                {f["rule_id"] for f in rep_bad_manifest["findings"]},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

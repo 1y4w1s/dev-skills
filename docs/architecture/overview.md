@@ -9,6 +9,7 @@ source_files:
   - skills/arch/SKILL.md
   - skills/frontend/SKILL.md
   - skills/backend/SKILL.md
+  - skills/security/SKILL.md
   - skills/docs-init/SKILL.md
   - skills/docs-orchestrator/SKILL.md
   - skills/docs-worker/SKILL.md
@@ -18,6 +19,7 @@ source_files:
   - scripts/ui_gate.py
   - scripts/ui_runtime_probe.py
   - scripts/be_gate.py
+  - scripts/sec_gate.py
   - scripts/native_lint.py
   - scripts/handoff_gate.py
   - scripts/deliver_gate.py
@@ -29,7 +31,7 @@ source_files:
 
 # 系统架构、自动路由与防幻觉边界总览
 
-> updated 2026-11-30 · v0.1.0
+> updated 2026-12-01 · v0.1.0
 
 ## 1. 项目一句话定位
 `dev-skills` 是一套按 11 个软件工程领域模块化演进的自动路由 Agent Skills 集合包与零依赖 Python 确定性质量门禁，遵循 [Skill 4 层微架构规范](skill-micro-architecture.md)，通过渐进加载、写审分离与分层验证防止 AI 幻觉、规则互搏与文档/UI 漂移。
@@ -42,24 +44,26 @@ source_files:
 | `skills/ux-design/SKILL.md` & `references/` | UI/UX 设计决策：4 种 Surface Mode、Refinement/Redesign、OKLCH/WCAG、CJK 排版、真实视觉资产与反 AI 味 | 仅管设计决策，明确页面级零溢出与组件级横向滚动容器的边界 |
 | `skills/arch/SKILL.md` & `references/` | 系统架构设计：技术栈 ADR（硬约束须举证出处与 Owner）、带出处/Owner 的 NFR 基线、C4 表级单写入者与 `CAP->C4` 覆盖、远程 `BND-xx` 清单、迁移对账/环境一致性/灾备与 `L3C-ARCH-01..05` | 强制零意淫与 `Open Questions` 门禁；超时重试仅限远程/异步边界 |
 | `skills/frontend/SKILL.md` & `references/` | 前端工程实现：6 状态完备、URL-as-state、`AbortController` 竞态保护、频率分级动效物理、`tabular-nums` 与脏数据容错 | 仅管工程执行与验证，遵守 `ux-design` 优先级栈 |
-| `skills/backend/SKILL.md` & `references/` | 后端与并发工程：3 档体量分流（Local/Single-Service/Multi-Tenant）+ 5 正交切片（减法与测试真实性、API/BOPLA/BOLA/精度、并发/锁/队列、外部 I/O/SSRF/流式/原子写、可运维与 `L3C-BE-01..06`） | 建表/迁移暂由 `arch` 代管（待 `#6 storage` 上线后移交）；深层密码学属规划中 `#8 security`（冲突经 `OQ-xx` 升级）；严禁个人项目过度工程 |
+| `skills/backend/SKILL.md` & `references/` | 后端与并发工程：3 档体量分流（Local/Single-Service/Multi-Tenant）+ 5 正交切片（减法与测试真实性、API/BOPLA/BOLA/精度、并发/锁/队列、外部 I/O/SSRF/流式/原子写、可运维与 `L3C-BE-01..06`） | 建表/迁移暂由 `arch` 代管（待 `#6 storage` 上线后移交）；AppSec/Crypto/CI-SupplyChain/MCP 边界归 `#8 security`（冲突经 `OQ-xx` 升级）；严禁个人项目过度工程 |
+| `skills/security/SKILL.md` & `references/` | 安全防线与 AppSec：AI/Agent/MCP 信任边界、GitHub Actions/包供应链加固、SSRF/路径穿越/反序列化/注入/密码学-JWT-CORS 与 `L3C-SEC-01..06` | 与 `backend` 双加载配合；静态门禁仅覆盖语法/配置面，运行期间接提示注入与语义 BOLA 须经 L3c 独立审查披露 |
+| `scripts/sec_gate.py` | 零依赖安全静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 17 条 CI/CD、供应链、MCP 与 AppSec 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
 | `scripts/be_gate.py` | 零依赖 Python AST 后端静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 6 条纯语法/安全硬不变量 | 0 第三方依赖；不猜业务语义，动态 `**kwargs` 标 `UNKNOWN` |
 | `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 13 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
 | `scripts/ui_runtime_probe.py` | 四态可选 Playwright 实时 DOM 探针（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），覆盖桌面（1440×900）/半屏（820×900）/移动（375×812）/`prefers-reduced-motion` | 页面崩溃必报 `ERROR`（exit `1`）；缺浏览器显式 `SKIPPED_MISSING_RUNTIME` |
 | `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 12 条结构与元数据不变量 | 支持 `--tracked-only` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查 |
 | `scripts/native_lint.py` | 多语言原生 Linter 聚合器（`ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`） | 缺失运行时显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`），不静默跳过 |
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl` 契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
-| `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
-| `evals/` | 15 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 6 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 31 条已声明静态门禁规则（12 条文档 + 13 条 UI + 6 条后端） | 单测强制校验双语键集合 100% 一致 |
+| `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
+| `evals/` | 18 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 7 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 48 条已声明静态门禁规则（12 条文档 + 13 条 UI + 6 条后端 + 17 条安全） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约
 | ID | 边界范围 | 触发条件 | 阻断行为 | 不适用边界 |
 |---|---|---|---|---|
-| `BND-01` | 宿主 Hook stdin/stdout JSON 协议边界（`scripts/deliver_gate.py`） | `deliver_gate.py hook` 从非 TTY UTF-8 标准输入读取负载并执行门禁 | `PreToolUse` 非只读工具输出 `permissionDecision: deny`、`Stop` 输出 `decision: block`，均返回退出码 `2` | `stop_hook_active=true` 或 `READ_ONLY_TOOLS`（直接退出码 `0`） |
+| `BND-01` | 宿主 Hook stdin/stdout JSON 协议边界（`scripts/deliver_gate.py`） | `deliver_gate.py hook` 从非 TTY UTF-8 标准输入读取负载并执行门禁 | `PreToolUse` 非只读工具输出 `permissionDecision: deny`、`Stop` 输出 `decision: block`，均返回退出码 `2` | `Stop` 事件携带 `stop_hook_active=true` 或 `PreToolUse` 的 `READ_ONLY_TOOLS`（直接退出码 `0`） |
 
 ## 3. 11 领域建设状态与明确未实现范围（防幻觉声明）
-- **当前已实现（6 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`11. 技术文档与知识治理（docs）`。
-- **当前尚未实现（5 / 11，均标记为 `planned`）**：`6. 数据与存储`、`7. AI/RAG 工程`、`8. 安全防线`、`9. 测试/测开`、`10. DevOps 与发布`。
+- **当前已实现（7 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`8. 安全防线（security）`、`11. 技术文档与知识治理（docs）`。
+- **当前尚未实现（4 / 11，均标记为 `planned`）**：`6. 数据与存储`、`7. AI/RAG 工程`、`9. 测试/测开`、`10. DevOps 与发布`。
 - **明确非目标**：不包含需要联网 API Key 的主观打分器、不包含自动 `git commit`/`push`、不包含静态文档站构建链或 PyPI 发行包。

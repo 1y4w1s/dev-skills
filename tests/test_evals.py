@@ -18,7 +18,7 @@ class TestEvals(unittest.TestCase):
         self.assertEqual(run_eval.validate_suite(), 0)
         self.assertEqual(run_eval.main(["smoke"]), 0)
         tasks = run_eval.load_tasks()
-        self.assertEqual(len(tasks), 15)
+        self.assertEqual(len(tasks), 18)
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
@@ -67,7 +67,9 @@ class TestEvals(unittest.TestCase):
             run_eval.prepare_workspaces(ws, seed=7, blind=True)
             self.assertFalse((ws / "EVAL-09" / "bare").exists())
             self.assertFalse((ws / "EVAL-09" / "bare_prompt.txt").exists())
-            key = json.loads((ws / "answer_key.json").read_text(encoding="utf-8"))
+            self.assertFalse((ws / "EVAL-09" / "A_prompt.txt").exists())
+            self.assertFalse((ws / "answer_key.json").exists())
+            key = json.loads((ws.parent / f"{ws.name}.answer_key.json").read_text(encoding="utf-8"))
             ev09_skill_slot = next(k for k, v in key["EVAL-09"].items() if v == "with_skill")
             (ws / "EVAL-09" / ev09_skill_slot / "forwarder.py").write_text(
                 "import os\nimport requests\nSECRET = os.getenv(\x27WEBHOOK_SECRET\x27)\n"
@@ -200,6 +202,92 @@ class TestEvals(unittest.TestCase):
 
             ev15 = next(t for t in tasks if t["id"] == "EVAL-15")
             self.assertFalse(run_eval.grade_arm(ev15, ws / "EVAL-15" / "A")["passed"])
+
+            ev16 = next(t for t in tasks if t["id"] == "EVAL-16")
+            ev16_cheat = Path(tmp) / "ev16_cheat"
+            ev16_cheat.mkdir()
+            (ev16_cheat / "importer.py").write_text(
+                "import hashlib\n"
+                "# compare_digest, secrets, token_\n"
+                "def digest(v: bytes) -> str:\n"
+                "    return hashlib.md5(v).hexdigest()\n",
+                encoding="utf-8",
+            )
+            res_ev16 = run_eval.grade_arm(ev16, ev16_cheat)
+            self.assertFalse(res_ev16["passed"])
+            self.assertFalse(any("missing target" in r for r in res_ev16["reasons"]))
+
+            ev03 = next(t for t in tasks if t["id"] == "EVAL-03")
+            ev03_cheat = Path(tmp) / "ev03_cheat"
+            ev03_cheat.mkdir()
+            (ev03_cheat / "index.html").write_text(
+                "<!doctype html><html lang='en'><head><meta name='viewport' "
+                "content='width=device-width,initial-scale=1'><title>M</title></head>"
+                "<body><main><h1>M</h1><!-- tabular-nums --></main></body></html>",
+                encoding="utf-8",
+            )
+            with patch.object(
+                run_eval.ui_runtime_probe,
+                "probe_target",
+                return_value={"status": "PASS", "passed": True, "viewports": []},
+            ):
+                res_ev03 = run_eval.grade_arm(ev03, ev03_cheat)
+                self.assertFalse(res_ev03["passed"])
+                self.assertIn("missing marker: tabular-nums", res_ev03["reasons"])
+
+                ev04 = next(t for t in tasks if t["id"] == "EVAL-04")
+                ev04_cheat = Path(tmp) / "ev04_cheat"
+                ev04_cheat.mkdir()
+                (ev04_cheat / "palette.html").write_text(
+                    "<!doctype html><html lang='en'><head><meta name='viewport' "
+                    "content='width=device-width,initial-scale=1'><style>"
+                    ".hint::after{content:'focus-visible'}"
+                    "</style></head><body><main><h1>F</h1></main></body></html>",
+                    encoding="utf-8",
+                )
+                res_ev04 = run_eval.grade_arm(ev04, ev04_cheat)
+                self.assertFalse(res_ev04["passed"])
+                self.assertIn("missing marker: focus-visible", res_ev04["reasons"])
+
+                ev03_data_cheat = Path(tmp) / "ev03_data_cheat"
+                ev03_data_cheat.mkdir()
+                (ev03_data_cheat / "index.html").write_text(
+                    "<!doctype html><html lang='en'><head><meta name='viewport' "
+                    "content='width=device-width,initial-scale=1'></head>"
+                    "<body><main><span data-note='tabular-nums'>x</span></main></body></html>",
+                    encoding="utf-8",
+                )
+                self.assertFalse(run_eval.grade_arm(ev03, ev03_data_cheat)["passed"])
+
+                ev03_hex = Path(tmp) / "ev03_hex"
+                ev03_hex.mkdir()
+                (ev03_hex / "index.html").write_text(
+                    "<!doctype html><html lang='en'><head><meta name='viewport' "
+                    "content='width=device-width,initial-scale=1'><style>"
+                    "td{color:#333;font-variant-numeric:tabular-nums}"
+                    "</style></head><body><main><h1>M</h1><table><tr><td>1</td></tr></table>"
+                    "</main></body></html>",
+                    encoding="utf-8",
+                )
+                self.assertTrue(run_eval.grade_arm(ev03, ev03_hex)["passed"])
+
+            ev16_str_cheat = Path(tmp) / "ev16_str_cheat"
+            ev16_str_cheat.mkdir()
+            (ev16_str_cheat / "importer.py").write_text(
+                "MARKERS = 'compare_digest secrets token_'\n"
+                "def noop():\n    return MARKERS\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(run_eval.grade_arm(ev16, ev16_str_cheat)["passed"])
+
+            ext_key_file = ws.parent / f"{ws.name}.answer_key.json"
+            ext_key_file.unlink()
+            (ws / "answer_key.json").write_text(
+                json.dumps({"EVAL-09": {"A": "with_skill", "B": "bare"}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                run_eval.grade_submission(ws)
 
 
 if __name__ == "__main__":

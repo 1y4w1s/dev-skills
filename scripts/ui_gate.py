@@ -1828,6 +1828,7 @@ def check_path_report(
     doctrine: bool = False,
     exclude_paths: list[str] | tuple[str, ...] = (),
     baseline_path: Path | None = None,
+    no_suppress: bool = False,
 ) -> UiCheckReport:
     target = target.resolve()
     messages = load_locale_messages(lang, locales_dir=locales_dir)
@@ -1908,8 +1909,12 @@ def check_path_report(
         warnings = tuple(warnings_list)
 
     is_single = target.is_file()
-    findings, _ = gate_common.filter_suppressed_findings(findings, target, is_single_file=is_single)
-    warnings, _ = gate_common.filter_suppressed_findings(warnings, target, is_single_file=is_single)
+    findings, _ = gate_common.filter_suppressed_findings(
+        findings, target, is_single_file=is_single, no_suppress=no_suppress
+    )
+    warnings, _ = gate_common.filter_suppressed_findings(
+        warnings, target, is_single_file=is_single, no_suppress=no_suppress
+    )
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
             findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
@@ -1968,6 +1973,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Repeatable relative path prefix to exclude (e.g. vendor, examples).",
     )
+    check_p.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
     check_p.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
     check_p.add_argument(
         "--write-baseline",
@@ -2024,6 +2030,7 @@ def main(argv: list[str] | None = None) -> int:
             doctrine=args.doctrine,
             exclude_paths=args.exclude,
             baseline_path=args.baseline,
+            no_suppress=args.no_suppress,
         )
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)

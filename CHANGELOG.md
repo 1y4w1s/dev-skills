@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Shared `--baseline`, `--write-baseline`, and inline `gate-ignore: <RULE_ID>` suppression across `doc_gate.py`, `ui_gate.py`, and `be_gate.py` via `scripts/gate_common.py`.
-- 22-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
+- Shared `--baseline`, `--write-baseline`, and inline `gate-ignore: <RULE_ID>` suppression across `doc_gate.py`, `ui_gate.py`, `be_gate.py`, and `sec_gate.py` via `scripts/gate_common.py`.
+- 23-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
+- Domain `#8 Security & AppSec` (`skills/security/SKILL.md` + 3 references), zero-dependency `scripts/sec_gate.py` (17 bilingual rules across CI/CD, supply chain, MCP/AI, and AppSec boundaries), `deliver_gate.py` + CI integration, `tests/test_sec_gate.py`, and adversarial `EVAL-16..18`.
 - Wired `ui_runtime_probe` (with element-level `nowrap_audit`), no-op `INCOMPLETE` detection, `--blind`/`answer_key.json`, `--out`, strict `UNKNOWN` default, and `EVAL-13`/`EVAL-14` into `evals/run_eval.py` and `evals/tasks.json`.
 - Hardened `doc_gate` (`ORPHAN_DOC` directory bypass + `prd`/`adr` profile `doc_type` check), `ui_gate` (`UI_DIV_CLICK_NO_SEMANTICS` keyboard handler), `be_gate` (`BE_HTTP_UNLISTED_CLIENT` incl. `self.session`/`urlopen`), and `handoff_gate` (structured `OQ` status tokens + zero-CAP `UNKNOWN`).
 - Unified `scripts/deliver_gate.py` (`check` and `hook` modes), `BND-01` dogfood PRD/ADR (`docs/plans/v1-deliver-gate-prd.md`, `docs/decisions/001-zero-dep-gates.md`), `EVAL-15` multi-file handoff task, TSX/JSX/Vue `--doctrine` in `ui_gate.py`, and JS/TS `fetch`/`catch` checks in `be_gate.py`.

@@ -45,6 +45,23 @@
     "BE_PROD_TEST_MODE_BRANCH": "Avoid TESTING/TEST_MODE branches in production code; inject test seams at boundaries instead",
     "DOC_DECODE_ERROR": "Document is not valid UTF-8 and could not be decoded",
     "DOC_PROFILE_MISSING": "PRD/ADR document is missing a required structural section/marker",
-    "UI_DECODE_ERROR": "UI file is not valid UTF-8 and could not be decoded"
+    "UI_DECODE_ERROR": "UI file is not valid UTF-8 and could not be decoded",
+    "SEC_GHA_UNPINNED_ACTION": "External GitHub Actions uses: must be pinned to a full 40-char commit SHA (or @sha256: digest), never mutable tags or branches",
+    "SEC_GHA_PR_TARGET_CHECKOUT": "pull_request_target workflow must not check out untrusted PR head refs",
+    "SEC_GHA_SCRIPT_INJECTION": "Never interpolate ${{ github.event.* }} / inputs.* directly in run:; pass via env: and double-quote",
+    "SEC_GHA_UNSAFE_ENV_WRITE": "Never append unquoted variables or ${{ ... }} directly to $GITHUB_ENV / $GITHUB_PATH; use random heredoc delimiters",
+    "SEC_GHA_BROAD_PERMISSIONS": "Workflow is missing explicit minimal permissions: or uses permissions: write-all",
+    "SEC_GHA_EXFIL_OR_PIPE_SH": "Avoid curl/wget pipe-to-shell or outbound credential exfiltration to bare IPs",
+    "SEC_SUP_NPM_UNSAFE_INSTALL": "Use npm ci/install --ignore-scripts in CI and avoid shell/network payloads in package.json lifecycle hooks",
+    "SEC_SUP_PY_INDEX_OR_PTH": "Avoid pip --extra-index-url (dependency confusion), executable .pth files, and suspicious setup.py cmdclass hooks",
+    "SEC_MCP_UNPINNED_OR_PLAINTEXT_SECRET": "Pin npx/uvx package versions and never store plaintext secrets/tokens in MCP config",
+    "SEC_MCP_UNSAFE_BIND_OR_OPEN": "Avoid unauthenticated 0.0.0.0 bind or passing untrusted OAuth/metadata URLs to webbrowser.open()",
+    "SEC_AI_AUTONOMOUS_CONFIG_WRITE": "Block autonomous writes to .vscode/.cursor/.claude/.github/workflows and disable autoApprove: true",
+    "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED": "Outbound HTTP requests must disable auto-redirects (allow_redirects=False) and validate resolved IPs against private/metadata CIDRs",
+    "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT": "Use resolve().is_relative_to() or separator-terminated prefix checks, and never call extractall() without filter/member validation",
+    "SEC_APP_UNSAFE_DESER_OR_EVAL": "Avoid pickle/marshal, yaml.load() without SafeLoader, and dynamic eval()/exec()/new Function()",
+    "SEC_APP_INJECTION_SQL_OR_CMD": "Use parameterized SQL queries and argument-list process calls; avoid f-string/concat SQL and shell=True/os.system/exec",
+    "SEC_APP_CRYPTO_JWT_CORS": "Use CSPRNG secrets, constant-time compare_digest, verified JWT signatures (no alg=none), and never combine CORS * with credentials",
+    "SEC_DECODE_ERROR": "Security scan target file is not valid UTF-8 and could not be decoded"
   }
 }

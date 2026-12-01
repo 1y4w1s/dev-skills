@@ -18,12 +18,21 @@ if str(SCRIPTS_DIR) not in sys.path:
 import be_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
+import sec_gate  # noqa: E402
 import ui_gate  # noqa: E402
 import ui_runtime_probe  # noqa: E402
 
 TASKS_PATH = Path(__file__).resolve().parent / "tasks.json"
-ACTIVE_DOMAINS = {"prd", "ux-design", "arch", "frontend", "backend", "docs-orchestrator"}
-VALID_GATES = {"ui_gate", "be_gate", "doc_gate", "ui_runtime_probe", "handoff_gate"}
+ACTIVE_DOMAINS = {
+    "prd",
+    "ux-design",
+    "arch",
+    "frontend",
+    "backend",
+    "security",
+    "docs-orchestrator",
+}
+VALID_GATES = {"ui_gate", "be_gate", "sec_gate", "doc_gate", "ui_runtime_probe", "handoff_gate"}
 VALID_DOC_PROFILES = {"general", "prd", "adr"}
 
 
@@ -42,11 +51,18 @@ def _write_fixtures(base: Path, fixtures: dict[str, str]) -> None:
         dst.write_text(content, encoding="utf-8")
 
 
-def prepare_workspaces(out_dir: Path, seed: int = 42, *, blind: bool = False) -> dict[str, Any]:
+def prepare_workspaces(
+    out_dir: Path,
+    seed: int = 42,
+    *,
+    blind: bool = False,
+    key_out: Path | None = None,
+) -> dict[str, Any]:
     tasks = load_tasks()
     rng = random.Random(seed)
     out_dir.mkdir(parents=True, exist_ok=True)
     answer_key: dict[str, dict[str, str]] = {}
+    blind_prompts: dict[str, dict[str, str]] = {}
 
     for task in tasks:
         tid = task["id"]
@@ -65,6 +81,10 @@ def prepare_workspaces(out_dir: Path, seed: int = 42, *, blind: bool = False) ->
             stale_prompt = tdir / f"{stale}_prompt.txt"
             if stale_prompt.is_file():
                 stale_prompt.unlink()
+        for stale_ab in ("A_prompt.txt", "B_prompt.txt"):
+            sp = tdir / stale_ab
+            if sp.is_file():
+                sp.unlink()
         for arm in arm_names:
             arm_dir = tdir / arm
             if arm_dir.exists():
@@ -79,16 +99,36 @@ def prepare_workspaces(out_dir: Path, seed: int = 42, *, blind: bool = False) ->
             f"- {skill_entry.as_posix()}\n\nTask:\n{task['prompt']}\n"
         )
         if blind:
-            for slot, role in mapping.items():
-                txt = bare_prompt if role == "bare" else skill_ctx
-                (tdir / f"{slot}_prompt.txt").write_text(txt, encoding="utf-8")
+            blind_prompts[tid] = {
+                slot: (bare_prompt if role == "bare" else skill_ctx)
+                for slot, role in mapping.items()
+            }
         else:
             (tdir / "bare_prompt.txt").write_text(bare_prompt, encoding="utf-8")
             (tdir / "with_skill_prompt.txt").write_text(skill_ctx, encoding="utf-8")
-    (out_dir / "answer_key.json").write_text(
-        json.dumps(answer_key, indent=2) + "\n", encoding="utf-8"
+    resolved_key = (
+        key_out
+        if key_out is not None
+        else (
+            out_dir.parent / f"{out_dir.name}.answer_key.json"
+            if blind
+            else out_dir / "answer_key.json"
+        )
     )
-    return {"prepared": len(tasks), "out_dir": str(out_dir), "blind": blind}
+    resolved_key.parent.mkdir(parents=True, exist_ok=True)
+    resolved_key.write_text(json.dumps(answer_key, indent=2) + "\n", encoding="utf-8")
+    if blind:
+        stale_in_ws = out_dir / "answer_key.json"
+        if stale_in_ws.is_file():
+            stale_in_ws.unlink()
+        prompts_file = resolved_key.with_suffix(".prompts.json")
+        prompts_file.write_text(json.dumps(blind_prompts, indent=2) + "\n", encoding="utf-8")
+    return {
+        "prepared": len(tasks),
+        "out_dir": str(out_dir),
+        "blind": blind,
+        "key_file": str(resolved_key),
+    }
 
 
 def _segment_matches(segment: str, node: dict[str, Any]) -> bool:
@@ -148,6 +188,24 @@ def _norm_text(text: str) -> str:
     return text.replace("\r\n", "\n").strip()
 
 
+def _strip_comments_for_markers(text: str, ext: str = "") -> str:
+    cleaned = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
+    cleaned = re.sub(r"/\*.*?\*/", " ", cleaned, flags=re.DOTALL)
+    cleaned = re.sub(r"\bcontent\s*:\s*(?:\"[^\"]*\"|'[^']*')", "content: ", cleaned)
+    cleaned = re.sub(r"\bdata-[a-z0-9_-]+\s*=\s*(?:\"[^\"]*\"|'[^']*')", " ", cleaned, flags=re.I)
+    ext_l = ext.lower()
+    if ext_l == ".py":
+        cleaned = re.sub(r"'''[^']*'''|\"\"\"[^\"]*\"\"\"|'[^'\n]*'|\"[^\"\n]*\"", " ", cleaned)
+    out_lines: list[str] = []
+    strip_hash = ext_l not in {".html", ".htm", ".css", ".vue", ".jsx", ".tsx"}
+    for line in cleaned.splitlines():
+        s = re.sub(r"(^|\s)//.*$", "", line)
+        if strip_hash:
+            s = re.sub(r"(^|\s)#.*$", "", s)
+        out_lines.append(s)
+    return "\n".join(out_lines)
+
+
 def grade_arm(
     task: dict[str, Any],
     arm_dir: Path,
@@ -164,19 +222,30 @@ def grade_arm(
         }
     text = target.read_text(encoding="utf-8-sig")
     fixtures = task.get("fixture_files", {})
+    checks = task.get("deterministic_checks", {})
     if task["target_file"] in fixtures and _norm_text(text) == _norm_text(
         fixtures[task["target_file"]]
     ):
+        if "sec_gate" in checks.get("gates", []):
+            noop_rep = sec_gate.check_path_report(target, lang="en")
+            if not noop_rep.findings:
+                return {
+                    "passed": False,
+                    "status": "FAIL",
+                    "reasons": [
+                        "gate_recall_miss: sec_gate returned 0 findings on unchanged fixture"
+                    ],
+                }
         return {
             "passed": False,
             "status": "INCOMPLETE",
             "reasons": ["no-op: target matches initial fixture unchanged"],
         }
-    checks = task.get("deterministic_checks", {})
     reasons: list[str] = []
     warnings: list[str] = []
+    marker_text = _strip_comments_for_markers(text, target.suffix)
     for marker in checks.get("required_markers", []):
-        if marker.lower() not in text.lower():
+        if marker.lower() not in marker_text.lower():
             reasons.append(f"missing marker: {marker}")
     for pattern in checks.get("forbidden_regex", []):
         if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
@@ -228,6 +297,13 @@ def grade_arm(
                     f"be_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)"
                 )
+        elif gate_name == "sec_gate":
+            rep = sec_gate.check_path_report(target, lang="en")
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"sec_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)"
+                )
         elif gate_name == "doc_gate" or gate_name.startswith("doc_gate:"):
             profile = gate_name.split(":", 1)[1] if ":" in gate_name else "general"
             findings = doc_gate.check_repo(arm_dir, lang="en", profile=profile)
@@ -258,20 +334,32 @@ def grade_submission(
     *,
     strict_unknown: bool = True,
     require_runtime: bool = False,
+    key_path: Path | None = None,
 ) -> dict[str, Any]:
     tasks = load_tasks()
     results: list[dict[str, Any]] = []
     bare_pass = 0
     skill_pass = 0
-    key_path = sub_dir / "answer_key.json"
+    ext_key = sub_dir.parent / f"{sub_dir.name}.answer_key.json"
+    resolved_key = key_path or ext_key
+    has_blind_arms = any(
+        (sub_dir / t["id"] / "A").is_dir() and (sub_dir / t["id"] / "B").is_dir()
+        for t in tasks
+    )
+    if has_blind_arms and not resolved_key.is_file():
+        raise ValueError(
+            f"Blind submission requires external answer key at {resolved_key}"
+        )
     answer_key: dict[str, dict[str, str]] = (
-        json.loads(key_path.read_text(encoding="utf-8")) if key_path.is_file() else {}
+        json.loads(resolved_key.read_text(encoding="utf-8")) if resolved_key.is_file() else {}
     )
     used_answer_key = False
     for task in tasks:
         tid = task["id"]
         tdir = sub_dir / tid
-        if (tdir / "A").is_dir() and (tdir / "B").is_dir() and tid in answer_key:
+        if (tdir / "A").is_dir() and (tdir / "B").is_dir():
+            if tid not in answer_key:
+                raise ValueError(f"Missing task '{tid}' in external answer key {resolved_key}")
             rev = {role: slot for slot, role in answer_key[tid].items()}
             bare_dir = tdir / rev["bare"]
             skill_dir = tdir / rev["with_skill"]
@@ -370,9 +458,11 @@ def build_parser() -> argparse.ArgumentParser:
     prep = sub.add_parser("prepare", help="Prepare bare vs with_skill workspaces.")
     prep.add_argument("--out", type=Path, required=True, help="Output workspace directory.")
     prep.add_argument("--seed", type=int, default=42, help="Blind A/B shuffle seed.")
-    prep.add_argument("--blind", action="store_true", help="Use A/B dir names via answer_key.json.")
+    prep.add_argument("--blind", action="store_true", help="Use A/B dir names via external key.")
+    prep.add_argument("--key-out", type=Path, default=None, help="External answer_key.json path.")
     grd = sub.add_parser("grade", help="Grade bare vs with_skill submission directory.")
     grd.add_argument("--submission", type=Path, required=True, help="Submission directory.")
+    grd.add_argument("--grader-key", type=Path, default=None, help="External answer_key.json.")
     grd.add_argument("--format", choices=["text", "json"], default="text")
     grd.add_argument(
         "--strict-unknown",
@@ -411,7 +501,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "smoke":
         return run_smoke()
     if args.command == "prepare":
-        res = prepare_workspaces(args.out, seed=args.seed, blind=args.blind)
+        res = prepare_workspaces(
+            args.out, seed=args.seed, blind=args.blind, key_out=args.key_out
+        )
         print(f"[PASS] prepared {res['prepared']} task workspaces in {res['out_dir']}")
         return 0
     if args.command == "grade":
@@ -419,6 +511,7 @@ def main(argv: list[str] | None = None) -> int:
             args.submission,
             strict_unknown=args.strict_unknown,
             require_runtime=args.require_runtime,
+            key_path=args.grader_key,
         )
         if args.out is not None:
             args.out.parent.mkdir(parents=True, exist_ok=True)

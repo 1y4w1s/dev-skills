@@ -23,7 +23,10 @@ def finding_fingerprint(rule_id: str, file: str, detail: str) -> str:
 def load_baseline(path: Path, expected_root: str | None = None) -> dict[str, int]:
     if not path.is_file():
         raise FileNotFoundError(f"Baseline file not found: {path}")
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"Invalid baseline JSON in {path}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("fingerprints"), list):
         raise ValueError("Baseline JSON must be an object with a 'fingerprints' list")
     if expected_root is not None and data.get("root") and data.get("root") != expected_root:
@@ -32,7 +35,19 @@ def load_baseline(path: Path, expected_root: str | None = None) -> dict[str, int
         )
     raw_counts = data.get("counts")
     if isinstance(raw_counts, dict):
-        return {str(k): int(v) for k, v in raw_counts.items() if isinstance(k, str) and int(v) > 0}
+        parsed_counts: dict[str, int] = {}
+        for k, v in raw_counts.items():
+            if not isinstance(k, str) or isinstance(v, bool):
+                raise ValueError("Baseline counts must map string fingerprints to positive ints")
+            try:
+                iv = int(v)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Baseline count for '{k}' must be an integer, got {type(v).__name__}"
+                ) from exc
+            if iv > 0:
+                parsed_counts[k] = iv
+        return parsed_counts
     return {str(fp): 1 for fp in data["fingerprints"] if isinstance(fp, str)}
 
 
@@ -98,7 +113,7 @@ def is_line_suppressed(lines: Sequence[str], line_no: int, rule_id: str) -> bool
     for idx in check_indices:
         for match in GATE_IGNORE_RE.finditer(lines[idx]):
             tokens = [t.strip().upper() for t in re.split(r"[\s,]+", match.group(1)) if t.strip()]
-            if "*" in tokens or "ALL" in tokens or target_rule in tokens:
+            if target_rule in tokens:
                 return True
     return False
 
@@ -107,7 +122,10 @@ def filter_suppressed_findings(
     findings: Sequence[T],
     root: Path,
     is_single_file: bool = False,
+    no_suppress: bool = False,
 ) -> tuple[list[T], int]:
+    if no_suppress:
+        return list(findings), 0
     cache: dict[str, list[str]] = {}
     kept: list[T] = []
     suppressed = 0
@@ -122,7 +140,8 @@ def filter_suppressed_findings(
                     cache[file_key] = []
             else:
                 cache[file_key] = []
-        if is_line_suppressed(cache[file_key], f.line, f.rule_id):
+        item_code = getattr(f, "rule_id", None) or getattr(f, "code", "")
+        if is_line_suppressed(cache[file_key], f.line, item_code):
             suppressed += 1
         else:
             kept.append(f)

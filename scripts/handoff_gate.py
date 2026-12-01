@@ -212,30 +212,55 @@ def check_handoff(
                     )
                 )
 
-    if manifest_path is not None and manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-        if manifest.get("prd_sha256") and manifest["prd_sha256"] != _sha256(prd_path):
+    if manifest_path is not None:
+        if not manifest_path.is_file():
             findings.append(
                 HandoffFinding(
-                    "HANDOFF_UPSTREAM_STALE",
+                    "HANDOFF_MANIFEST_MISSING",
                     "error",
-                    arch_path.as_posix(),
-                    "PRD changed after last stamp; architecture and downstream stages are stale",
+                    manifest_path.as_posix(),
+                    f"Manifest file not found: {manifest_path.as_posix()}",
                 )
             )
-        if (
-            impl_paths
-            and manifest.get("arch_sha256")
-            and manifest["arch_sha256"] != _sha256(arch_path)
-        ):
-            findings.append(
-                HandoffFinding(
-                    "HANDOFF_UPSTREAM_STALE",
-                    "error",
-                    impl_paths[0].as_posix(),
-                    "Architecture changed after last stamp; implementation artifacts are stale",
+        else:
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                manifest = None
+            if (
+                not isinstance(manifest, dict)
+                or not manifest.get("prd_sha256")
+                or not manifest.get("arch_sha256")
+            ):
+                findings.append(
+                    HandoffFinding(
+                        "HANDOFF_MANIFEST_INVALID",
+                        "error",
+                        manifest_path.as_posix(),
+                        "Manifest missing required prd_sha256/arch_sha256 hashes",
+                    )
                 )
-            )
+            else:
+                if manifest["prd_sha256"] != _sha256(prd_path):
+                    findings.append(
+                        HandoffFinding(
+                            "HANDOFF_UPSTREAM_STALE",
+                            "error",
+                            arch_path.as_posix(),
+                            "PRD changed after last stamp; "
+                            "architecture and downstream stages are stale",
+                        )
+                    )
+                if impl_paths and manifest["arch_sha256"] != _sha256(arch_path):
+                    findings.append(
+                        HandoffFinding(
+                            "HANDOFF_UPSTREAM_STALE",
+                            "error",
+                            impl_paths[0].as_posix(),
+                            "Architecture changed after last stamp; "
+                            "implementation artifacts are stale",
+                        )
+                    )
 
     passed = len(findings) == 0
     status = "PASS" if passed else ("UNKNOWN" if not caps and len(findings) == 1 else "FAIL")

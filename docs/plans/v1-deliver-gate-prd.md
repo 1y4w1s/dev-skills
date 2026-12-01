@@ -21,7 +21,7 @@ source_files:
 
 ## 2. 能力清单（Capabilities）
 
-- **CAP-01**：统一 CLI 校验（`deliver_gate.py check`），按条件编排 `doc_gate`、`ui_gate`、`be_gate`，并在显式传参时联动 `handoff_gate` 与 `ui_runtime_probe`，支持 `--exclude` 排除刻意保留的负向夹具。
+- **CAP-01**：统一 CLI 校验（`deliver_gate.py check`），按条件编排 `doc_gate`、`ui_gate`、`be_gate`、`sec_gate`，并在显式传参时联动 `handoff_gate` 与 `ui_runtime_probe`，支持 `--exclude` 排除刻意保留的负向夹具。
 - **CAP-02**：宿主 Hook 协议（`deliver_gate.py hook`），解析 `Stop` / `PreToolUse` 标准输入 JSON，防死循环（`stop_hook_active`）并自动放行只读工具（`Read`/`Glob`/`Grep` 等）。
 
 ## 3. 负向约束与门禁契约

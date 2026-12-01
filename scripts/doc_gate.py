@@ -389,6 +389,7 @@ def check_repo(
     ignore_link_prefixes: list[str] | tuple[str, ...] = (),
     profile: str = "general",
     baseline_path: Path | None = None,
+    no_suppress: bool = False,
 ) -> list[Finding]:
     repo_root = repo_root.resolve()
     docs_root = repo_root / docs_dir
@@ -697,7 +698,9 @@ def check_repo(
                         )
                     )
 
-    findings, _ = gate_common.filter_suppressed_findings(findings, repo_root, is_single_file=False)
+    findings, _ = gate_common.filter_suppressed_findings(
+        findings, repo_root, is_single_file=False, no_suppress=no_suppress
+    )
     if baseline_path is not None:
         findings, _ = gate_common.filter_baseline(
             findings, gate_common.load_baseline(baseline_path, expected_root=repo_root.name)
@@ -879,6 +882,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="text",
         help="Output format.",
     )
+    check_p.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
     check_p.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
     check_p.add_argument(
         "--write-baseline",
@@ -956,6 +960,7 @@ def main(argv: list[str] | None = None) -> int:
                 ignore_link_prefixes=args.ignore_link_prefix,
                 profile=args.profile,
                 baseline_path=args.baseline,
+                no_suppress=args.no_suppress,
             )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)

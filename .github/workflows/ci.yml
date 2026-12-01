@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     strategy:
@@ -14,8 +17,8 @@ jobs:
         python-version: ["3.10", "3.11", "3.12"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dev tools
@@ -26,33 +29,39 @@ jobs:
         run: pytest
       - name: Dogfood docs gate (zh-CN & en)
         run: |
-          python scripts/doc_gate.py check . --lang zh-CN
-          python scripts/doc_gate.py check . --lang en
-          python scripts/doc_gate.py check . --profile prd
-          python scripts/doc_gate.py check . --profile adr
+          python scripts/doc_gate.py check . --lang zh-CN --no-suppress
+          python scripts/doc_gate.py check . --lang en --no-suppress
+          python scripts/doc_gate.py check . --profile prd --no-suppress
+          python scripts/doc_gate.py check . --profile adr --no-suppress
       - name: Verify UI gate clean on after example (zh-CN & en)
         run: |
-          python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN --strict-unknown
-          python scripts/ui_gate.py check examples/ui-slop-after --lang en --strict-unknown
+          python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN --strict-unknown --no-suppress
+          python scripts/ui_gate.py check examples/ui-slop-after --lang en --strict-unknown --no-suppress
       - name: Dogfood backend AST gate (zh-CN & en)
         run: |
-          python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown
-          python scripts/be_gate.py check scripts --lang en --strict-unknown
+          python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown --no-suppress
+          python scripts/be_gate.py check scripts --lang en --strict-unknown --no-suppress
+      - name: Dogfood security gate (zh-CN & en)
+        run: |
+          python scripts/sec_gate.py check . --exclude tests --lang zh-CN --strict-unknown --no-suppress
+          python scripts/sec_gate.py check . --exclude tests --lang en --strict-unknown --no-suppress
       - name: Run embedded gate self-tests
         run: |
           python scripts/doc_gate.py self-test
           python scripts/ui_gate.py self-test
           python scripts/be_gate.py self-test
+          python scripts/sec_gate.py self-test
           python scripts/handoff_gate.py self-test
       - name: Validate eval suite and native linter aggregator
         run: |
           python evals/run_eval.py validate
-          python scripts/native_lint.py check .
-          python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
+          python scripts/native_lint.py check . --require-runtime
+          python scripts/deliver_gate.py check . --no-suppress --exclude examples/ui-slop-before --exclude tests --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Negative-control gate checks (must FAIL on known-bad targets)
         run: |
           python -c "import subprocess, sys; p = subprocess.run([sys.executable, 'scripts/deliver_gate.py', 'check', '.']); assert p.returncode == 1, p.returncode"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'docs').mkdir(); (d / 'docs' / 'INDEX.md').write_text('# Index\n- [PRD](prd.md)\n', encoding='utf-8'); (d / 'docs' / 'prd.md').write_text('# PRD\nThin\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/doc_gate.py', 'check', str(d), '--profile', 'prd'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1 and 'DOC_PROFILE_MISSING' in (p.stdout + p.stderr), (p.returncode, p.stdout, p.stderr)"
+          python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); wf = d / '.github' / 'workflows'; wf.mkdir(parents=True); (wf / 'bad.yml').write_text('on: [push]\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n', encoding='utf-8'); (d / 'bad.py').write_text('from pickle import loads\nloads(b\"x\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(d), '--lang', 'en', '--strict-unknown'], capture_output=True, text=True, encoding='utf-8', errors='replace'); out = p.stdout + p.stderr; assert p.returncode == 1 and 'SEC_GHA_UNPINNED_ACTION' in out and 'SEC_APP_UNSAFE_DESER_OR_EVAL' in out, (p.returncode, out)"
       - name: Smoke-test eval grader CLI (strict UNKNOWN & exit code)
         run: python evals/run_eval.py smoke
       - name: Verify UI runtime probe explicit SKIPPED when browser absent
@@ -62,8 +71,8 @@ jobs:
   browser-probe:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: Install Playwright Chromium

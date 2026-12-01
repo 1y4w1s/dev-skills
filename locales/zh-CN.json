@@ -50,6 +50,23 @@
     "BE_PROD_TEST_MODE_BRANCH": "禁止在非测试生产代码中编写 TESTING/TEST_MODE 环境分支，测试隔离应通过依赖注入实现",
     "DOC_DECODE_ERROR": "文档不是有效的 UTF-8 编码，无法解析",
     "DOC_PROFILE_MISSING": "PRD/ADR 文档缺少必需的结构章节或标记",
-    "UI_DECODE_ERROR": "前端文件不是有效的 UTF-8 编码，无法解析"
+    "UI_DECODE_ERROR": "前端文件不是有效的 UTF-8 编码，无法解析",
+    "SEC_GHA_UNPINNED_ACTION": "GitHub Actions 外部 uses: 必须固定到 40 位完整 Commit SHA（或镜像 @sha256: 摘要），禁止使用可变 tag 或分支",
+    "SEC_GHA_PR_TARGET_CHECKOUT": "pull_request_target 工作流严禁检出不受信任的 PR head 分支代码",
+    "SEC_GHA_SCRIPT_INJECTION": "禁止在 GitHub Actions run: 中直接插值 ${{ github.event.* }} / inputs.*，请通过 env: 绑定并加双引号",
+    "SEC_GHA_UNSAFE_ENV_WRITE": "禁止向 $GITHUB_ENV / $GITHUB_PATH 非引号或直接插值追加内容，请使用随机分隔符 heredoc",
+    "SEC_GHA_BROAD_PERMISSIONS": "工作流缺少显式最小 permissions: 声明或使用了 permissions: write-all",
+    "SEC_GHA_EXFIL_OR_PIPE_SH": "禁止 curl/wget 管道直接执行脚本或向裸 IP/未知端点外传凭据",
+    "SEC_SUP_NPM_UNSAFE_INSTALL": "CI 中 npm install/ci 必须加 --ignore-scripts，且 package.json 生命周期钩子不得包含下载/Shell 载荷",
+    "SEC_SUP_PY_INDEX_OR_PTH": "禁止使用 pip --extra-index-url（依赖混淆风险）、可执行 .pth 文件或可疑 setup.py cmdclass 钩子",
+    "SEC_MCP_UNPINNED_OR_PLAINTEXT_SECRET": "MCP 配置中禁止未固定版本的 npx/uvx 或明文硬编码密钥/Token",
+    "SEC_MCP_UNSAFE_BIND_OR_OPEN": "MCP/服务端禁止无鉴权绑定 0.0.0.0 或直接用 webbrowser.open 打开未校验的外部 URL",
+    "SEC_AI_AUTONOMOUS_CONFIG_WRITE": "禁止 Agent 工具自动写入 .vscode/.cursor/.claude/.github/workflows 或开启 autoApprove: true",
+    "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED": "出站 HTTP 请求存在 SSRF 风险：须禁用自动重定向（allow_redirects=False）并校验解析后的目标 IP",
+    "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT": "路径包含校验须使用 resolve().is_relative_to() 或带分隔符边界，禁止无 filter/成员校验调用 extractall()",
+    "SEC_APP_UNSAFE_DESER_OR_EVAL": "禁止对不可信输入调用 pickle/marshal/非 SafeLoader yaml.load/动态 eval/exec/new Function",
+    "SEC_APP_INJECTION_SQL_OR_CMD": "禁止 SQL 字符串拼接/f-string 注入或 subprocess(shell=True)/os.system/child_process.exec 动态执行",
+    "SEC_APP_CRYPTO_JWT_CORS": "禁止在密钥上下文使用非 CSPRNG random、用 == 比较签名、关闭 JWT 验签/允许 alg=none 或配置 CORS * + credentials",
+    "SEC_DECODE_ERROR": "安全扫描目标文件不是有效的 UTF-8 编码，无法解析"
   }
 }

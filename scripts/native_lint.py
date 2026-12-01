@@ -20,31 +20,53 @@ class ToolCheck:
     detail: str
 
 
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build", "target"}
+
+
 def _default_which(binary: str) -> str | None:
     return shutil.which(binary)
 
 
 def _default_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd,
-        cwd=cwd,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    exe = shutil.which(cmd[0]) or cmd[0]
+    try:
+        return subprocess.run(
+            [exe, *cmd[1:]],
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+
+
+def _has_marker(target: Path, pattern: str) -> bool:
+    if (target / pattern).is_file():
+        return True
+    for p in target.rglob(pattern):
+        if p.is_file() and not (set(p.relative_to(target).parts[:-1]) & SKIP_DIRS):
+            return True
+    return False
 
 
 def detect_ecosystems(target: Path) -> list[tuple[str, str, list[str]]]:
     detected: list[tuple[str, str, list[str]]] = []
-    if (target / "pyproject.toml").is_file() or any(target.glob("*.py")):
+    if _has_marker(target, "pyproject.toml") or _has_marker(target, "*.py"):
         detected.append(("python", "ruff", ["ruff", "check", "--output-format", "concise", "."]))
-    if (target / "tsconfig.json").is_file():
-        detected.append(("typescript", "npx", ["npx", "--no-install", "tsc", "--noEmit"]))
-    if (target / "go.mod").is_file():
+    if _has_marker(target, "tsconfig.json"):
+        local_tsc = target / "node_modules" / ".bin" / (
+            "tsc.cmd" if sys.platform == "win32" else "tsc"
+        )
+        if local_tsc.is_file():
+            detected.append(("typescript", str(local_tsc), [str(local_tsc), "--noEmit"]))
+        else:
+            detected.append(("typescript", "tsc", ["tsc", "--noEmit"]))
+    if _has_marker(target, "go.mod"):
         detected.append(("go", "go", ["go", "vet", "./..."]))
-    if (target / "Cargo.toml").is_file():
+    if _has_marker(target, "Cargo.toml"):
         detected.append(("rust", "cargo", ["cargo", "clippy", "--message-format=short"]))
     return detected
 
@@ -93,6 +115,17 @@ def run_native_lint(
         proc = runner_fn(cmd, target)
         if proc.returncode == 0:
             checks.append(ToolCheck(eco, cmd, "PASS", 0, "clean"))
+        elif proc.returncode == 127:
+            any_skipped = True
+            checks.append(
+                ToolCheck(
+                    eco,
+                    cmd,
+                    "SKIPPED_MISSING_RUNTIME",
+                    127,
+                    (proc.stderr or "").strip() or f"Binary '{binary}' unavailable",
+                )
+            )
         else:
             any_fail = True
             snippet = (proc.stdout or proc.stderr or "").strip().splitlines()[:5]
@@ -181,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - {chk['ecosystem']}: {chk['status']} ({chk['detail']})")
         if rep["status"] == "ERROR":
             return 2
-        if rep["status"] == "SKIPPED_MISSING_RUNTIME":
+        if rep["status"] in {"SKIPPED_MISSING_RUNTIME", "UNKNOWN"}:
             return 3 if args.require_runtime else 0
         if rep["status"] == "FAIL":
             return 1

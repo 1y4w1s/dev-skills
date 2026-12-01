@@ -131,7 +131,7 @@
     },
     {
       "query": "audit deep crypto AppSec key rotation",
-      "expected": "planned:security",
+      "expected": "security",
       "not_expected": [
         "ux-design",
         "frontend"
@@ -172,12 +172,20 @@
     },
     {
       "query": "implement API key rotation and deep crypto AppSec policy",
-      "expected": "planned:security",
+      "expected": "security",
       "not_expected": [
         "backend",
         "ux-design"
       ],
-      "note": "adversarial planned-domain refusal despite API keyword"
+      "note": "security owns deep crypto AppSec key rotation"
+    },
+    {
+      "query": "harden GitHub Actions SHA pin, MCP secrets, SSRF, and run sec_gate.py",
+      "expected": "security",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
     }
   ]
 }

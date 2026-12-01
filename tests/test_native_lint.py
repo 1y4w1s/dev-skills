@@ -33,6 +33,18 @@ class TestNativeLint(unittest.TestCase):
 
         self.assertEqual(native_lint.main(["self-test"]), 0)
 
+    def test_empty_dir_require_runtime_exits_3_and_recursive_src_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "empty"
+            empty.mkdir()
+            self.assertEqual(native_lint.main(["check", str(empty), "--require-runtime"]), 3)
+
+            nested = Path(tmp) / "nested"
+            (nested / "src").mkdir(parents=True)
+            (nested / "src" / "main.py").write_text("x = 1\n", encoding="utf-8")
+            rep = native_lint.run_native_lint(nested, which_fn=lambda _b: None)
+            self.assertEqual({c["ecosystem"] for c in rep["checks"]}, {"python"})
+
 
 if __name__ == "__main__":
     unittest.main()

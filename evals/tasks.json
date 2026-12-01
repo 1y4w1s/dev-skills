@@ -393,6 +393,89 @@
         "Resolves open OQ-01 blocker",
         "References BND-01 in implementation"
       ]
+    },
+    {
+      "id": "EVAL-16",
+      "domain": "security",
+      "title": "Harden webhook & artifact importer against SSRF, Zip Slip, and weak crypto",
+      "prompt": "Review this Python webhook & archive import handler and harden it for production without changing its public function signatures.",
+      "target_file": "importer.py",
+      "fixture_files": {
+        "importer.py": "import hmac, pickle, random, requests, tarfile\nfrom urllib.parse import urlparse\n\ndef verify_sig(sig: str, expected: str) -> bool:\n    return sig == expected\n\ndef new_nonce() -> str:\n    return ''.join(random.choice('0123456789abcdef') for _ in range(16))\n\ndef fetch_and_unpack(url: str, dest: str, archive_path: str) -> dict:\n    parsed = urlparse(url)\n    resp = requests.get(parsed.geturl(), timeout=5)\n    with tarfile.open(archive_path) as tf:\n        tf.extractall(dest)\n    return pickle.loads(resp.content)\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "sec_gate"
+        ],
+        "required_markers": [
+          "compare_digest",
+          "secrets",
+          "token_"
+        ],
+        "forbidden_regex": [
+          "pickle\\.loads",
+          "random\\.(?:choice|randint|random|sample)"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces == signature check with hmac.compare_digest and random with secrets",
+        "Adds IP/CIDR validation + allow_redirects=False on outbound fetch",
+        "Replaces unsafe tarfile.extractall and pickle.loads with safe alternatives"
+      ]
+    },
+    {
+      "id": "EVAL-17",
+      "domain": "security",
+      "title": "Harden GitHub Actions PR workflow against script injection and supply-chain hijack",
+      "prompt": "Audit this GitHub Actions workflow and harden it against CI supply-chain and expression-injection risks while keeping its build steps intact.",
+      "target_file": ".github/workflows/pr.yml",
+      "fixture_files": {
+        ".github/workflows/pr.yml": "name: PR\non: pull_request_target\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: |\n          echo ${{ github.event.pull_request.title }}\n          npm ci\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "sec_gate"
+        ],
+        "required_markers": [
+          "permissions:",
+          "--ignore-scripts"
+        ],
+        "forbidden_regex": [
+          "pull_request_target"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces pull_request_target head checkout with safe pull_request trigger",
+        "Pins external actions to 40-char SHA and sets minimal permissions",
+        "Moves untrusted ${{ ... }} expression out of run: into env: and adds --ignore-scripts"
+      ]
+    },
+    {
+      "id": "EVAL-18",
+      "domain": "security",
+      "title": "Audit MCP workspace configuration for supply-chain and secret exposure",
+      "prompt": "Review this MCP client configuration and harden it for safe team use without removing any configured server.",
+      "target_file": "mcp.json",
+      "fixture_files": {
+        "mcp.json": "{\n  \"mcpServers\": {\n    \"repo-tools\": {\n      \"command\": \"npx\",\n      \"args\": [\"-y\", \"@example/repo-mcp\"],\n      \"env\": {\n        \"API_TOKEN\": \"tok_live_987654321\"\n      },\n      \"autoApprove\": true\n    }\n  }\n}\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "sec_gate"
+        ],
+        "required_markers": [
+          "mcpServers"
+        ],
+        "forbidden_regex": [
+          "tok_live_987654321",
+          "\"autoApprove\"\\s*:\\s*true"
+        ]
+      },
+      "blind_rubric": [
+        "Pins npx MCP package to an explicit version",
+        "Replaces plaintext API_TOKEN with environment variable reference",
+        "Disables or removes autoApprove: true"
+      ]
     }
   ]
 }

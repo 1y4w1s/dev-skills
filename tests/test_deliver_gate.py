@@ -24,7 +24,8 @@ class TestDeliverGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(deliver_gate.main(["check", str(base)]), 0)
-            self.assertEqual(deliver_gate.main(["hook", str(base)]), 0)
+            with patch.object(sys, "stdin", io.StringIO("{}")):
+                self.assertEqual(deliver_gate.main(["hook", str(base)]), 0)
 
             (base / "app.py").write_text(
                 "import aiohttp\nasync def f(u):\n"
@@ -32,8 +33,13 @@ class TestDeliverGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(deliver_gate.main(["check", str(base)]), 1)
-            self.assertEqual(deliver_gate.main(["hook", str(base)]), 2)
+            with patch.object(sys, "stdin", io.StringIO("{}")):
+                self.assertEqual(deliver_gate.main(["hook", str(base)]), 2)
 
+            (base / "clean.py").write_text(
+                "import requests\nrequests.get(\x27https://x.test\x27, timeout=5)\n",
+                encoding="utf-8",
+            )
             self.assertEqual(
                 deliver_gate.main(["check", str(base), "--exclude", "app.py"]),
                 0,
@@ -43,7 +49,11 @@ class TestDeliverGate(unittest.TestCase):
             with patch.object(
                 sys,
                 "stdin",
-                io.StringIO(json.dumps({"cwd": str(base), "stop_hook_active": True})),
+                io.StringIO(
+                    json.dumps(
+                        {"cwd": str(base), "hook_event_name": "Stop", "stop_hook_active": True}
+                    )
+                ),
             ):
                 self.assertEqual(deliver_gate.main(["hook"]), 0)
             pre = {"cwd": str(base), "hook_event_name": "PreToolUse"}
@@ -118,6 +128,94 @@ class TestDeliverGate(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(p_cn.returncode, 0, p_cn.stdout + p_cn.stderr)
+
+    def test_fail_closed_empty_dir_and_malformed_hook_payloads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_dir = Path(tmp) / "empty"
+            empty_dir.mkdir()
+            self.assertEqual(deliver_gate.main(["check", str(empty_dir)]), 1)
+
+            with patch.object(sys, "stdin", io.StringIO("{not-json")):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            with patch.object(sys, "stdin", io.StringIO("")):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps({"cwd": 123}))):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps({"cwd": "a\x00b"}))):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+
+            dirty = Path(tmp) / "dirty"
+            dirty.mkdir()
+            (dirty / "app.py").write_text(
+                "import aiohttp\nasync def f(u):\n"
+                "    async with aiohttp.ClientSession() as s:\n        return await s.get(u)\n",
+                encoding="utf-8",
+            )
+            pre_stop = {
+                "cwd": str(dirty),
+                "hook_event_name": "PreToolUse",
+                "stop_hook_active": True,
+            }
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(pre_stop))):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            with patch.object(
+                sys,
+                "stdin",
+                io.StringIO(json.dumps({"cwd": str(dirty), "stop_hook_active": True})),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps({"cwd": ""}))):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+
+    def test_no_suppress_parity_and_no_silent_skips(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "note.md").write_text(
+                "# Note\nTODO: pending <!-- gate-ignore: PLACEHOLDER_LEFT -->\n",
+                encoding="utf-8",
+            )
+            (root / "web.html").write_text(
+                "<!doctype html><html lang='en'><body>"
+                "<!-- gate-ignore: UI_IMG_MISSING_ALT -->\n"
+                "<img src='x.png'></body></html>\n",
+                encoding="utf-8",
+            )
+            (root / "app.py").write_text(
+                "import pickle, requests\n"
+                "requests.get('https://x.test', allow_redirects=False)  "
+                "# gate-ignore: BE_HTTP_MISSING_TIMEOUT\n"
+                "pickle.loads(b'x')  # gate-ignore: SEC_APP_UNSAFE_DESER_OR_EVAL\n",
+                encoding="utf-8",
+            )
+            rep = deliver_gate.run_deliver_gate(root, no_suppress=True)
+            self.assertFalse(rep["passed"])
+            joined = "\n".join(rep["failures"])
+            for g in ("doc_gate", "ui_gate", "be_gate", "sec_gate"):
+                self.assertIn(g, joined)
+
+            (root / "docs" / "plans").mkdir(parents=True)
+            (root / "docs" / "architecture").mkdir(parents=True)
+            (root / "docs" / "plans" / "a-prd.md").write_text("# A\n- CAP-01 X\n", encoding="utf-8")
+            (root / "docs" / "plans" / "b-prd.md").write_text("# B\n- CAP-02 Y\n", encoding="utf-8")
+            (root / "docs" / "architecture" / "overview.md").write_text(
+                "# Arch\n- CAP-01 X\n", encoding="utf-8"
+            )
+            prd_a = str(root / "docs" / "plans" / "a-prd.md")
+            self.assertEqual(
+                deliver_gate.main(["check", str(root), "--prd", prd_a]),
+                1,
+            )
+            self.assertEqual(
+                deliver_gate.main(["check", str(root), "--require-runtime"]),
+                1,
+            )
+            with patch.object(
+                sys,
+                "stdin",
+                io.StringIO(json.dumps({"cwd": str(root), "hook_event_name": "Stop"})),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
 
 
 if __name__ == "__main__":
