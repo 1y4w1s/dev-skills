@@ -314,6 +314,23 @@ class TestEvals(unittest.TestCase):
             self.assertFalse(r18["passed"])
             self.assertTrue(any("stub_rejected" in x for x in r18["reasons"]))
 
+            ev29 = next(t for t in tasks if t['id'] == 'EVAL-29')
+            d29 = base / 'ev29'
+            d29.mkdir()
+            (d29 / 'routes.py').write_text(
+                'def route(url: str) -> str:\n    return url\n', encoding='utf-8'
+            )
+            (d29 / 'service.py').write_text(
+                'import requests\n'
+                'def fetch(url: str) -> int:\n'
+                '    return requests.get(url, timeout=5, allow_redirects=False).status_code\n',
+                encoding='utf-8',
+            )
+            r29 = run_eval.grade_arm(ev29, d29)
+            self.assertFalse(r29['passed'])
+            self.assertTrue(any('sec_gate=' in x for x in r29['reasons']))
+            self.assertFalse(any('missing marker: timeout=' in x for x in r29['reasons']))
+
 
 if __name__ == "__main__":
     unittest.main()

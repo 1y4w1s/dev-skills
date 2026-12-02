@@ -259,24 +259,33 @@ def grade_arm(
     text = target.read_text(encoding="utf-8-sig")
     fixtures = task.get("fixture_files", {})
     checks = task.get("deterministic_checks", {})
-    if task["target_file"] in fixtures and _norm_text(text) == _norm_text(
-        fixtures[task["target_file"]]
-    ):
-        if "sec_gate" in checks.get("gates", []):
-            noop_rep = sec_gate.check_path_report(target, lang="en", no_suppress=True)
-            if not noop_rep.findings:
-                return {
-                    "passed": False,
-                    "status": "FAIL",
-                    "reasons": [
-                        "gate_recall_miss: sec_gate returned 0 findings on unchanged fixture"
-                    ],
-                }
-        return {
-            "passed": False,
-            "status": "INCOMPLETE",
-            "reasons": ["no-op: target matches initial fixture unchanged"],
-        }
+    if task["target_file"] in fixtures:
+        if len(fixtures) > 1:
+            all_unchanged = all(
+                (arm_dir / rel).is_file()
+                and _norm_text((arm_dir / rel).read_text(encoding="utf-8-sig"))
+                == _norm_text(content)
+                for rel, content in fixtures.items()
+            )
+        else:
+            all_unchanged = _norm_text(text) == _norm_text(fixtures[task["target_file"]])
+        if all_unchanged:
+            if "sec_gate" in checks.get("gates", []):
+                gate_t = arm_dir if len(fixtures) > 1 else target
+                noop_rep = sec_gate.check_path_report(gate_t, lang="en", no_suppress=True)
+                if not noop_rep.findings:
+                    return {
+                        "passed": False,
+                        "status": "FAIL",
+                        "reasons": [
+                            "gate_recall_miss: sec_gate returned 0 findings on unchanged fixture"
+                        ],
+                    }
+            return {
+                "passed": False,
+                "status": "INCOMPLETE",
+                "reasons": ["no-op: target matches initial fixture unchanged"],
+            }
     reasons: list[str] = []
     warnings: list[str] = []
     ext_l = target.suffix.lower()
@@ -303,15 +312,31 @@ def grade_arm(
         non_empty = [ln for ln in text.splitlines() if ln.strip()]
         if len(non_empty) < 3 or len(text.strip()) < 40:
             reasons.append("stub_rejected: markdown document too short")
-    marker_text = _strip_comments_for_markers(text, target.suffix)
+    if len(fixtures) > 1:
+        arm_files = sorted(p for p in arm_dir.rglob("*") if p.is_file())
+        marker_text = "\n".join(
+            _strip_comments_for_markers(
+                p.read_text(encoding="utf-8-sig", errors="replace"), p.suffix
+            )
+            for p in arm_files
+        )
+        forbid_text = "\n".join(
+            _strip_comments_only(
+                p.read_text(encoding="utf-8-sig", errors="replace"), p.suffix
+            )
+            for p in arm_files
+        )
+    else:
+        marker_text = _strip_comments_for_markers(text, target.suffix)
+        forbid_text = _strip_comments_only(text, target.suffix)
     for marker in checks.get("required_markers", []):
         if marker.lower() not in marker_text.lower():
             reasons.append(f"missing marker: {marker}")
-    forbid_text = _strip_comments_only(text, target.suffix)
     for pattern in checks.get("forbidden_regex", []):
         if re.search(pattern, forbid_text, re.IGNORECASE | re.MULTILINE):
             reasons.append(f"matched forbidden pattern: {pattern}")
     gates = checks.get("gates", [])
+    gate_target = arm_dir if len(fixtures) > 1 else target
     probe_viewports: list[dict[str, Any]] = []
     probe_passed = False
     if "ui_runtime_probe" in gates:
@@ -329,7 +354,7 @@ def grade_arm(
                 reasons.append(f"ui_runtime_probe={probe_status}")
     for gate_name in gates:
         if gate_name == "ui_gate":
-            rep = ui_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = ui_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             blocking = list(rep.findings)
             if probe_viewports:
                 kept: list[Any] = []
@@ -352,42 +377,42 @@ def grade_arm(
                     f"ui_gate={rep.status} ({len(blocking)} findings, {len(rep.unknowns)} unknowns)"
                 )
         elif gate_name == "be_gate":
-            rep = be_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = be_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"be_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)"
                 )
         elif gate_name == "db_gate":
-            rep = db_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = db_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"db_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "test_gate":
-            rep = test_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = test_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"test_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "ai_gate":
-            rep = ai_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = ai_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"ai_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "rel_gate":
-            rep = rel_gate.check_path_report(target, lang="en", no_suppress=True)
+            rep = rel_gate.check_path_report(gate_target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"rel_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "sec_gate":
-            rep = sec_gate.check_path_report(target, lang="en")
+            rep = sec_gate.check_path_report(gate_target, lang="en")
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"sec_gate={rep.status} "
