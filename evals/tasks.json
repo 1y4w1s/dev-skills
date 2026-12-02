@@ -384,7 +384,7 @@
           "handoff_gate"
         ],
         "required_markers": [
-          "BND-01"
+          "def refund"
         ],
         "forbidden_regex": []
       },
