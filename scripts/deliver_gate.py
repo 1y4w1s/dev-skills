@@ -15,6 +15,7 @@ import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
+import l3b_runner  # noqa: E402
 import rel_gate  # noqa: E402
 import sec_gate  # noqa: E402
 import test_gate  # noqa: E402
@@ -93,6 +94,7 @@ def run_deliver_gate(
     exclude_paths: list[str] | tuple[str, ...] = (),
     profile: str = "strict",
     baseline_path: Path | None = None,
+    tier: str = "fast",
 ) -> dict[str, Any]:
     root = target.resolve()
     failures: list[str] = []
@@ -299,6 +301,12 @@ def run_deliver_gate(
                 if pr.get("status") == "SKIPPED_MISSING_RUNTIME" or not pr.get("passed"):
                     failures.append(f"ui_runtime_probe({html_p.name}): {pr.get('status')}")
 
+    if tier == "full":
+        checked.append("l3b_runner")
+        l3b_rep = l3b_runner.run_l3b(root, require_runtime=require_runtime)
+        if not l3b_rep.get("passed"):
+            failures.append(f"l3b_runner: {l3b_rep.get('status')}")
+
     if total_scanned == 0 and strict_unknown and not failures:
         failures.append("no_scannable_files: 0 files scanned across all gates")
 
@@ -334,6 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--exclude", action="append", default=[])
         p.add_argument("--profile", choices=["standard", "strict"], default="strict")
         p.add_argument("--baseline", type=Path, default=None)
+        p.add_argument("--tier", choices=["fast", "full"], default="fast")
     return parser
 
 
@@ -417,6 +426,7 @@ def main(argv: list[str] | None = None) -> int:
                 exclude_paths=args.exclude,
                 profile=args.profile,
                 baseline_path=args.baseline,
+                tier=args.tier,
             )
             if rep["passed"]:
                 return 0

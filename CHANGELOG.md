@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Tier 1 `scripts/l3b_runner.py` & `deliver_gate.py --tier {fast,full}`**: Pluggable L3b adapters (`semgrep`, `squawk`, `zizmor`, `actionlint`, `hadolint` with explicit `SKIPPED_MISSING_RUNTIME` / exit `3` under `--require-runtime`) plus zero-dep SQLite migration upgrade replay and `/readyz` HTTP fault-injection probes (`tests/test_l3b_runner.py`).
 - **Domain `#10` DevOps & Release (`release`)** (`skills/release/SKILL.md` + 4 deep-water references covering SemVer 2.0.0, Keep a Changelog, SLSA v1.2/Sigstore provenance, Argo Rollouts canarying, OpenFeature flags, honest `/healthz` vs `/readyz` probes, cross-OS CI matrix parity, and `L3C-REL-01..06`).
 - `scripts/rel_gate.py` zero-dependency DevOps & release static gate with 8 bilingual rules (`locales/{en,zh-CN}.json` total 81 declared rules), `deliver_gate.py` integration, `tests/test_rel_gate.py`, 27-case table-driven routing suite in `tests/routing_cases.json`, and `EVAL-25`..`EVAL-26` (26 eval tasks across 11 active domains).
 - **Domain `#7` AI / RAG Engineering (`ai`)** (`skills/ai/SKILL.md` + 4 deep-water references covering skip-RAG thresholds, hybrid search & contextual retrieval, pre-retrieval ACL filtering, blue-green embedding versioning, compaction safety, bounded loops, RAGAS/DeepEval CI gates, and `L3C-AI-01..06`).

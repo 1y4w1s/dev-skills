@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common  # noqa: E402
+
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
+PG_ONLY_RE = re.compile(
+    r"\b(?:CONCURRENTLY|LOCK_TIMEOUT|JSONB|SERIAL|BIGSERIAL|PARTITION\s+OF|DO\s+\$\$)\b", re.I
+)
+
+
+@dataclass(frozen=True)
+class EngineResult:
+    engine: str
+    domain: str
+    status: str
+    exit_code: int | None
+    detail: str
+
+
+def _default_which(binary: str) -> str | None:
+    if sys.platform == "win32":
+        for ext in (".exe", ".cmd"):
+            found = shutil.which(binary + ext)
+            if found:
+                return found
+    return shutil.which(binary)
+
+
+def _default_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    exe = _default_which(cmd[0]) or cmd[0]
+    try:
+        return subprocess.run(
+            [exe, *cmd[1:]],
+            cwd=cwd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            timeout=90,
+            check=False,
+        )
+    except OSError as exc:
+        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout after 90s")
+
+
+def _collect_targets(target: Path) -> dict[str, list[Path]]:
+    files = (
+        [target]
+        if target.is_file()
+        else [f for f in gate_common.walk_files_pruned(target, SKIP_DIRS) if f.is_file()]
+    )
+    sql_files = [f for f in files if f.suffix.lower() == ".sql"]
+    dockerfiles = [
+        f
+        for f in files
+        if f.name.lower() == "dockerfile"
+        or f.name.lower().startswith("dockerfile.")
+        or f.name.lower().endswith(".dockerfile")
+    ]
+    workflows = [
+        f
+        for f in files
+        if "/.github/workflows/" in ("/" + f.as_posix().lower())
+        and f.suffix.lower() in {".yml", ".yaml"}
+    ]
+    code_files = [
+        f for f in files if f.suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".go"}
+    ]
+    return {"sql": sql_files, "docker": dockerfiles, "workflows": workflows, "code": code_files}
+
+
+def probe_sqlite_migrations(target: Path) -> EngineResult:
+    mig_dir = target / "migrations" if target.is_dir() else target.parent
+    sqls = sorted(mig_dir.glob("*.sql")) if mig_dir.is_dir() else []
+    if not sqls:
+        return EngineResult(
+            "sqlite_migration_replay", "storage", "NOT_APPLICABLE", 0, "no migrations/*.sql found"
+        )
+    for sp in sqls:
+        raw = sp.read_text(encoding="utf-8-sig", errors="replace")
+        if PG_ONLY_RE.search(raw):
+            return EngineResult(
+                "sqlite_migration_replay",
+                "storage",
+                "SKIPPED_POSTGRES_DIALECT",
+                None,
+                f"postgres-specific SQL in {sp.name}",
+            )
+    conn = sqlite3.connect(":memory:")
+    try:
+        for sp in sqls:
+            conn.executescript(sp.read_text(encoding="utf-8-sig"))
+        chk = conn.execute("PRAGMA integrity_check").fetchone()
+        if not chk or chk[0] != "ok":
+            return EngineResult(
+                "sqlite_migration_replay", "storage", "FAIL", 1, f"integrity_check={chk}"
+            )
+        return EngineResult(
+            "sqlite_migration_replay",
+            "storage",
+            "PASS",
+            0,
+            f"replayed {len(sqls)} migration(s) cleanly",
+        )
+    except sqlite3.Error as exc:
+        return EngineResult("sqlite_migration_replay", "storage", "FAIL", 1, str(exc)[:160])
+    finally:
+        conn.close()
+
+
+def probe_http_endpoint(url: str, expected_status: int = 200) -> EngineResult:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return EngineResult(
+            "http_probe", "release", "ERROR", 2, "URL must start with http:// or https://"
+        )
+    if parsed.hostname == "169.254.169.254":
+        return EngineResult("http_probe", "release", "ERROR", 2, "metadata IP blocked")
+    path_q = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    conn_cls = (
+        http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    )
+    conn = conn_cls(parsed.hostname, parsed.port, timeout=5)
+    try:
+        conn.request("GET", path_q)
+        resp = conn.getresponse()
+        code = resp.status
+    except (http.client.HTTPException, TimeoutError, OSError) as exc:
+        return EngineResult("http_probe", "release", "FAIL", 1, str(exc)[:140])
+    finally:
+        conn.close()
+    ok = code == expected_status
+    return EngineResult(
+        "http_probe",
+        "release",
+        "PASS" if ok else "FAIL",
+        0 if ok else 1,
+        f"{url} -> HTTP {code} (expected {expected_status})",
+    )
+
+
+def run_l3b(
+    target: Path,
+    *,
+    require_runtime: bool = False,
+    readyz_url: str | None = None,
+    expect_readyz_status: int = 200,
+    which_fn: Callable[[str], str | None] = _default_which,
+    runner_fn: Callable[[list[str], Path], subprocess.CompletedProcess[str]] = _default_runner,
+) -> dict[str, Any]:
+    root = target.resolve()
+    if not root.exists():
+        return {"status": "ERROR", "passed": False, "results": [], "reason": "target not found"}
+    buckets = _collect_targets(root)
+    specs: list[tuple[str, str, list[str]]] = []
+    if buckets["code"]:
+        specs.append(
+            (
+                "semgrep",
+                "security/backend",
+                ["semgrep", "--config", "auto", "--error", "--quiet", str(root)],
+            )
+        )
+    if buckets["sql"]:
+        specs.append(("squawk", "storage", ["squawk", *[str(p) for p in buckets["sql"]]]))
+    if buckets["workflows"]:
+        wf_dir = str(root / ".github" / "workflows") if root.is_dir() else str(root)
+        specs.append(("zizmor", "security/release", ["zizmor", wf_dir]))
+        specs.append(("actionlint", "release", ["actionlint"]))
+    if buckets["docker"]:
+        specs.append(("hadolint", "release", ["hadolint", *[str(p) for p in buckets["docker"]]]))
+
+    results: list[EngineResult] = []
+    for eng, dom, cmd in specs:
+        if which_fn(eng) is None:
+            results.append(
+                EngineResult(
+                    eng, dom, "SKIPPED_MISSING_RUNTIME", None, f"{eng} binary not found on PATH"
+                )
+            )
+            continue
+        proc = runner_fn(cmd, root if root.is_dir() else root.parent)
+        out = (proc.stdout or proc.stderr or "").strip()[:240]
+        st = "PASS" if proc.returncode == 0 else "FAIL"
+        results.append(EngineResult(eng, dom, st, proc.returncode, out or st))
+
+    mig_res = probe_sqlite_migrations(root)
+    if mig_res.status != "NOT_APPLICABLE":
+        results.append(mig_res)
+    if readyz_url:
+        results.append(probe_http_endpoint(readyz_url, expected_status=expect_readyz_status))
+
+    has_fail = any(r.status in {"FAIL", "ERROR"} for r in results)
+    has_skip = any(r.status == "SKIPPED_MISSING_RUNTIME" for r in results)
+    if has_fail:
+        status, passed = "FAIL", False
+    elif has_skip and require_runtime:
+        status, passed = "SKIPPED_MISSING_RUNTIME", False
+    elif has_skip:
+        status, passed = "PARTIAL_PASS", True
+    else:
+        status, passed = "PASS", True
+    return {"status": status, "passed": passed, "results": [asdict(r) for r in results]}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="l3b_runner", description="Tier 1 L3b pro engine adapters and runtime sandbox probes."
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+    chk = sub.add_parser("check")
+    chk.add_argument("target", type=Path, nargs="?", default=Path("."))
+    chk.add_argument("--require-runtime", action="store_true")
+    chk.add_argument("--readyz-url", default=None)
+    chk.add_argument("--expect-readyz-status", type=int, default=200)
+    chk.add_argument("--format", choices=["text", "json"], default="text")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    rep = run_l3b(
+        args.target,
+        require_runtime=args.require_runtime,
+        readyz_url=args.readyz_url,
+        expect_readyz_status=args.expect_readyz_status,
+    )
+    if args.format == "json":
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"[{rep['status']}] l3b_runner ({len(rep['results'])} check(s))")
+        for r in rep["results"]:
+            print(f"  - {r['engine']} ({r['domain']}): {r['status']} - {r['detail']}")
+    if rep["status"] == "ERROR":
+        return 2
+    if rep["status"] == "SKIPPED_MISSING_RUNTIME":
+        return 3
+    return 0 if rep["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
