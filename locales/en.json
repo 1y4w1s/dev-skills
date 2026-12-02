@@ -71,6 +71,14 @@
     "DB_NOT_NULL_WITHOUT_DEFAULT": "Avoid ALTER TABLE ... ADD COLUMN NOT NULL without DEFAULT or NOT VALID; backfill first",
     "DB_FLOAT_MONEY_COLUMN": "Never use FLOAT/REAL/DOUBLE for monetary or balance columns; use integer minor units or NUMERIC",
     "DB_SELECT_STAR": "Avoid SELECT * in production queries/views; enumerate columns explicitly",
-    "DB_DECODE_ERROR": "SQL file is not valid UTF-8 and could not be decoded"
+    "DB_DECODE_ERROR": "SQL file is not valid UTF-8 and could not be decoded",
+    "TEST_NO_ASSERTION": "Test function has no assertion (assert, expect, pytest.raises, or assert_* helper)",
+    "TEST_TRIVIAL_ASSERT": "Avoid vacuous/tautological assertions (assert True, assert x == x, expect(true).toBe(true))",
+    "TEST_PROCESS_EXIT": "Never call os._exit(), sys.exit(), or process.exit() inside test functions",
+    "TEST_UNREASONED_SKIP": "Skipped/focused/xfail tests require an explicit reason (ban bare skip/only/.only)",
+    "TEST_SLEEP_WAIT": "Avoid time.sleep() / asyncio.sleep() / page.waitForTimeout() in tests; use event/signal sync",
+    "TEST_CONDITIONAL_ASSERT": "Avoid assertions inside except/catch blocks without pytest.raises() or expect.assertions()",
+    "TEST_REAL_ENV_LEAK": "Tests must not touch real HOME (~/) or unmocked external HTTP URLs",
+    "TEST_DECODE_ERROR": "Test file is not valid UTF-8 or has a Python syntax error"
   }
 }

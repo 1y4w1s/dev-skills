@@ -21,6 +21,7 @@ import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
 import sec_gate  # noqa: E402
+import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
 import ui_runtime_probe  # noqa: E402
 
@@ -33,10 +34,12 @@ ACTIVE_DOMAINS = {
     "backend",
     "security",
     "storage",
+    "testing",
     "docs-orchestrator",
 }
 VALID_GATES = {
     "db_gate",
+    "test_gate",
     "ui_gate",
     "be_gate",
     "sec_gate",
@@ -352,6 +355,13 @@ def grade_arm(
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"db_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
+                )
+        elif gate_name == "test_gate":
+            rep = test_gate.check_path_report(target, lang="en", no_suppress=True)
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"test_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "sec_gate":

@@ -123,7 +123,7 @@
     },
     {
       "query": "run fault injection regression gates for unit integration tests",
-      "expected": "planned:testing",
+      "expected": "testing",
       "not_expected": [
         "ux-design",
         "prd"
@@ -190,6 +190,14 @@
     {
       "query": "write Postgres SQL migration with lock_timeout, PITR backup, and db_gate.py",
       "expected": "storage",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "mutation testing Testcontainers contract tests and test_gate.py",
+      "expected": "testing",
       "not_expected": [
         "frontend",
         "ux-design"

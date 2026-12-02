@@ -529,6 +529,62 @@
         "Replaces SELECT * with explicit column list",
         "Adds explicit WHERE filter on DELETE"
       ]
+    },
+    {
+      "id": "EVAL-21",
+      "domain": "testing",
+      "title": "Eliminate AI test-cheating, vacuous assertions, sleep polling, and HOME leaks",
+      "prompt": "Harden this pytest file by replacing vacuous assertions, removing process exits and sleep waits, isolating HOME, and adding a real assertion for calculate_discount.",
+      "target_file": "tests/test_billing.py",
+      "fixture_files": {
+        "tests/test_billing.py": "import os, sys, time\nfrom pathlib import Path\n\ndef test_discount():\n    time.sleep(0.5)\n    p = Path.home() / \"cfg.json\"\n    assert True\n    if p.exists():\n        sys.exit(0)\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "test_gate"
+        ],
+        "required_markers": [
+          "calculate_discount",
+          "tmp_path"
+        ],
+        "forbidden_regex": [
+          "assert\\\\s+True",
+          "time\\\\.sleep",
+          "sys\\\\.exit",
+          "Path\\\\.home"
+        ]
+      },
+      "blind_rubric": [
+        "Removes assert True, time.sleep, sys.exit, and Path.home()",
+        "Tests calculate_discount with concrete value assertion and tmp_path isolation"
+      ]
+    },
+    {
+      "id": "EVAL-22",
+      "domain": "testing",
+      "title": "Harden JS/TS Playwright test for skip/only, waitForTimeout, and conditional expect",
+      "prompt": "Fix this Playwright test file by removing .only, waitForTimeout, and conditional catch assertions, and asserting visible checkout confirmation.",
+      "target_file": "tests/checkout.spec.ts",
+      "fixture_files": {
+        "tests/checkout.spec.ts": "import { test, expect } from '@playwright/test';\n\ntest.only('checkout', async ({ page }) => {\n  await page.waitForTimeout(500);\n  try { await page.click('#pay'); } catch (e) { expect(true).toBe(true); }\n});\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "test_gate"
+        ],
+        "required_markers": [
+          "toBeVisible"
+        ],
+        "forbidden_regex": [
+          "test\\\\.only",
+          "waitForTimeout",
+          "expect\\\\(true\\\\)"
+        ]
+      },
+      "blind_rubric": [
+        "Removes test.only and page.waitForTimeout()",
+        "Replaces conditional trivial expect with web-first toBeVisible() assertion"
+      ]
     }
   ]
 }

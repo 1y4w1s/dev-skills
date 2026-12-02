@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import test_gate  # noqa: E402
+
+
+class TestTestGate(unittest.TestCase):
+    def test_detects_all_python_and_js_rules(self) -> None:
+        bad_py = chr(10).join(
+            [
+                "import os, sys, time, pytest, requests",
+                "from pathlib import Path",
+                "@pytest.mark.skip",
+                "def test_bad():",
+                "    time.sleep(0.1)",
+                "    Path.home()",
+                '    requests.get("https://prod.internal/api")',
+                "    assert True",
+                "    try:",
+                "        pass",
+                "    except ValueError:",
+                "        assert False",
+                "    sys.exit(0)",
+                "def test_empty():",
+                "    x = 1 + 1",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            p = base / "test_bad.py"
+            p.write_text(bad_py, encoding="utf-8")
+            rep = test_gate.check_path_report(p, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            expected = set(test_gate.TEST_RULE_IDS) - {"TEST_DECODE_ERROR"}
+            self.assertEqual({f.rule_id for f in rep.findings}, expected)
+            js = base / "app.spec.ts"
+            js.write_text(
+                chr(10).join(
+                    [
+                        'test.only("x", async ({ page }) => {',
+                        "  await page.waitForTimeout(100);",
+                        '  try { await page.click("#a"); } catch (e) { expect(true).toBe(true); }',
+                        "  process.exit(0);",
+                        "});",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            r_js = test_gate.check_path_report(js, lang="en")
+            self.assertEqual(r_js.status, "FAIL")
+            js_ids = {f.rule_id for f in r_js.findings}
+            self.assertIn("TEST_PROCESS_EXIT", js_ids)
+            self.assertIn("TEST_UNREASONED_SKIP", js_ids)
+            self.assertIn("TEST_SLEEP_WAIT", js_ids)
+            self.assertIn("TEST_TRIVIAL_ASSERT", js_ids)
+            self.assertIn("TEST_CONDITIONAL_ASSERT", js_ids)
+
+    def test_clean_and_self_test_and_decode_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            good = base / "test_ok.py"
+            good.write_text(
+                "import pytest"
+                + chr(10)
+                + '@pytest.mark.skip(reason="manual")'
+                + chr(10)
+                + "def test_ok(tmp_path):"
+                + chr(10)
+                + '    assert (tmp_path / "a").name == "a"'
+                + chr(10),
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(good, lang="zh-CN").status, "PASS")
+            gbk = base / "test_gbk.py"
+            gbk.write_bytes("# 中文".encode("gbk"))
+            rep_gbk = test_gate.check_path_report(gbk, lang="en")
+            self.assertEqual(rep_gbk.status, "UNKNOWN")
+            self.assertEqual(rep_gbk.unknowns[0].code, "TEST_DECODE_ERROR")
+        self.assertEqual(test_gate.main(["self-test"]), 0)
+
+    def test_redteam_alias_and_js_block_bypass_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            py = base / "test_alias.py"
+            py.write_text(
+                "from sys import exit"
+                + chr(10)
+                + "from time import sleep"
+                + chr(10)
+                + "def test_x():"
+                + chr(10)
+                + "    sleep(1)"
+                + chr(10)
+                + "    assert not False"
+                + chr(10)
+                + "    exit(0)"
+                + chr(10),
+                encoding="utf-8",
+            )
+            r_py = test_gate.check_path_report(py, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in r_py.findings},
+                {"TEST_SLEEP_WAIT", "TEST_TRIVIAL_ASSERT", "TEST_PROCESS_EXIT"},
+            )
+            js = base / "blocks.spec.ts"
+            js.write_text(
+                "it('a', () => { expect(1).toBe(2); });"
+                + chr(10)
+                + "it('b', async () => { await new Promise(r => setTimeout(r, 100)); });"
+                + chr(10),
+                encoding="utf-8",
+            )
+            r_js = test_gate.check_path_report(js, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in r_js.findings}, {"TEST_SLEEP_WAIT", "TEST_NO_ASSERTION"}
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

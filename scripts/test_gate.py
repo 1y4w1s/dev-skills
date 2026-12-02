@@ -1,0 +1,641 @@
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import gate_common
+
+TEST_RULE_IDS = (
+    "TEST_NO_ASSERTION",
+    "TEST_TRIVIAL_ASSERT",
+    "TEST_PROCESS_EXIT",
+    "TEST_UNREASONED_SKIP",
+    "TEST_SLEEP_WAIT",
+    "TEST_CONDITIONAL_ASSERT",
+    "TEST_REAL_ENV_LEAK",
+    "TEST_DECODE_ERROR",
+)
+
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    "dist",
+    "build",
+}
+
+JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.[jt]sx?$", re.I)
+PY_TEST_RE = re.compile(r"^(?:test_.*|.*_test)\.py$", re.I)
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class UnknownItem:
+    code: str
+    file: str
+    line: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class GateReport:
+    status: str
+    passed: bool | None
+    scanned_files: int
+    findings: list[Finding]
+    unknowns: list[UnknownItem]
+    warnings: list[Finding] = field(default_factory=list)
+
+
+def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / "locales")
+    target = base / f"{lang}.json"
+    if not target.is_file():
+        avail = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
+        raise FileNotFoundError(f"Locale {lang!r} not found in {base}. Available: {avail}")
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def _is_test_file(path: Path) -> bool:
+    name = path.name
+    if PY_TEST_RE.match(name) or name == "conftest.py":
+        return True
+    if JS_TEST_RE.match(name):
+        return True
+    return False
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _call_name(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return ""
+
+
+def _has_reason_arg(call: ast.Call, mark_name: str) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "reason" and isinstance(kw.value, ast.Constant):
+            if isinstance(kw.value.value, str) and kw.value.value.strip():
+                return True
+    if mark_name != "skipif" and call.args:
+        a0 = call.args[0]
+        if isinstance(a0, ast.Constant) and isinstance(a0.value, str) and a0.value.strip():
+            return True
+    return False
+
+
+def _is_assertion_call(name: str) -> bool:
+    tail = name.split(".")[-1]
+    if name in {"pytest.raises", "pytest.warns", "pytest.fail"}:
+        return True
+    if name.startswith("self.assert") or name == "self.fail":
+        return True
+    return tail.startswith(("assert_", "_assert", "verify_", "check_"))
+
+
+def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    raw = path.read_text(encoding="utf-8-sig")
+    try:
+        tree = ast.parse(raw, filename=rel_str)
+    except SyntaxError as exc:
+        return [
+            Finding(
+                "TEST_DECODE_ERROR",
+                "error",
+                rel_str,
+                exc.lineno or 1,
+                msgs["TEST_DECODE_ERROR"],
+                str(exc)[:100],
+            )
+        ]
+    findings: list[Finding] = []
+    aliases: dict[str, str] = {}
+    for top in ast.walk(tree):
+        if isinstance(top, ast.Import):
+            for al in top.names:
+                aliases[al.asname or al.name] = al.name
+        elif isinstance(top, ast.ImportFrom) and top.module:
+            for al in top.names:
+                aliases[al.asname or al.name] = f"{top.module}.{al.name}"
+    has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                if isinstance(dec, ast.Attribute) and dec.attr in {"skip", "xfail"}:
+                    findings.append(
+                        Finding(
+                            "TEST_UNREASONED_SKIP",
+                            "error",
+                            rel_str,
+                            dec.lineno,
+                            msgs["TEST_UNREASONED_SKIP"],
+                            f"@{dec.attr} without reason",
+                        )
+                    )
+                elif isinstance(dec, ast.Call):
+                    dname = _call_name(dec.func)
+                    last = dname.split(".")[-1]
+                    if last in {"skip", "skipif", "xfail"} and (
+                        "mark." in dname or "unittest." in dname
+                    ):
+                        if not _has_reason_arg(dec, last):
+                            findings.append(
+                                Finding(
+                                    "TEST_UNREASONED_SKIP",
+                                    "error",
+                                    rel_str,
+                                    dec.lineno,
+                                    msgs["TEST_UNREASONED_SKIP"],
+                                    f"@{dname} without reason",
+                                )
+                            )
+            is_test_fn = node.name.startswith("test_")
+            has_assert = False
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Assert):
+                    has_assert = True
+                    if (isinstance(sub.test, ast.Constant) and bool(sub.test.value)) or (
+                        isinstance(sub.test, ast.UnaryOp)
+                        and isinstance(sub.test.op, ast.Not)
+                        and isinstance(sub.test.operand, ast.Constant)
+                        and not bool(sub.test.operand.value)
+                    ):
+                        findings.append(
+                            Finding(
+                                "TEST_TRIVIAL_ASSERT",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                msgs["TEST_TRIVIAL_ASSERT"],
+                                "assert constant truthy literal",
+                            )
+                        )
+                    elif (
+                        isinstance(sub.test, ast.Compare)
+                        and len(sub.test.ops) == 1
+                        and isinstance(sub.test.ops[0], (ast.Eq, ast.Is))
+                    ):
+                        if ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0]):
+                            findings.append(
+                                Finding(
+                                    "TEST_TRIVIAL_ASSERT",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_TRIVIAL_ASSERT"],
+                                    "tautological self-comparison",
+                                )
+                            )
+                elif isinstance(sub, ast.ExceptHandler):
+                    for h_node in ast.walk(sub):
+                        if isinstance(h_node, ast.Assert) or (
+                            isinstance(h_node, ast.Call)
+                            and _call_name(h_node.func).startswith("self.assert")
+                        ):
+                            findings.append(
+                                Finding(
+                                    "TEST_CONDITIONAL_ASSERT",
+                                    "error",
+                                    rel_str,
+                                    h_node.lineno,
+                                    msgs["TEST_CONDITIONAL_ASSERT"],
+                                    "assertion inside except block",
+                                )
+                            )
+                elif isinstance(sub, ast.Call):
+                    raw_cname = _call_name(sub.func)
+                    head_part, *rest_parts = raw_cname.split(".", 1)
+                    cname = aliases.get(
+                        raw_cname,
+                        aliases.get(head_part, head_part)
+                        + ("." + rest_parts[0] if rest_parts else ""),
+                    )
+                    if _is_assertion_call(cname):
+                        has_assert = True
+                    if (
+                        cname in {"self.assertTrue", "self.assertFalse"}
+                        and len(sub.args) == 1
+                        and isinstance(sub.args[0], ast.Constant)
+                    ):
+                        if (cname.endswith("True") and sub.args[0].value is True) or (
+                            cname.endswith("False") and sub.args[0].value is False
+                        ):
+                            findings.append(
+                                Finding(
+                                    "TEST_TRIVIAL_ASSERT",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_TRIVIAL_ASSERT"],
+                                    f"{cname}({sub.args[0].value})",
+                                )
+                            )
+                    if cname in {"os._exit", "sys.exit"}:
+                        findings.append(
+                            Finding(
+                                "TEST_PROCESS_EXIT",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                msgs["TEST_PROCESS_EXIT"],
+                                cname,
+                            )
+                        )
+                    if cname in {"pytest.skip", "pytest.xfail"} and not _has_reason_arg(
+                        sub, cname.split(".")[-1]
+                    ):
+                        findings.append(
+                            Finding(
+                                "TEST_UNREASONED_SKIP",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                msgs["TEST_UNREASONED_SKIP"],
+                                f"{cname}() without reason",
+                            )
+                        )
+                    if cname in {"time.sleep", "asyncio.sleep"}:
+                        findings.append(
+                            Finding(
+                                "TEST_SLEEP_WAIT",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                msgs["TEST_SLEEP_WAIT"],
+                                cname,
+                            )
+                        )
+                    if cname == "Path.home" or (
+                        cname == "os.path.expanduser"
+                        and sub.args
+                        and isinstance(sub.args[0], ast.Constant)
+                        and isinstance(sub.args[0].value, str)
+                        and sub.args[0].value.startswith("~")
+                    ):
+                        findings.append(
+                            Finding(
+                                "TEST_REAL_ENV_LEAK",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                msgs["TEST_REAL_ENV_LEAK"],
+                                cname,
+                            )
+                        )
+                    if (
+                        not has_mock
+                        and cname.startswith(("requests.", "httpx.", "urllib.request."))
+                        and sub.args
+                        and isinstance(sub.args[0], ast.Constant)
+                        and isinstance(sub.args[0].value, str)
+                    ):
+                        u = sub.args[0].value
+                        if u.startswith(("http://", "https://")) and not re.match(
+                            r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|example\.(?:com|org))\b",
+                            u,
+                            re.I,
+                        ):
+                            findings.append(
+                                Finding(
+                                    "TEST_REAL_ENV_LEAK",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_REAL_ENV_LEAK"],
+                                    u[:60],
+                                )
+                            )
+            if is_test_fn and not has_assert:
+                findings.append(
+                    Finding(
+                        "TEST_NO_ASSERTION",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        msgs["TEST_NO_ASSERTION"],
+                        node.name,
+                    )
+                )
+    return findings
+
+
+def _strip_js_comments(text: str) -> str:
+    out = re.sub(r"/\*[\s\S]*?\*/", lambda m: "\n" * m.group(0).count("\n"), text)
+    return re.sub(r"//[^\n]*", "", out)
+
+
+def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
+    findings: list[Finding] = []
+    for idx, line in enumerate(raw.splitlines(), 1):
+        if re.search(r"\bprocess\.exit\s*\(", line):
+            findings.append(
+                Finding(
+                    "TEST_PROCESS_EXIT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_PROCESS_EXIT"],
+                    "process.exit()",
+                )
+            )
+        if re.search(
+            r"\b(?:it|test|describe)\.(?:skip|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(",
+            line,
+        ):
+            findings.append(
+                Finding(
+                    "TEST_UNREASONED_SKIP",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_UNREASONED_SKIP"],
+                    line.strip()[:60],
+                )
+            )
+        if re.search(r"\bpage\.waitForTimeout\s*\(|new\s+Promise\s*\([^)]*\bsetTimeout\b", line):
+            findings.append(
+                Finding(
+                    "TEST_SLEEP_WAIT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_SLEEP_WAIT"],
+                    "page.waitForTimeout()",
+                )
+            )
+        if re.search(
+            r"expect\s*\(\s*(?:true|1)\s*\)\s*\.\s*(?:toBe|toEqual|toStrictEqual|toBeTruthy)\s*\(\s*(?:true|1)?\s*\)",
+            line,
+        ):
+            findings.append(
+                Finding(
+                    "TEST_TRIVIAL_ASSERT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_TRIVIAL_ASSERT"],
+                    line.strip()[:60],
+                )
+            )
+        if (
+            re.search(r"\bcatch\s*\([^)]*\)\s*\{[^}]*\bexpect\s*\(", line)
+            and "expect.assertions(" not in raw
+        ):
+            findings.append(
+                Finding(
+                    "TEST_CONDITIONAL_ASSERT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_CONDITIONAL_ASSERT"],
+                    "expect inside catch without expect.assertions()",
+                )
+            )
+    for m_it in re.finditer(r"\b(?:it|test)\s*\(", raw):
+        pos = raw.find("{", m_it.end())
+        if pos == -1:
+            continue
+        depth = 0
+        end_pos = pos
+        while end_pos < len(raw):
+            if raw[end_pos] == "{":
+                depth += 1
+            elif raw[end_pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            end_pos += 1
+        body = raw[pos : end_pos + 1]
+        if not re.search(r"\b(?:expect|assert|verify)\w*\s*\(", body):
+            ln = raw[: m_it.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    "TEST_NO_ASSERTION",
+                    "error",
+                    rel_str,
+                    ln,
+                    msgs["TEST_NO_ASSERTION"],
+                    "JS/TS test block has no expect/assert",
+                )
+            )
+    return findings
+
+
+def _norm_rel_prefix(raw: str) -> str:
+    norm = raw.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.strip("/")
+
+
+def _collect_test_files(
+    target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
+) -> list[tuple[Path, Path]]:
+    excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
+    if target.is_file():
+        return [(target, Path(target.name))] if _is_test_file(target) else []
+    files: list[tuple[Path, Path]] = []
+    for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
+        if not p.is_file() or not _is_test_file(p):
+            continue
+        rel = p.relative_to(target)
+        norm = _norm_rel_prefix(rel.as_posix())
+        if any(norm == pref or norm.startswith(pref + "/") for pref in excludes):
+            continue
+        files.append((p, rel))
+    return files
+
+
+def check_path_report(
+    target: Path,
+    lang: str = "zh-CN",
+    locales_dir: Path | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
+    baseline_path: Path | None = None,
+    no_suppress: bool = False,
+) -> GateReport:
+    target = target.resolve()
+    locale = load_locale(lang, locales_dir=locales_dir)
+    messages: dict[str, str] = locale["messages"]
+    if not target.exists():
+        return GateReport(
+            status="ERROR",
+            passed=False,
+            scanned_files=0,
+            findings=[],
+            unknowns=[
+                UnknownItem("TEST_TARGET_NOT_FOUND", target.as_posix(), 0, "target not found")
+            ],
+        )
+    test_files = _collect_test_files(target, exclude_paths=exclude_paths)
+    if not test_files:
+        return GateReport(
+            status="UNKNOWN",
+            passed=None,
+            scanned_files=0,
+            findings=[],
+            unknowns=[
+                UnknownItem("TEST_NO_SCANNED_FILES", target.as_posix(), 0, "no test files found")
+            ],
+        )
+    all_findings: list[Finding] = []
+    all_unknowns: list[UnknownItem] = []
+    for tp, rel in test_files:
+        rel_str = rel.as_posix()
+        try:
+            if tp.suffix.lower() == ".py":
+                all_findings.extend(_scan_py_test(tp, rel_str, messages))
+            else:
+                all_findings.extend(_scan_js_test(tp, rel_str, messages))
+        except (OSError, UnicodeDecodeError) as exc:
+            all_unknowns.append(
+                UnknownItem(
+                    "TEST_DECODE_ERROR",
+                    rel_str,
+                    1,
+                    messages.get("TEST_DECODE_ERROR", str(exc)[:120]),
+                )
+            )
+    all_findings, _ = gate_common.filter_suppressed_findings(
+        all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
+    )
+    if baseline_path is not None:
+        all_findings, _ = gate_common.filter_baseline(
+            all_findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
+        )
+    all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
+    status = "FAIL" if all_findings else ("UNKNOWN" if all_unknowns else "PASS")
+    return GateReport(
+        status=status,
+        passed=(True if status == "PASS" else (None if status == "UNKNOWN" else False)),
+        scanned_files=len(test_files),
+        findings=all_findings,
+        unknowns=all_unknowns,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="test_gate",
+        description="Zero-dependency static quality & anti-cheating gate for tests.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    chk = sub.add_parser(
+        "check", help="Scan test files for anti-cheating, flakiness, and leak invariants."
+    )
+    chk.add_argument("target", nargs="?", default=".", help="File or directory to scan.")
+    chk.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
+    chk.add_argument("--strict-unknown", action="store_true", help="Exit 1 on UNKNOWN.")
+    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--exclude", action="append", default=[], help="Relative prefix to exclude.")
+    chk.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
+    chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON path.")
+    chk.add_argument("--write-baseline", type=Path, default=None, help="Write baseline JSON.")
+    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
+    return parser
+
+
+def run_self_test(lang: str = "zh-CN") -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        bad = base / "test_bad.py"
+        bad.write_text("def test_empty():" + "\n" + "    assert True" + "\n", encoding="utf-8")
+        good = base / "test_good.py"
+        good.write_text("def test_add():" + "\n" + "    assert 1 + 2 == 3" + "\n", encoding="utf-8")
+        ok = (
+            check_path_report(bad, lang=lang).status == "FAIL"
+            and check_path_report(good, lang=lang).status == "PASS"
+        )
+        print("[PASS] test_gate self-test OK" if ok else "[FAIL] test_gate self-test failed")
+        return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = build_parser().parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
+    if args.command == "check":
+        try:
+            report = check_path_report(
+                Path(args.target),
+                lang=args.lang,
+                exclude_paths=args.exclude,
+                baseline_path=args.baseline,
+                no_suppress=args.no_suppress,
+            )
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 2
+        if args.write_baseline is not None:
+            if report.status == "ERROR":
+                for u in report.unknowns:
+                    print(f"[ERROR] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+                return 2
+            if report.status == "UNKNOWN":
+                for u in report.unknowns:
+                    print(f"[UNKNOWN] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+                return 1
+            written = gate_common.write_baseline(
+                args.write_baseline, report.findings, root_id=Path(args.target).resolve().name
+            )
+            print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
+            return 0
+        eff_pass = False if (report.status == "UNKNOWN" and args.strict_unknown) else report.passed
+        payload = {
+            "status": report.status,
+            "passed": eff_pass,
+            "scanned_files": report.scanned_files,
+            "count": len(report.findings),
+            "unknown_count": len(report.unknowns),
+            "findings": [asdict(f) for f in report.findings],
+            "unknowns": [asdict(u) for u in report.unknowns],
+        }
+        if args.format == "json":
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            if report.status == "PASS":
+                print(f"[PASS] test gate clean ({args.lang}, {report.scanned_files} file(s))")
+            else:
+                for f in report.findings:
+                    print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+                for u in report.unknowns:
+                    tag = "ERROR" if report.status == "ERROR" else "UNKNOWN"
+                    print(f"[{tag}] {u.code} {u.file}:{u.line} - {u.detail}")
+                if report.findings:
+                    print(f"Total findings: {len(report.findings)}")
+        if report.status == "ERROR":
+            return 2
+        if report.status == "FAIL" or (report.status == "UNKNOWN" and args.strict_unknown):
+            return 1
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -76,6 +76,14 @@
     "DB_NOT_NULL_WITHOUT_DEFAULT": "禁止对存量表直接 ADD COLUMN ... NOT NULL 且无 DEFAULT，请先加可空列回填或用 NOT VALID",
     "DB_FLOAT_MONEY_COLUMN": "禁止使用 FLOAT/REAL/DOUBLE 存储金额或余额列，请改用整数分或 NUMERIC/DECIMAL",
     "DB_SELECT_STAR": "生产查询与视图禁止使用 SELECT *，请显式枚举所需字段",
-    "DB_DECODE_ERROR": "SQL 文件不是有效的 UTF-8 编码，无法解析"
+    "DB_DECODE_ERROR": "SQL 文件不是有效的 UTF-8 编码，无法解析",
+    "TEST_NO_ASSERTION": "测试函数缺少有效断言（assert、expect、pytest.raises 或 assert_* 辅助函数）",
+    "TEST_TRIVIAL_ASSERT": "禁止空洞/永真断言（assert True、assert x == x、expect(true).toBe(true)）",
+    "TEST_PROCESS_EXIT": "禁止在测试函数内调用 os._exit()、sys.exit() 或 process.exit()",
+    "TEST_UNREASONED_SKIP": "skip/xfail 必须写明原因，且禁止提交 .only 聚焦测试",
+    "TEST_SLEEP_WAIT": "禁止在测试中使用 time.sleep()/asyncio.sleep()/page.waitForTimeout()，请改用信号或自动重试断言",
+    "TEST_CONDITIONAL_ASSERT": "禁止在 except/catch 块内直接断言，请改用 pytest.raises() 或 expect.assertions()",
+    "TEST_REAL_ENV_LEAK": "测试禁止直接读写宿主机真实 HOME（~/）或未 Mock 的外部 HTTP 地址",
+    "TEST_DECODE_ERROR": "测试文件不是有效 UTF-8 或存在 Python 语法错误"
   }
 }

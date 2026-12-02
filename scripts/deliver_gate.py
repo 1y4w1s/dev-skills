@@ -15,6 +15,7 @@ import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
 import sec_gate  # noqa: E402
+import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
 import ui_runtime_probe  # noqa: E402
 
@@ -203,6 +204,29 @@ def run_deliver_gate(
         failures.append(
             f'db_gate: {len(db_rep.findings)} finding(s), {len(db_rep.unknowns)} unknown(s)'
             f'{_fmt_sample(db_rep.findings)}',
+        )
+
+    checked.append("test_gate")
+    test_rep = test_gate.check_path_report(
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
+    )
+    total_scanned += test_rep.scanned_files
+    no_test = (
+        len(test_rep.unknowns) == 1
+        and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
+    )
+    if test_rep.status == "ERROR":
+        failures.append("test_gate: ERROR")
+    elif not no_test and (
+        test_rep.findings or (strict_unknown and test_rep.unknowns)
+    ):
+        failures.append(
+            f"test_gate: {len(test_rep.findings)} finding(s), {len(test_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(test_rep.findings)}"
         )
 
     if prd is None and arch is None:

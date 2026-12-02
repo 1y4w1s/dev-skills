@@ -1,22 +1,23 @@
 ---
 name: router
-description: Master automatic router for dev-skills. Classifies every engineering task by lifecycle domain and file signals, loading only the 1-2 relevant active domain skills so rules stay sharp and never conflict.
+description: Master automatic router for dev-skills. Classifies engineering tasks by domain and signals, loading 1-2 active skills per phase.
 ---
 
 # dev-skills Master Router
 
 ## How Routing Works
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
-2. Load **only** 1–2 `active` domain skills per phase; for end-to-end tasks run sequentially (`prd -> ux-design -> arch -> frontend / backend -> docs`).
-3. Read-only lookups that neither change artifacts nor pass judgment load no domain skill.
-4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains, emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |` (`#7 ai`, `#9 testing`, `#10 release`).
+2. Load only 1–2 `active` skills per phase (sequentially: `prd -> ux-design -> arch -> frontend/backend -> testing -> docs`).
+3. Read-only lookups load no domain skill.
+4. **Planned-Domain Guard**: Never invoke `planned` domains (`#7 ai`, `#10 release`); emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |`.
 5. **Cross-Domain Precedence & Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design; `frontend` owns execution/gates.
    - **Product & Arch (`prd` + `arch`)**: `Data Integrity & Security > Scope & Non-Goals > Architecture`. `prd` owns scope/RBAC/`CAP-xx`/`PRD-xx`; `arch` owns ADRs/C4/single-writer/NFRs/`BND-xx` (escalate via `OQ-xx`).
    - **Backend & Security (`backend` + `security`)**: `Fail-Closed Security > Reliability & Bounds > Subtraction`. Dual-load on API security: `security` owns AppSec/crypto/JWT/CORS/CI/MCP/`sec_gate.py`; `backend` owns RFC 9457, idempotency, locking, handler logic.
+   - **Testing (`testing`)**: `Business Invariants & Anti-Cheating > Real Fidelity > Determinism > Speed` (trace `PRD-xx`/`BND-xx` & upgrade parity).
    - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
 
-## Domain Routing Table (11 Lifecycle Domains — 8 Active, 3 Planned)
+## Domain Routing Table (11 Lifecycle Domains — 9 Active, 2 Planned)
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
@@ -28,7 +29,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 | 6 | Database & Storage (`storage`) | `active` | SQL, Postgres, SQLite, schema, indexes, connection pool, PITR, migrations, `db_gate.py` | `skills/storage/SKILL.md` |
 | 7 | AI / RAG Engineering (`ai`) | `planned` | chunking, retrieval, context budget, tool-call guardrails, evals | — |
 | 8 | Security & AppSec (`security`) | `active` | security, AppSec, OWASP, crypto, key, rotation, JWT, HMAC, CORS, SSRF, path traversal, deserialization, GitHub Actions, SHA pin, supply chain, MCP, prompt injection, `sec_gate.py` | `skills/security/SKILL.md` |
-| 9 | QA & Testing (`testing`) | `planned` | unit/integration tests, fault injection, regression gates | — |
+| 9 | QA & Testing (`testing`) | `active` | unit/integration tests, fault injection, regression gates, mutation testing, Testcontainers, contract tests, `test_gate.py` | `skills/testing/SKILL.md` |
 | 10 | DevOps & Release (`release`) | `planned` | CI/CD, cross-platform builds, SemVer, CHANGELOG, rollback | — |
 | 11 | Docs & Knowledge Ops (`docs`) | `active` | `docs/**`, `README`, `SKILL.md`, doc drift, failure ledger, `doc_gate.py` | See `docs-*` Sub-Routing below |
 
