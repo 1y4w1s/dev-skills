@@ -277,6 +277,22 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue(rep_html["passed"], rep_html)
             self.assertEqual(m_probe.call_count, 1)
 
+    def test_hook_post_tool_use_scopes_to_touched_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "dirty_other.py").write_text(
+                "import pickle" + chr(10) + "pickle.loads(b1)" + chr(10), encoding="utf-8"
+            )
+            (root / "clean_edit.py").write_text("x = 1" + chr(10), encoding="utf-8")
+            ev = {
+                "cwd": str(root),
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(root / "clean_edit.py")},
+            }
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(ev))):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

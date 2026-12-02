@@ -418,6 +418,16 @@ def main(argv: list[str] | None = None) -> int:
                     ):
                         return _emit_hook_block(hook_event, "invalid hook cwd")
                     target = Path(cwd_val)
+                if hook_event in {"PreToolUse", "PostToolUse"}:
+                    ti = payload.get("tool_input")
+                    if isinstance(ti, dict):
+                        fp_val = ti.get("file_path") or ti.get("path")
+                        if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
+                            cand_fp = Path(fp_val)
+                            if not cand_fp.is_absolute():
+                                cand_fp = target / cand_fp
+                            if cand_fp.is_file():
+                                target = cand_fp
             prd = args.prd
             arch = args.arch
             manifest = args.manifest
