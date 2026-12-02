@@ -392,5 +392,65 @@ class TestDeliverGate(unittest.TestCase):
             self.assertIn("test_tax.py", ctx)
 
 
+    def test_pretooluse_bash_guards_and_doom_loop_and_slopsquat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for bad_cmd in (
+                'npx prisma migrate reset --force',
+                'npx drizzle-kit push --force',
+                'terraform destroy -auto-approve',
+                'git commit --no-verify -m wip',
+                'rm -rf "\$1"/*',
+                'cat .env',
+            ):
+                ev = {
+                    'cwd': str(base),
+                    'hook_event_name': 'PreToolUse',
+                    'tool_name': 'Bash',
+                    'tool_input': {'command': bad_cmd},
+                }
+                with patch.object(sys, 'stdin', io.StringIO(json.dumps(ev))):
+                    self.assertEqual(deliver_gate.main(['hook']), 2, bad_cmd)
+
+            safe_ev = {
+                'cwd': str(base),
+                'hook_event_name': 'PreToolUse',
+                'tool_name': 'Bash',
+                'tool_input': {'command': 'pytest -q'},
+            }
+            with patch.object(sys, 'stdin', io.StringIO(json.dumps(safe_ev))):
+                self.assertEqual(deliver_gate.main(['hook']), 0)
+
+            with (
+                patch.dict('os.environ', {'DEV_SKILLS_PKG_CHECK': '1'}),
+                patch.object(deliver_gate, '_registry_package_exists', return_value=False),
+            ):
+                slop_ev = {
+                    'cwd': str(base),
+                    'hook_event_name': 'PreToolUse',
+                    'tool_name': 'Bash',
+                    'tool_input': {'command': 'pip install nonexist-slopsquat-pkg'},
+                }
+                with patch.object(sys, 'stdin', io.StringIO(json.dumps(slop_ev))):
+                    self.assertEqual(deliver_gate.main(['hook']), 2)
+
+            (base / 'clean.py').write_text(
+                'import requests\nrequests.get("https://x.test", timeout=5)\n',
+                encoding='utf-8',
+            )
+            with patch.dict('os.environ', {'DEV_SKILLS_HOOK_STATE_DIR': str(base / 'state')}):
+                post_ev = {
+                    'cwd': str(base),
+                    'session_id': 's-doom',
+                    'hook_event_name': 'PostToolUse',
+                    'tool_name': 'Grep',
+                    'tool_input': {'pattern': 'foo', 'file_path': str(base / 'clean.py')},
+                }
+                for _ in range(2):
+                    with patch.object(sys, 'stdin', io.StringIO(json.dumps(post_ev))):
+                        self.assertEqual(deliver_gate.main(['hook']), 0)
+                with patch.object(sys, 'stdin', io.StringIO(json.dumps(post_ev))):
+                    self.assertEqual(deliver_gate.main(['hook']), 2)
+
 if __name__ == "__main__":
     unittest.main()

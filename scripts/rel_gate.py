@@ -21,6 +21,7 @@ REL_RULE_IDS = (
     "REL_GHA_SHALLOW_OR_MISSING_TOKEN",
     "REL_CHANGELOG_INVALID_FORMAT",
     "REL_HARDCODED_READY_OK",
+    "REL_LOCKFILE_OUT_OF_SYNC",
     "REL_DECODE_ERROR",
 )
 
@@ -255,8 +256,47 @@ def _scan_k8s(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     return findings
 
 
-def _scan_gha(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+def _scan_gha(
+    raw: str, rel_str: str, msgs: dict[str, str], repo_root: Path | None = None
+) -> list[Finding]:
     findings: list[Finding] = []
+    if repo_root is not None and repo_root.is_dir():
+        for idx, ln in enumerate(raw.splitlines(), 1):
+            has_npm_lock = (
+                (repo_root / 'package-lock.json').is_file()
+                or (repo_root / 'npm-shrinkwrap.json').is_file()
+            )
+            if re.search(r'\bnpm\s+ci\b', ln) and not has_npm_lock:
+                findings.append(
+                    Finding(
+                        'REL_LOCKFILE_OUT_OF_SYNC',
+                        'error',
+                        rel_str,
+                        idx,
+                        msgs.get(
+                            'REL_LOCKFILE_OUT_OF_SYNC',
+                            'Missing package-lock.json for npm ci',
+                        ),
+                        'npm ci without package-lock.json or npm-shrinkwrap.json',
+                    )
+                )
+            if (
+                re.search(r'\buv\s+sync\b[^\n]*--frozen\b', ln)
+                and not (repo_root / 'uv.lock').is_file()
+            ):
+                findings.append(
+                    Finding(
+                        'REL_LOCKFILE_OUT_OF_SYNC',
+                        'error',
+                        rel_str,
+                        idx,
+                        msgs.get(
+                            'REL_LOCKFILE_OUT_OF_SYNC',
+                            'Missing uv.lock for uv sync --frozen',
+                        ),
+                        'uv sync --frozen without uv.lock',
+                    )
+                )
     is_release_wf = bool(
         re.search(r"^\s*(?:tags|release)\s*:", raw, re.M)
         or re.search(
@@ -488,7 +528,12 @@ def check_path_report(
             elif _is_compose(fp):
                 all_findings.extend(_scan_compose(raw, rel_str, messages))
             elif _is_gha_workflow(fp, rel_str):
-                all_findings.extend(_scan_gha(raw, rel_str, messages))
+                all_findings.extend(
+                    _scan_gha(
+                        raw, rel_str, messages,
+                        repo_root=(target if target.is_dir() else None),
+                    )
+                )
             elif fp.name.lower() == "changelog.md":
                 all_findings.extend(_scan_changelog(raw, rel_str, messages))
             elif fp.suffix.lower() in {".yml", ".yaml"}:

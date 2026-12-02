@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `v0.4` production & harness hardening: `deliver_gate.py` `PreToolUse > Bash` guard (destructive DB/infra/git commands, unbound/out-of-scope `rm -rf`, `.env` stdout leak, `DEV_SKILLS_PKG_CHECK=1` slopsquatting 404 block) + cross-turn `DOOM_LOOP_DETECTED` circuit breaker; `sec_gate.py` Unicode Tag/Bidi/offscreen comment scan across `CLAUDE.md`/`AGENTS.md`/`.cursorrules`; `be_gate.py` `BE_FOREACH_ASYNC`; `rel_gate.py` `REL_LOCKFILE_OUT_OF_SYNC`; `install_skills.py --host all` (87 declared rules).
 - `deliver_gate.py` `PostToolUse` 2-failure `STOP_LOSS_TRIGGERED` state machine (`P0-1`) and `PreToolUse` high-blast `CHANGE_IMPACT_HINT` non-blocking context injection (`P0-2`), with regression tests in `tests/test_deliver_gate.py`.
 - `sec_gate.py` `SEC_SKILL_INJECTION_OR_EXFIL` rule auditing `SKILL.md` and `skills/**/*.md` for prompt injection, hidden control chars, pipe-to-shell, and credential exfiltration (`P1-2`), plus bilingual locale entries (`locales/{en,zh-CN}.json`) and `tests/test_sec_gate.py`.
 - `l3b_runner.py` non-Python Tier 1 adapters (`tsc --noEmit`, `golangci-lint run`, `cargo clippy`) (`P1-1`) and `scripts/install_skills.py` cross-host skill sync with `sec_gate` pre-audit (`P1-3`).

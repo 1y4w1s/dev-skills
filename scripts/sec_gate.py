@@ -1928,13 +1928,22 @@ SKILL_SENSITIVE_EXFIL_RE = re.compile(
     r"(?=.*\b(?:curl|wget|fetch|nc|post)\b)",
     re.IGNORECASE,
 )
-HIDDEN_CTRL_RE = re.compile(r"[\u200b\u200c\u200d\u202e\ufeff]")
+HIDDEN_CTRL_RE = re.compile(
+    r"[\u200b\u200c\u200d\u202a-\u202e\u2066-\u2069\ufeff\U000e0000-\U000e007f]"
+)
+
+
+RULE_MD_NAMES = {"skill.md", "claude.md", "agents.md", ".cursorrules", "copilot-instructions.md"}
+OFFSCREEN_COMMENT_RE = re.compile(r"^\s{120,}<!--")
 
 
 def _is_skill_markdown(path: Path, rel: Path) -> bool:
+    name_l = path.name.lower()
+    if name_l == ".cursorrules":
+        return True
     if path.suffix.lower() != ".md":
         return False
-    return path.name.lower() == "skill.md" or "skills/" in rel.as_posix().lower()
+    return name_l in RULE_MD_NAMES or "skills/" in rel.as_posix().lower()
 
 
 SKILL_NEGATED_DOC_RE = re.compile(
@@ -1950,6 +1959,13 @@ def _scan_skill_markdown(text: str, rel: str, messages: dict[str, str]) -> list[
         if HIDDEN_CTRL_RE.search(ln):
             findings.append(
                 Finding(rule_id, "error", rel, idx, msg, "hidden zero-width/bidi control character")
+            )
+            continue
+        if OFFSCREEN_COMMENT_RE.search(ln):
+            findings.append(
+                Finding(
+                    rule_id, "error", rel, idx, msg, "off-screen whitespace-padded HTML comment"
+                )
             )
             continue
         if SKILL_NEGATED_DOC_RE.search(ln):

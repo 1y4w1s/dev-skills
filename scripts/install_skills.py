@@ -150,7 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="install_skills",
         description="Sync dev-skills into Claude Code, Codex, or Cursor with sec_gate pre-audit.",
     )
-    p.add_argument("--host", choices=sorted(HOST_REL_DIRS), default="claude")
+    p.add_argument("--host", choices=sorted(HOST_REL_DIRS) + ["all"], default="claude")
     p.add_argument("--dest", type=Path, default=None)
     p.add_argument("--source", type=Path, default=SCRIPTS_DIR.parent)
     p.add_argument("--dry-run", action="store_true")
@@ -166,21 +166,25 @@ def main(argv: list[str] | None = None) -> int:
         out = write_claude_hooks(args.write_claude_hooks)
         print(f"[PASS] wrote Claude hooks -> {out}")
         return 0
-    dest = args.dest if args.dest is not None else resolve_host_dest(args.host)
-    if args.check:
-        chk = verify_sync(args.source, dest)
-        if not chk["passed"]:
-            print(f"[FAIL] DRIFTED ({len(chk['drifted'])}): {', '.join(chk['drifted'])}")
+    hosts = sorted(HOST_REL_DIRS) if args.host == 'all' else [args.host]
+    if args.host == 'all' and args.dest is not None:
+        print('[FAIL] --dest cannot be combined with --host all')
+        return 2
+    for h in hosts:
+        dest = args.dest if args.dest is not None else resolve_host_dest(h)
+        if args.check:
+            chk = verify_sync(args.source, dest)
+            if not chk['passed']:
+                print(f"[FAIL] {h} DRIFTED ({len(chk['drifted'])}): {', '.join(chk['drifted'])}")
+                return 1
+            print(f"[PASS] {h} synced ({chk['checked']} skill(s)) -> {chk['dest']}")
+            continue
+        rep = sync_skills(args.source, dest, dry_run=args.dry_run, skip_audit=args.skip_audit)
+        if not rep['passed']:
+            print(f"[FAIL] {h} {rep['status']} ({rep.get('findings', 0)} finding(s))")
             return 1
-        print(f"[PASS] synced ({chk['checked']} skill(s)) -> {chk['dest']}")
-        return 0
-    rep = sync_skills(args.source, dest, dry_run=args.dry_run, skip_audit=args.skip_audit)
-    if not rep["passed"]:
-        print(f"[FAIL] {rep['status']} ({rep.get('findings', 0)} finding(s))")
-        return 1
-    print(f"[{rep['status']}] synced {rep['count']} skill(s) -> {rep['dest']}")
+        print(f"[{rep['status']}] {h} synced {rep['count']} skill(s) -> {rep['dest']}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

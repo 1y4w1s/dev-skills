@@ -99,6 +99,8 @@
     "REL_CHANGELOG_INVALID_FORMAT": "CHANGELOG.md must follow Keep a Changelog with bare SemVer headings and standard subsections",
     "REL_HARDCODED_READY_OK": "/ready or /readyz probe must verify real dependencies rather than returning a hardcoded ok",
     "REL_DECODE_ERROR": "Release/infra target file is not valid UTF-8 or has a Python syntax error",
-    "SEC_SKILL_INJECTION_OR_EXFIL": "Skill markdown contains prompt injection, hidden control characters, pipe-to-shell, or credential exfiltration"
+    "SEC_SKILL_INJECTION_OR_EXFIL": "Skill markdown contains prompt injection, hidden control characters, pipe-to-shell, or credential exfiltration",
+    "BE_FOREACH_ASYNC": "Avoid Array.forEach(async ...); callbacks are unawaited and drop errors/backpressure — use for..of or bounded Promise.all",
+    "REL_LOCKFILE_OUT_OF_SYNC": "CI workflow uses frozen/ci install without the matching lockfile in repo root"
   }
 }

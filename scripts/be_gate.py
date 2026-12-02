@@ -20,6 +20,7 @@ BE_RULE_IDS = (
     "BE_PROD_TEST_MODE_BRANCH",
     "BE_N_PLUS_ONE_LOOP_IO",
     "BE_UNCLOSED_RESOURCE_OR_LEAK",
+    "BE_FOREACH_ASYNC",
 )
 
 HTTP_VERBS = {
@@ -1265,6 +1266,17 @@ def _scan_js_ts_file(
                 cleaned[: m_ca.start()].count("\n") + 1,
                 messages["BE_BARE_OR_SILENT_EXCEPT"],
                 "silent .catch() handler",
+            )
+        )
+    for m_fe in re.finditer(r'\.forEach\s*\(\s*async\b', cleaned):
+        findings.append(
+            Finding(
+                'BE_FOREACH_ASYNC',
+                'error',
+                rel_str,
+                cleaned[: m_fe.start()].count('\n') + 1,
+                messages.get('BE_FOREACH_ASYNC', 'Avoid async callback in Array.forEach()'),
+                'Array.forEach(async ...) does not await callbacks; use for..of or Promise.all',
             )
         )
     js_loop_re = re.compile(r"\b(?:for|while)\s*\([^)]*\)\s*\{")

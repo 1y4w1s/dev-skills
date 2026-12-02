@@ -22,7 +22,7 @@
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  下漏斗（deliver_gate.py 统一确定性收口）
-   ├─ Tier 0：8 个零依赖 Python AST/词法门禁（locales/ 共 85 条已声明规则：12 条文档 + 13 条 UI + 8 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 8 条发布）
+   ├─ Tier 0：8 个零依赖 Python AST/词法门禁（locales/ 共 87 条已声明规则：12 条文档 + 13 条 UI + 9 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布）
    ├─ Tier 1：l3b_runner.py（semgrep / squawk / zizmor / actionlint / hadolint / tsc / golangci-lint / cargo clippy）
    └─ Tier 2：Playwright 4 视口真实 DOM 探针 · SQLite 迁移升级回放 · /readyz HTTP 故障注入
 ```

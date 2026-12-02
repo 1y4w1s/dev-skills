@@ -37,7 +37,10 @@ class TestBeGate(unittest.TestCase):
             p.write_text(bad_code, encoding="utf-8")
             report = be_gate.check_path_report(p, lang="en")
             self.assertEqual(report.status, "FAIL")
-            self.assertEqual({f.rule_id for f in report.findings}, set(be_gate.BE_RULE_IDS))
+            self.assertEqual(
+                {f.rule_id for f in report.findings},
+                set(be_gate.BE_RULE_IDS) - {"BE_FOREACH_ASYNC"},
+            )
 
     def test_variant_recall_matrix(self) -> None:
         cases = [
@@ -615,6 +618,15 @@ class TestBeGate(unittest.TestCase):
             )
             rep_good = be_gate.check_path_report(good, lang="en")
             self.assertEqual(rep_good.status, "PASS", rep_good.findings)
+
+
+    def test_js_foreach_async_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / 'worker.ts'
+            js.write_text('items.forEach(async (x) => await save(x));\n', encoding='utf-8')
+            rep = be_gate.check_path_report(js, lang='en')
+            self.assertEqual(rep.status, 'FAIL')
+            self.assertEqual(rep.findings[0].rule_id, 'BE_FOREACH_ASYNC')
 
 
 if __name__ == "__main__":

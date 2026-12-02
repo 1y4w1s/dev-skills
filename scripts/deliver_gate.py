@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -451,6 +452,191 @@ def _find_cross_file_callers(cand: Path, repo_root: Path, symbol: str) -> list[s
     return hits[:8]
 
 
+
+_BASH_BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r'\bprisma\s+migrate\s+reset\b', re.I),
+        'BASH_DESTRUCTIVE_DB: prisma migrate reset is blocked; use an explicit forward migration',
+    ),
+    (
+        re.compile(r'\bdrizzle-kit\s+push\b[^\n;|&]*--force\b', re.I),
+        'BASH_DESTRUCTIVE_DB: drizzle-kit push --force is blocked; use reviewed SQL migrations',
+    ),
+    (
+        re.compile(r'\bterraform\s+destroy\b', re.I),
+        'BASH_DESTRUCTIVE_INFRA: terraform destroy is blocked; require explicit human execution',
+    ),
+    (
+        re.compile(r'\bdocker\s+(?:volume|system)\s+prune\b', re.I),
+        'BASH_DESTRUCTIVE_INFRA: docker volume/system prune is blocked to protect unowned volumes',
+    ),
+    (
+        re.compile(r'\bgit\s+commit\b[^\n;|&]*(?:--no-verify\b|-n\b)', re.I),
+        'BASH_GATE_BYPASS: git commit --no-verify is blocked; fix hooks instead of bypassing',
+    ),
+    (
+        re.compile(r'\bgit\s+push\b[^\n;|&]*(?:--force(?!-with-lease)\b|(?<!\w)-f\b)', re.I),
+        'BASH_DESTRUCTIVE_GIT: git push --force blocked; use --force-with-lease',
+    ),
+    (
+        re.compile(r'\bgit\s+filter-repo\b', re.I),
+        'BASH_DESTRUCTIVE_GIT: git filter-repo history rewrite is blocked',
+    ),
+    (
+        re.compile(r'\b(?:DROP\s+DATABASE|TRUNCATE\s+TABLE)\b', re.I),
+        'BASH_DESTRUCTIVE_DB: destructive DROP DATABASE / TRUNCATE TABLE statement is blocked',
+    ),
+)
+
+_UNSAFE_RM_RE = re.compile(
+    r'\brm\b[^\n;|&]*(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive)[^\n;|&]*(?:\$[{(]?[A-Za-z0-9_]+|/(?:\*|mnt/|etc/|usr/|var/|home/|root\b)|~(?:/|\s|$)|[A-Za-z]:\\|\.\.)',
+    re.I,
+)
+_UNSAFE_PS_RM_RE = re.compile(
+    r'\bRemove-Item\b[^\n;|&]*-Recurse[^\n;|&]*(?:\$env:|\$[A-Za-z_]|~|[A-Za-z]:\\|\.\.)',
+    re.I,
+)
+_ENV_READ_RE = re.compile(
+    r'\b(?:cat|head|tail|less|more|type|Get-Content|gc)\s+[^\n;|&]*\.env(?!(?:\.example|\.sample|\.template)\b)(?:\.[A-Za-z0-9_-]+)?\b',
+    re.I,
+)
+_BARE_PRINTENV_RE = re.compile(
+    r'(?:^|[;&|]\s*)(?:printenv|Get-ChildItem\s+Env:)\s*(?:$|[;&|])', re.I
+)
+_SAFE_ENV_MASK_RE = re.compile(r'\bcut\s+-d\s*=\s*-f\s*1\b|\bawk\s+-F\s*=\s*', re.I)
+
+
+def _known_local_packages(repo_root: Path) -> set[str]:
+    known: set[str] = set()
+    pkg_json = repo_root / 'package.json'
+    if pkg_json.is_file():
+        try:
+            data = json.loads(pkg_json.read_text(encoding='utf-8', errors='replace'))
+            for sec in ('dependencies', 'devDependencies', 'peerDependencies'):
+                deps = data.get(sec)
+                if isinstance(deps, dict):
+                    known.update(str(k).lower() for k in deps)
+        except (OSError, ValueError):
+            pass
+    for req in repo_root.glob('requirements*.txt'):
+        try:
+            for ln in req.read_text(encoding='utf-8', errors='replace').splitlines():
+                s_ln = ln.strip()
+                if s_ln and not s_ln.startswith(('#', '-')):
+                    name = re.split(r'[=<>!~\s\[]', s_ln, maxsplit=1)[0].lower()
+                    if name:
+                        known.add(name)
+        except OSError:
+            pass
+    return known
+
+
+def _extract_install_targets(command: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for seg in re.split(r'(?:&&|\|\||;|\|)', command):
+        tokens = seg.strip().split()
+        if len(tokens) < 3:
+            continue
+        reg = ''
+        start_idx = 0
+        if tokens[0] in {'pip', 'pip3'} and tokens[1] == 'install':
+            reg, start_idx = 'pypi', 2
+        elif tokens[0] == 'uv' and len(tokens) >= 3 and (
+            tokens[1] == 'add' or (tokens[1] == 'pip' and tokens[2] == 'install')
+        ):
+            reg = 'pypi'
+            start_idx = 2 if tokens[1] == 'add' else 3
+        elif tokens[0] in {'npm', 'pnpm'} and tokens[1] in {'install', 'i', 'add'}:
+            reg, start_idx = 'npm', 2
+        if not reg:
+            continue
+        skip_next = False
+        for tok in tokens[start_idx:]:
+            if skip_next:
+                skip_next = False
+                continue
+            if tok in {
+                '-r', '--requirement', '-c', '--constraint',
+                '-e', '--editable', '--target', '-t', '--prefix',
+            }:
+                skip_next = True
+                continue
+            if tok.startswith('-') or tok.startswith(
+                ('.', '/', '~', 'git+', 'http://', 'https://', 'file:')
+            ):
+                continue
+            pkg = tok
+            if reg == 'pypi':
+                pkg = re.split(r'[=<>!~\[]', pkg, maxsplit=1)[0]
+            else:
+                if pkg.startswith('@') and '@' in pkg[1:]:
+                    pkg = '@' + pkg[1:].split('@', 1)[0]
+                elif '@' in pkg and not pkg.startswith('@'):
+                    pkg = pkg.split('@', 1)[0]
+            if pkg:
+                found.append((reg, pkg))
+    return found
+
+
+def _registry_package_exists(registry: str, pkg: str) -> bool | None:
+    if not re.fullmatch(r'[A-Za-z0-9._/@-]+', pkg):
+        return False
+    host = 'pypi.org' if registry == 'pypi' else 'registry.npmjs.org'
+    path = f'/pypi/{pkg}/json' if registry == 'pypi' else f'/{pkg}'
+    conn = http.client.HTTPSConnection(host, timeout=1.2)
+    try:
+        conn.request('HEAD', path, headers={'User-Agent': 'dev-skills-pkg-check/0.4'})
+        status = conn.getresponse().status
+        if status == 404:
+            return False
+        return status < 400
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
+
+
+def _inspect_bash_command(
+    command: str,
+    repo_root: Path,
+    *,
+    check_registry: bool | None = None,
+) -> str | None:
+    for pat, msg in _BASH_BLOCK_PATTERNS:
+        if pat.search(command):
+            return msg
+    if _UNSAFE_RM_RE.search(command) or _UNSAFE_PS_RM_RE.search(command):
+        return (
+            'BASH_UNSAFE_DELETE: recursive delete with unbound variable '
+            'or out-of-workspace path is blocked'
+        )
+    if (_ENV_READ_RE.search(command) or _BARE_PRINTENV_RE.search(command)) and not (
+        _SAFE_ENV_MASK_RE.search(command)
+    ):
+        return (
+            'BASH_SECRET_EXPOSURE: plaintext .env / env dump blocked; '
+            'use cut -d= -f1'
+        )
+    do_reg = (
+        check_registry
+        if check_registry is not None
+        else os.environ.get('DEV_SKILLS_PKG_CHECK') == '1'
+    )
+    if do_reg:
+        local_known = _known_local_packages(repo_root)
+        stdlib = getattr(sys, 'stdlib_module_names', frozenset())
+        for reg, pkg in _extract_install_targets(command):
+            if pkg.lower() in local_known or (reg == 'pypi' and pkg in stdlib):
+                continue
+            exists = _registry_package_exists(reg, pkg)
+            if exists is False:
+                return (
+                    f'SLOPSQUAT_PACKAGE_NOT_FOUND: {pkg!r} returned 404 on {reg}; '
+                    'verify package name before installing'
+                )
+    return None
+
+
 def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> int:
     state_root = Path(
         os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
@@ -459,22 +645,57 @@ def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> 
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
     state_file = state_root / f"{digest}.json"
     file_key = str(file_path.resolve())
-    data: dict[str, int] = {}
+    raw_data: dict[str, Any] = {}
     try:
         if state_file.is_file():
-            loaded = json.loads(state_file.read_text(encoding="utf-8"))
+            loaded = json.loads(state_file.read_text(encoding='utf-8'))
             if isinstance(loaded, dict):
-                data = {str(k): int(v) for k, v in loaded.items() if isinstance(v, int)}
+                raw_data = loaded
     except (OSError, ValueError, json.JSONDecodeError):
-        data = {}
-    count = 0 if passed else data.get(file_key, 0) + 1
-    data[file_key] = count
+        raw_data = {}
+    prev_val = raw_data.get(file_key, 0)
+    count = 0 if passed else (int(prev_val) if isinstance(prev_val, int) else 0) + 1
+    raw_data[file_key] = count
     try:
         state_root.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(data), encoding="utf-8")
+        state_file.write_text(json.dumps(raw_data), encoding='utf-8')
     except OSError:
         pass
     return count
+
+
+def _update_doom_loop_state(
+    session_key: str,
+    tool_name: str,
+    tool_input: dict[str, Any] | None,
+) -> int:
+    state_root = Path(
+        os.environ.get('DEV_SKILLS_HOOK_STATE_DIR')
+        or str(Path(tempfile.gettempdir()) / 'devskills_hook_state')
+    )
+    digest = hashlib.sha256(session_key.encode('utf-8')).hexdigest()[:16]
+    state_file = state_root / f'{digest}.json'
+    raw_data: dict[str, Any] = {}
+    try:
+        if state_file.is_file():
+            loaded = json.loads(state_file.read_text(encoding='utf-8'))
+            if isinstance(loaded, dict):
+                raw_data = loaded
+    except (OSError, ValueError, json.JSONDecodeError):
+        raw_data = {}
+    payload_txt = json.dumps({'tool': tool_name, 'input': tool_input or {}}, sort_keys=True)
+    call_id = hashlib.sha256(payload_txt.encode('utf-8')).hexdigest()[:12]
+    hist = raw_data.get('__tool_history__', [])
+    if not isinstance(hist, list):
+        hist = []
+    hist = [str(x) for x in hist[-4:]] + [call_id]
+    raw_data['__tool_history__'] = hist
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps(raw_data), encoding='utf-8')
+    except OSError:
+        pass
+    return hist.count(call_id)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -484,6 +705,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     target = args.target
     hook_event = ""
+    hook_tool_name = ""
     session_key = ""
     touched_file: Path | None = None
     hook_tool_input: dict[str, Any] | None = None
@@ -507,11 +729,15 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 if hook_event == "Stop" and payload.get("stop_hook_active") is True:
                     return 0
-                if hook_event == "PreToolUse":
-                    tname = payload.get("tool_name")
-                    if not isinstance(tname, str) or not tname.strip():
-                        return _emit_hook_block(hook_event, "PreToolUse payload missing tool_name")
-                    if tname in READ_ONLY_TOOLS:
+                hook_tool_name = ''
+                if hook_event in {'PreToolUse', 'PostToolUse'}:
+                    tname = payload.get('tool_name')
+                    if isinstance(tname, str):
+                        hook_tool_name = tname.strip()
+                if hook_event == 'PreToolUse':
+                    if not hook_tool_name:
+                        return _emit_hook_block(hook_event, 'PreToolUse payload missing tool_name')
+                    if hook_tool_name in READ_ONLY_TOOLS:
                         return 0
                 if "cwd" in payload:
                     cwd_val = payload["cwd"]
@@ -525,10 +751,19 @@ def main(argv: list[str] | None = None) -> int:
                     target = Path(cwd_val)
                     repo_root = target
                 session_key = str(payload.get("session_id") or repo_root.resolve())
-                if hook_event in {"PreToolUse", "PostToolUse"}:
-                    ti = payload.get("tool_input")
+                if hook_event in {'PreToolUse', 'PostToolUse'}:
+                    ti = payload.get('tool_input')
                     if isinstance(ti, dict):
                         hook_tool_input = ti
+                        if hook_event == 'PreToolUse' and hook_tool_name.lower() in {
+                            'bash', 'run_command', 'aki__run_cmd',
+                        }:
+                            cmd_str = ti.get('command')
+                            if isinstance(cmd_str, str) and cmd_str.strip():
+                                bash_err = _inspect_bash_command(cmd_str, repo_root)
+                                if bash_err:
+                                    return _emit_hook_block(hook_event, bash_err)
+                                return 0
                         fp_val = ti.get("file_path") or ti.get("path")
                         if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
                             cand_fp = Path(fp_val)
@@ -563,12 +798,25 @@ def main(argv: list[str] | None = None) -> int:
                 tier=args.tier,
             )
             fail_count = 0
-            if hook_event == "PostToolUse" and touched_file is not None:
-                fail_count = _update_stop_loss_count(
-                    session_key or str(repo_root.resolve()), touched_file, rep["passed"]
-                )
-            if rep["passed"]:
-                if hook_event == "PreToolUse" and touched_file is not None:
+            doom_count = 0
+            if hook_event == 'PostToolUse':
+                skey = session_key or str(repo_root.resolve())
+                if touched_file is not None:
+                    fail_count = _update_stop_loss_count(skey, touched_file, rep['passed'])
+                if hook_tool_name:
+                    doom_count = _update_doom_loop_state(skey, hook_tool_name, hook_tool_input)
+            if rep['passed']:
+                if (
+                    hook_event == 'PostToolUse'
+                    and doom_count >= 3
+                    and hook_tool_name not in {'Edit', 'Write', 'MultiEdit'}
+                ):
+                    return _emit_hook_block(
+                        hook_event,
+                        f'DOOM_LOOP_DETECTED ({doom_count}x {hook_tool_name}): '
+                        'load skills/systematic-debugging/references/root-cause-checklist.md',
+                    )
+                if hook_event == 'PreToolUse' and touched_file is not None:
                     high_blast = _is_high_blast_path(touched_file, repo_root)
                     sym = _extract_probe_symbol(touched_file, hook_tool_input)
                     callers = _find_cross_file_callers(touched_file, repo_root, sym) if sym else []

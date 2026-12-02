@@ -95,7 +95,7 @@ class TestRelGate(unittest.TestCase):
             )
             rep = rel_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "FAIL")
-            expected = set(rel_gate.REL_RULE_IDS) - {"REL_DECODE_ERROR"}
+            expected = set(rel_gate.REL_RULE_IDS) - {"REL_DECODE_ERROR", "REL_LOCKFILE_OUT_OF_SYNC"}
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
             gbk = base / "bad.py"
             gbk.write_bytes("# 中文".encode("gbk"))
@@ -229,6 +229,18 @@ class TestRelGate(unittest.TestCase):
                 {f.rule_id for f in rep.findings},
                 {"REL_K8S_MISSING_READINESS", "REL_GHA_SHALLOW_OR_MISSING_TOKEN"},
             )
+
+
+    def test_rel_lockfile_out_of_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wf = base / '.github' / 'workflows'
+            wf.mkdir(parents=True)
+            (wf / 'ci.yml').write_text(
+                'jobs:\n  b:\n    steps:\n      - run: npm ci\n', encoding='utf-8'
+            )
+            rep = rel_gate.check_path_report(base, lang='en')
+            self.assertTrue(any(f.rule_id == 'REL_LOCKFILE_OUT_OF_SYNC' for f in rep.findings))
 
 
 if __name__ == "__main__":
