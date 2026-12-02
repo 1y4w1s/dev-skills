@@ -1,6 +1,6 @@
 {
   "name": "dev-skills",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Modular, auto-routed Agent Skills and zero-dependency deterministic quality gates (11-domain engineering roadmap).",
   "author": {
     "name": "1y4w1s"
