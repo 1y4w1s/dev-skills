@@ -24,7 +24,7 @@ When two rules compete on the same surface, resolve strictly in this order:
 2. **Establish Hierarchy First**: define primary focal element, secondary support, and chrome suppression (Inverted-L chrome for `Operate`, single focal hero for `Persuade`, calm reading column for `Read`).
 3. **Lock Visual Tokens**: derive surfaces from a minimal perceptual palette (OKLCH/LCH base + accent + contrast) and framework-native spacing scale (4px grid).
 4. **Source Real Assets**: corporate/marketing surfaces require real product UI captures, verified photography, or purposeful diagrams—never synthetic gradient blobs or stock-looking AI hero fills.
-5. **Run Anti-Slop & Visual Critique Pass**: strip decorative badges/chartjunk, and on flagship surfaces execute >= 1 real-screenshot critique & polish loop (`references/art-direction-and-iteration.md`) before handing off to `frontend`.
+5. **Run Anti-Slop & Visual Critique Pass**: strip decorative badges/chartjunk, and on flagship surfaces execute >= 1 real-screenshot critique & polish loop (`references/art-direction-and-iteration.md`) before handing off to `frontend` (and validate UX spec docs with `python scripts/doc_gate.py check . --profile ux --lang <zh-CN|en>`).
 
 ## Lazy-Loaded References (Load ONLY When Needed)
 - `references/style-matrix.md` — load when recommending or selecting a visual style (`Business Kind × Surface Mode` gate, `Do Not Use For` matrix, and `variance`/`motion`/`density` dials).

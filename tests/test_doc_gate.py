@@ -595,6 +595,77 @@ class TestDocGate(unittest.TestCase):
                 2,
             )
 
+    def test_tightened_prd_and_ux_profiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            docs = base / "docs"
+            (docs / "plans").mkdir(parents=True)
+            (docs / "ux").mkdir(parents=True)
+            (docs / "INDEX.md").write_text(
+                "# Index"
+                + chr(10)
+                + "- [PRD](plans/p.md)"
+                + chr(10)
+                + "- [UX](ux/design.md)"
+                + chr(10),
+                encoding="utf-8",
+            )
+            (docs / "plans" / "p.md").write_text(
+                "---"
+                + chr(10)
+                + "doc_type: plan"
+                + chr(10)
+                + "status: active"
+                + chr(10)
+                + "source_files: []"
+                + chr(10)
+                + "---"
+                + chr(10)
+                + "# PRD"
+                + chr(10)
+                + "## Non-Goals"
+                + chr(10)
+                + "CAP-X"
+                + chr(10)
+                + "PRD-X"
+                + chr(10)
+                + "## Open Questions"
+                + chr(10)
+                + "| OQ-01 | Q | pending |"
+                + chr(10),
+                encoding="utf-8",
+            )
+            (docs / "ux" / "design.md").write_text(
+                "---"
+                + chr(10)
+                + "doc_type: guide"
+                + chr(10)
+                + "status: draft"
+                + chr(10)
+                + "source_files: []"
+                + chr(10)
+                + "---"
+                + chr(10)
+                + "# UX Spec"
+                + chr(10)
+                + "Surface Mode: Operate"
+                + chr(10)
+                + "OKLCH contrast >=4.5:1"
+                + chr(10)
+                + "| State | Rule |"
+                + chr(10)
+                + "|---|---|"
+                + chr(10)
+                + "| 6-state | all |"
+                + chr(10),
+                encoding="utf-8",
+            )
+            prd_f = doc_gate.check_repo(base, lang="en", profile="prd")
+            self.assertTrue(any("OQ-xx" in f.detail for f in prd_f))
+            self.assertTrue(any("CAP-xx" in f.detail for f in prd_f))
+            ux_f = doc_gate.check_repo(base, lang="en", profile="ux")
+            self.assertEqual(ux_f, [])
+
 
 if __name__ == "__main__":
     unittest.main()

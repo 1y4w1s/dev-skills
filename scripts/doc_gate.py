@@ -727,8 +727,13 @@ def check_repo(
                         f"profile=prd requires doc_type=plan (got {doc_type_val})",
                     )
                 )
-            body_text = "\n".join(txt for _, txt in body_visible)
-            if chr(124) not in body_text:
+            body_text = chr(10).join(txt for _, txt in body_visible)
+            has_3col = any(
+                len([c for c in ln.split(chr(124)) if c.strip()]) >= 3
+                for _, ln in body_visible
+                if chr(124) in ln
+            )
+            if not has_3col:
                 findings.append(
                     Finding(
                         "DOC_PROFILE_MISSING",
@@ -736,7 +741,7 @@ def check_repo(
                         rel_str,
                         1,
                         messages["DOC_PROFILE_MISSING"],
-                        "profile=prd missing markdown table",
+                        "profile=prd requires >=3-column markdown table",
                     )
                 )
             for marker in ("Non-Goals", "CAP-", "PRD-", "Open Questions"):
@@ -751,6 +756,30 @@ def check_repo(
                             f"profile=prd missing={marker}",
                         )
                     )
+            if not re.search(r"\bCAP-\d{2,}\b", body_text) or not re.search(
+                r"\bPRD-\d{2,}\b", body_text
+            ):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=prd requires numbered CAP-xx and PRD-xx IDs",
+                    )
+                )
+            if re.search(r"\|\s*OQ-\d+[^|]*\|[^|]*\|\s*(?:pending|open|tbd)\s*\|", body_text, re.I):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=prd has unresolved OQ-xx row (pending/open)",
+                    )
+                )
         elif profile == "adr" and not is_exempt_doc and is_adr_doc:
             profile_matched_count += 1
             if doc_type_val not in ("", "decision"):
@@ -764,7 +793,7 @@ def check_repo(
                         f"profile=adr requires doc_type=decision (got {doc_type_val})",
                     )
                 )
-            body_text = "\n".join(txt for _, txt in body_visible)
+            body_text = chr(10).join(txt for _, txt in body_visible)
             for marker in ("Context", "Decision", "Alternatives", "Reopen Trigger"):
                 if marker.lower() not in body_text.lower():
                     findings.append(
@@ -777,6 +806,20 @@ def check_repo(
                             f"profile=adr missing={marker}",
                         )
                     )
+            list_items = sum(
+                1 for _, ln in body_visible if re.match(r"^\s*(?:[-*]|\d+\.|\|)\s+", ln)
+            )
+            if list_items < 2:
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=adr requires >=2 structured alternatives/items",
+                    )
+                )
         elif profile == "architecture" and not is_exempt_doc and is_arch_doc:
             profile_matched_count += 1
             if doc_type_val not in ("", "architecture"):
@@ -814,7 +857,64 @@ def check_repo(
                     )
                 )
 
-    if profile in ("prd", "adr", "architecture") and profile_matched_count == 0:
+        elif (
+            profile == "ux"
+            and not is_exempt_doc
+            and ("ux" in rel_str.lower() or "design" in rel_str.lower())
+        ):
+            profile_matched_count += 1
+            body_text = chr(10).join(txt for _, txt in body_visible)
+            low_ux = body_text.lower()
+            if "surface" not in low_ux:
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=ux missing=Surface Mode",
+                    )
+                )
+            if "oklch" not in low_ux and "contrast" not in low_ux and "对比度" not in body_text:
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=ux missing=OKLCH/Contrast",
+                    )
+                )
+            if (
+                "6-state" not in low_ux
+                and "六态" not in body_text
+                and not all(k in low_ux for k in ("loading", "empty", "error"))
+            ):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=ux missing=6-state matrix",
+                    )
+                )
+            if chr(124) not in body_text:
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=ux missing markdown table",
+                    )
+                )
+
+    if profile in ("prd", "adr", "architecture", "ux") and profile_matched_count == 0:
         findings.append(
             Finding(
                 "DOC_PROFILE_MISSING",
@@ -1032,7 +1132,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check_p.add_argument(
         "--profile",
-        choices=["general", "prd", "adr", "architecture"],
+        choices=["general", "prd", "adr", "architecture", "ux"],
         default="general",
         help="Optional structural profile check: general, prd, or adr.",
     )
