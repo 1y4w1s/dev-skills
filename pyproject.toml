@@ -11,8 +11,12 @@ license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
 
-[tool.setuptools]
-py-modules = []
+[tool.setuptools.packages.find]
+include = ["scripts*"]
+
+[project.scripts]
+dev-skills-gate = "scripts.deliver_gate:main"
+dev-skills-install = "scripts.install_skills:main"
 
 [project.optional-dependencies]
 dev = [

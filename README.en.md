@@ -35,6 +35,22 @@ User Request
 
 Requires **Python 3.10+** (zero mandatory third-party packages for core gates).
 
+### 0. 30-Second Zero-Config Trial on Your Repo (Diff-Only)
+
+```bash
+# Run without cloning; only flags findings on lines changed relative to origin/main
+uvx --from git+https://github.com/1y4w1s/dev-skills dev-skills-gate check . --diff-base origin/main --profile standard
+```
+
+Or add the composite GitHub Action to your PR workflow (emits SARIF 2.1.0):
+
+```yaml
+- uses: 1y4w1s/dev-skills@main
+  with:
+    diff-base: origin/${{ github.base_ref }}
+    profile: standard
+```
+
 ### 1. Sync Skills to Your Agent Host (with Pre-Audit)
 
 `scripts/install_skills.py` runs `sec_gate.py` (`SEC_SKILL_INJECTION_OR_EXFIL`) before syncing to Claude Code, Codex, or Cursor:

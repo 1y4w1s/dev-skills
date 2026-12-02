@@ -1,0 +1,84 @@
+name: "dev-skills Gate"
+description: "Run deterministic dev-skills quality & security gates on PR diffs with SARIF 2.1.0 output."
+author: "1y4w1s"
+
+inputs:
+  target:
+    description: "Target repository or directory path"
+    required: false
+    default: "."
+  diff-base:
+    description: "Git ref or range to restrict findings to changed hunk lines (e.g. origin/main)"
+    required: false
+    default: ""
+  profile:
+    description: "Security profile (standard or strict)"
+    required: false
+    default: "standard"
+  tier:
+    description: "Verification tier (fast or full)"
+    required: false
+    default: "fast"
+  exclude:
+    description: "Comma-separated relative path prefixes to exclude"
+    required: false
+    default: ""
+  sarif-file:
+    description: "Path to write SARIF 2.1.0 output"
+    required: false
+    default: "dev-skills.sarif"
+  fail-on-findings:
+    description: "Fail the step when any gate reports findings (true or false)"
+    required: false
+    default: "true"
+
+outputs:
+  sarif-file:
+    description: "Generated SARIF 2.1.0 file path"
+    value: ${{ steps.gate.outputs.sarif_file }}
+  passed:
+    description: "Whether deliver_gate passed (true or false)"
+    value: ${{ steps.gate.outputs.passed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run dev-skills deliver_gate
+      id: gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_DIFF_BASE: ${{ inputs.diff-base }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_TIER: ${{ inputs.tier }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: |
+        PY_BIN="python3"
+        if ! command -v "$PY_BIN" >/dev/null 2>&1; then
+          PY_BIN="python"
+        fi
+        ARGS=("$ACTION_PATH/scripts/deliver_gate.py" "check" "$INPUT_TARGET" "--profile" "$INPUT_PROFILE" "--tier" "$INPUT_TIER" "--sarif-out" "$INPUT_SARIF_FILE")
+        if [ -n "$INPUT_DIFF_BASE" ]; then
+          ARGS+=("--diff-base" "$INPUT_DIFF_BASE")
+        fi
+        if [ -n "$INPUT_EXCLUDE" ]; then
+          IFS=',' read -ra EXCL_ARR <<< "$INPUT_EXCLUDE"
+          for item in "${EXCL_ARR[@]}"; do
+            trimmed="$(echo "$item" | xargs)"
+            if [ -n "$trimmed" ]; then
+              ARGS+=("--exclude" "$trimmed")
+            fi
+          done
+        fi
+        set +e
+        "$PY_BIN" "${ARGS[@]}"
+        RC=$?
+        set -e
+        export RC
+        "$PY_BIN" -c 'import os, pathlib; p=os.environ.get("GITHUB_OUTPUT"); p and pathlib.Path(p).open("a", encoding="utf-8").write(f"sarif_file={os.environ[\"INPUT_SARIF_FILE\"]}\npassed={\"true\" if os.environ[\"RC\"]==\"0\" else \"false\"}\n")'
+        if [ "$RC" -ne 0 ] && [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
+          exit "$RC"
+        fi

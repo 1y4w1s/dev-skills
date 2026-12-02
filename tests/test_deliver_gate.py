@@ -531,5 +531,48 @@ class TestDeliverGate(unittest.TestCase):
                 ):
                     self.assertEqual(deliver_gate.main(["hook"]), 2)
 
+    def test_diff_base_ignores_untouched_debt_and_emits_sarif(self):
+        import io
+        import subprocess
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            cmds = (
+                ['git', 'init'],
+                ['git', 'config', 'user.email', 'a@b.c'],
+                ['git', 'config', 'user.name', 'T'],
+            )
+            for cmd in cmds:
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            legacy = repo / 'legacy.py'
+            bad_src = 'def old_bad(x):\n    return eval(x)\n\ndef ok():\n    return 1\n'
+            legacy.write_text(bad_src, encoding='utf-8')
+            subprocess.run(['git', 'add', 'legacy.py'], cwd=repo, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=repo, check=True, capture_output=True
+            )
+            legacy.write_text(bad_src.replace('1', '2'), encoding='utf-8')
+            self.assertEqual(deliver_gate.main(['check', str(repo), '--diff-base', 'HEAD']), 0)
+            added = repo / 'new_mod.py'
+            added.write_text('def bad_new(cmd):\n    return eval(cmd)\n', encoding='utf-8')
+            sarif_path = repo / 'out.sarif'
+            buf = io.StringIO()
+            argv = [
+                'check', str(repo), '--diff-base', 'HEAD',
+                '--format', 'sarif', '--sarif-out', str(sarif_path),
+            ]
+            with redirect_stdout(buf):
+                rc = deliver_gate.main(argv)
+            self.assertEqual(rc, 1)
+            sarif = json.loads(buf.getvalue())
+            self.assertEqual(sarif['version'], '2.1.0')
+            results = sarif['runs'][0]['results']
+            uris = {
+                r['locations'][0]['physicalLocation']['artifactLocation']['uri']
+                for r in results
+            }
+            self.assertIn('new_mod.py', uris)
+            self.assertNotIn('legacy.py', uris)
+            self.assertTrue(sarif_path.is_file())
 if __name__ == "__main__":
     unittest.main()

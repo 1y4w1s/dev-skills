@@ -76,6 +76,192 @@ def _fmt_sample(items: list[Any], limit: int = 3) -> str:
     return " [" + ", ".join(tags) + "]"
 
 
+def _norm_rel_file(file_str: str, root: Path) -> str:
+    norm = file_str.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm:
+        return ""
+    cand = Path(norm)
+    if cand.is_absolute():
+        try:
+            return cand.resolve().relative_to(root).as_posix()
+        except ValueError:
+            return norm
+    return norm
+
+
+def _collect_git_diff_hunks(
+    root: Path, diff_base: str
+) -> tuple[dict[str, set[int]], set[str], str | None]:
+    base_spec = diff_base.strip()
+    if ".." in base_spec or base_spec == "HEAD":
+        diff_arg = base_spec
+    else:
+        mb = subprocess.run(
+            ["git", "-C", str(root), "merge-base", base_spec, "HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        diff_arg = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_spec
+
+    proc = subprocess.run(
+        ["git", "-C", str(root), "diff", "--unified=0", "--no-color", diff_arg],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip() or f"exit {proc.returncode}"
+        return {}, set(), f"diff_base_error: {err}"
+
+    changed_lines: dict[str, set[int]] = {}
+    cur_file: str | None = None
+    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+    for raw in proc.stdout.splitlines():
+        if raw.startswith("+++ "):
+            path_part = raw[4:].strip()
+            if path_part.startswith('"') and path_part.endswith('"'):
+                path_part = path_part[1:-1]
+            if path_part == "/dev/null":
+                cur_file = None
+            elif path_part.startswith("b/"):
+                cur_file = _norm_rel_file(path_part[2:], root)
+            else:
+                cur_file = _norm_rel_file(path_part, root)
+            if cur_file:
+                changed_lines.setdefault(cur_file, set())
+            continue
+        if cur_file:
+            m = hunk_re.match(raw)
+            if m:
+                start = int(m.group(1))
+                count = int(m.group(2)) if m.group(2) is not None else 1
+                if count > 0:
+                    changed_lines[cur_file].update(range(start, start + count))
+
+    untracked: set[str] = set()
+    st = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+    )
+    if st.returncode == 0:
+        for line in st.stdout.splitlines():
+            if not line.startswith("?? "):
+                continue
+            rel = line[3:].strip().strip('"')
+            norm_rel = _norm_rel_file(rel, root)
+            if not norm_rel:
+                continue
+            cand = root / norm_rel
+            if cand.is_dir():
+                for child in cand.rglob("*"):
+                    if child.is_file():
+                        untracked.add(child.relative_to(root).as_posix())
+            else:
+                untracked.add(norm_rel)
+    return changed_lines, untracked, None
+
+
+def _filter_diff_findings(
+    findings: list[Any],
+    root: Path,
+    changed_lines: dict[str, set[int]],
+    untracked: set[str],
+) -> list[Any]:
+    kept: list[Any] = []
+    for f in findings:
+        nf = _norm_rel_file(str(getattr(f, "file", "")), root)
+        if nf in untracked:
+            kept.append(f)
+        elif nf in changed_lines:
+            ln = int(getattr(f, "line", 0) or 0)
+            if ln <= 0 or ln in changed_lines[nf]:
+                kept.append(f)
+    return kept
+
+
+def _finding_to_dict(gate_name: str, f: Any, root: Path) -> dict[str, Any]:
+    return {
+        "gate": gate_name,
+        "rule_id": str(getattr(f, "rule_id", getattr(f, "code", "?"))),
+        "severity": str(getattr(f, "severity", "ERROR")),
+        "file": _norm_rel_file(str(getattr(f, "file", "")), root),
+        "line": int(getattr(f, "line", 0) or 0),
+        "message": str(getattr(f, "message", "")),
+        "detail": str(getattr(f, "detail", "")),
+    }
+
+
+def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
+    rules_map: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+    sev_map = {
+        "ERROR": "error",
+        "HIGH": "error",
+        "CRITICAL": "error",
+        "WARNING": "warning",
+        "MEDIUM": "warning",
+        "INFO": "note",
+        "LOW": "note",
+    }
+    for item in rep.get("findings", []):
+        rid = str(item.get("rule_id") or "DEV_SKILLS_GATE")
+        sev = str(item.get("severity") or "ERROR").upper()
+        level = sev_map.get(sev, "warning")
+        msg_text = str(item.get("message") or item.get("detail") or rid)
+        if item.get("detail") and item.get("message"):
+            msg_text = f"{item['message']} ({item['detail']})"
+        if rid not in rules_map:
+            rules_map[rid] = {
+                "id": rid,
+                "name": rid,
+                "shortDescription": {"text": str(item.get("message") or rid)},
+            }
+        uri = str(item.get("file") or ".")
+        line = max(1, int(item.get("line") or 1))
+        results.append(
+            {
+                "ruleId": rid,
+                "level": level,
+                "message": {"text": msg_text},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri, "uriBaseId": "%SRCROOT%"},
+                            "region": {"startLine": line},
+                        }
+                    }
+                ],
+            }
+        )
+    return {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "dev-skills",
+                        "informationUri": "https://github.com/1y4w1s/dev-skills",
+                        "rules": [rules_map[k] for k in sorted(rules_map)],
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+
+
 def _auto_discover_handoff(
     root: Path,
 ) -> tuple[Path | None, Path | None, Path | None, str | None]:
@@ -112,27 +298,62 @@ def run_deliver_gate(
     profile: str = "strict",
     baseline_path: Path | None = None,
     tier: str = "fast",
+    diff_base: str | None = None,
 ) -> dict[str, Any]:
     root = target.resolve()
     failures: list[str] = []
     checked: list[str] = []
+    all_findings: list[dict[str, Any]] = []
     total_scanned = 0
     excludes = sec_gate._normalize_excludes(exclude_paths)
+    changed_lines: dict[str, set[int]] = {}
+    untracked_files: set[str] = set()
+    diff_active = bool(diff_base and diff_base.strip())
+    if diff_active and diff_base is not None:
+        changed_lines, untracked_files, diff_err = _collect_git_diff_hunks(root, diff_base)
+        if diff_err:
+            return {
+                "status": "FAIL",
+                "passed": False,
+                "scanned_files": 0,
+                "checked": [],
+                "failures": [diff_err],
+                "findings": [],
+                "diff_base": diff_base,
+            }
+        if not changed_lines and not untracked_files:
+            return {
+                "status": "PASS",
+                "passed": True,
+                "scanned_files": 0,
+                "checked": [],
+                "failures": [],
+                "findings": [],
+                "diff_base": diff_base,
+            }
+
+    def _keep(items: list[Any]) -> list[Any]:
+        if not diff_active:
+            return items
+        return _filter_diff_findings(items, root, changed_lines, untracked_files)
 
     if (root / "docs").is_dir():
         checked.append("doc_gate")
-        doc_findings = doc_gate.check_repo(
-            root,
-            lang=lang,
-            exclude_paths=exclude_paths,
-            baseline_path=baseline_path,
-            no_suppress=no_suppress,
+        doc_findings = _keep(
+            doc_gate.check_repo(
+                root,
+                lang=lang,
+                exclude_paths=exclude_paths,
+                baseline_path=baseline_path,
+                no_suppress=no_suppress,
+            )
         )
         total_scanned += sum(
             1
             for p in (root / "docs").rglob("*.md")
             if not sec_gate._is_excluded(p.relative_to(root), excludes)
         )
+        all_findings.extend(_finding_to_dict("doc_gate", f, root) for f in doc_findings)
         if doc_findings:
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")
 
@@ -147,12 +368,17 @@ def run_deliver_gate(
     no_ui = len(ui_rep.unknowns) == 1 and ui_rep.unknowns[0].rule_id == "UI_NO_SCANNED_FILES"
     if not no_ui:
         total_scanned += 1
+    ui_findings = _keep(ui_rep.findings)
+    all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
     if ui_rep.status == "ERROR":
         failures.append("ui_gate: ERROR")
-    elif not no_ui and (ui_rep.findings or (strict_unknown and ui_rep.unknowns)):
+    elif not no_ui and (
+        ui_findings or (not diff_active and strict_unknown and ui_rep.unknowns)
+    ):
         failures.append(
-            f"ui_gate: {len(ui_rep.findings)} finding(s), {len(ui_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(ui_rep.findings)}"
+            f"ui_gate: {len(ui_findings)} finding(s), "
+            f"{0 if diff_active else len(ui_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(ui_findings)}"
         )
 
     checked.append("be_gate")
@@ -164,12 +390,17 @@ def run_deliver_gate(
         no_suppress=no_suppress,
     )
     total_scanned += be_rep.scanned_files
+    be_findings = _keep(be_rep.findings)
+    all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
     if be_rep.status == "ERROR":
         failures.append("be_gate: ERROR")
-    elif be_rep.scanned_files > 0 and (be_rep.findings or (strict_unknown and be_rep.unknowns)):
+    elif be_rep.scanned_files > 0 and (
+        be_findings or (not diff_active and strict_unknown and be_rep.unknowns)
+    ):
         failures.append(
-            f"be_gate: {len(be_rep.findings)} finding(s), {len(be_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(be_rep.findings)}"
+            f"be_gate: {len(be_findings)} finding(s), "
+            f"{0 if diff_active else len(be_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(be_findings)}"
         )
 
     checked.append("sec_gate")
@@ -201,12 +432,17 @@ def run_deliver_gate(
     )
     total_scanned += sec_rep.scanned_files
     no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
+    sec_findings = _keep(sec_rep.findings)
+    all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
     if sec_rep.status == "ERROR":
         failures.append("sec_gate: ERROR")
-    elif not no_sec and (sec_rep.findings or (strict_unknown and sec_rep.unknowns)):
+    elif not no_sec and (
+        sec_findings or (not diff_active and strict_unknown and sec_rep.unknowns)
+    ):
         failures.append(
-            f"sec_gate: {len(sec_rep.findings)} finding(s), {len(sec_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(sec_rep.findings)}"
+            f"sec_gate: {len(sec_findings)} finding(s), "
+            f"{0 if diff_active else len(sec_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(sec_findings)}"
         )
 
     checked.append("db_gate")
@@ -219,12 +455,17 @@ def run_deliver_gate(
     )
     total_scanned += db_rep.scanned_files
     no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == "DB_NO_SCANNED_FILES"
+    db_findings = _keep(db_rep.findings)
+    all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
     if db_rep.status == "ERROR":
         failures.append("db_gate: ERROR")
-    elif not no_db and (db_rep.findings or (strict_unknown and db_rep.unknowns)):
+    elif not no_db and (
+        db_findings or (not diff_active and strict_unknown and db_rep.unknowns)
+    ):
         failures.append(
-            f"db_gate: {len(db_rep.findings)} finding(s), {len(db_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(db_rep.findings)}",
+            f"db_gate: {len(db_findings)} finding(s), "
+            f"{0 if diff_active else len(db_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(db_findings)}",
         )
 
     checked.append("test_gate")
@@ -237,12 +478,17 @@ def run_deliver_gate(
     )
     total_scanned += test_rep.scanned_files
     no_test = len(test_rep.unknowns) == 1 and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
+    test_findings = _keep(test_rep.findings)
+    all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
     if test_rep.status == "ERROR":
         failures.append("test_gate: ERROR")
-    elif not no_test and (test_rep.findings or (strict_unknown and test_rep.unknowns)):
+    elif not no_test and (
+        test_findings or (not diff_active and strict_unknown and test_rep.unknowns)
+    ):
         failures.append(
-            f"test_gate: {len(test_rep.findings)} finding(s), {len(test_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(test_rep.findings)}"
+            f"test_gate: {len(test_findings)} finding(s), "
+            f"{0 if diff_active else len(test_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(test_findings)}"
         )
 
     checked.append("ai_gate")
@@ -255,12 +501,17 @@ def run_deliver_gate(
     )
     total_scanned += ai_rep.scanned_files
     no_ai = len(ai_rep.unknowns) == 1 and ai_rep.unknowns[0].code == "AI_NO_SCANNED_FILES"
+    ai_findings = _keep(ai_rep.findings)
+    all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
     if ai_rep.status == "ERROR":
         failures.append("ai_gate: ERROR")
-    elif not no_ai and (ai_rep.findings or (strict_unknown and ai_rep.unknowns)):
+    elif not no_ai and (
+        ai_findings or (not diff_active and strict_unknown and ai_rep.unknowns)
+    ):
         failures.append(
-            f"ai_gate: {len(ai_rep.findings)} finding(s), {len(ai_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(ai_rep.findings)}"
+            f"ai_gate: {len(ai_findings)} finding(s), "
+            f"{0 if diff_active else len(ai_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(ai_findings)}"
         )
 
     checked.append("rel_gate")
@@ -273,12 +524,17 @@ def run_deliver_gate(
     )
     total_scanned += rel_rep.scanned_files
     no_rel = len(rel_rep.unknowns) == 1 and rel_rep.unknowns[0].code == "REL_NO_SCANNED_FILES"
+    rel_findings = _keep(rel_rep.findings)
+    all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
     if rel_rep.status == "ERROR":
         failures.append("rel_gate: ERROR")
-    elif not no_rel and (rel_rep.findings or (strict_unknown and rel_rep.unknowns)):
+    elif not no_rel and (
+        rel_findings or (not diff_active and strict_unknown and rel_rep.unknowns)
+    ):
         failures.append(
-            f"rel_gate: {len(rel_rep.findings)} finding(s), {len(rel_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(rel_rep.findings)}"
+            f"rel_gate: {len(rel_findings)} finding(s), "
+            f"{0 if diff_active else len(rel_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(rel_findings)}"
         )
 
     checked.append("contract_gate")
@@ -290,14 +546,17 @@ def run_deliver_gate(
         no_suppress=no_suppress,
     )
     total_scanned += contract_rep.scanned_files
+    contract_findings = _keep(contract_rep.findings)
+    all_findings.extend(_finding_to_dict("contract_gate", f, root) for f in contract_findings)
     if contract_rep.status == "ERROR":
         failures.append("contract_gate: ERROR")
     elif contract_rep.scanned_files > 0 and (
-        contract_rep.findings or (strict_unknown and contract_rep.unknowns)
+        contract_findings or (not diff_active and strict_unknown and contract_rep.unknowns)
     ):
         failures.append(
-            f"contract_gate: {len(contract_rep.findings)} finding(s), "
-            f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_rep.findings)}"
+            f"contract_gate: {len(contract_findings)} finding(s), "
+            f"{0 if diff_active else len(contract_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(contract_findings)}"
         )
 
     if prd is None and arch is None:
@@ -357,17 +616,21 @@ def run_deliver_gate(
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
 
-    if total_scanned == 0 and strict_unknown and not failures:
+    if total_scanned == 0 and strict_unknown and not diff_active and not failures:
         failures.append("no_scannable_files: 0 files scanned across all gates")
 
     passed = len(failures) == 0
-    return {
+    out: dict[str, Any] = {
         "status": "PASS" if passed else "FAIL",
         "passed": passed,
         "scanned_files": total_scanned,
         "checked": checked,
         "failures": failures,
+        "findings": all_findings,
     }
+    if diff_active:
+        out["diff_base"] = diff_base
+    return out
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -380,7 +643,9 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
         p.add_argument("--lang", choices=["zh-CN", "en"], default="en")
-        p.add_argument("--format", choices=["text", "json"], default="text")
+        p.add_argument("--format", choices=["text", "json", "sarif"], default="text")
+        p.add_argument("--sarif-out", type=Path, default=None)
+        p.add_argument("--diff-base", type=str, default=None)
         p.add_argument("--allow-unknown", action="store_true")
         p.add_argument("--no-suppress", action="store_true")
         p.add_argument("--require-runtime", action="store_true")
@@ -1112,9 +1377,19 @@ def main(argv: list[str] | None = None) -> int:
         exclude_paths=args.exclude,
         profile=args.profile,
         baseline_path=args.baseline,
+        tier=args.tier,
+        diff_base=args.diff_base,
     )
+    if args.sarif_out is not None:
+        args.sarif_out.parent.mkdir(parents=True, exist_ok=True)
+        args.sarif_out.write_text(
+            json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     if args.format == "json":
         print(json.dumps(rep, ensure_ascii=False, indent=2))
+    elif args.format == "sarif":
+        print(json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2))
     elif rep["passed"]:
         print(f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})")
     else:

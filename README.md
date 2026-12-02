@@ -35,6 +35,22 @@
 
 仅需 **Python 3.10+**，核心门禁零强制第三方依赖。
 
+### 0. 30 秒零配置试跑你的现有项目（只卡本次改动行）
+
+```bash
+# 无需克隆本仓库，直接用 uvx 只扫描你当前分支相对 main 的改动行（零历史噪音）
+uvx --from git+https://github.com/1y4w1s/dev-skills dev-skills-gate check . --diff-base origin/main --profile standard
+```
+
+或在 GitHub PR 工作流中接入官方复合 Action（支持行级 SARIF 告警）：
+
+```yaml
+- uses: 1y4w1s/dev-skills@main
+  with:
+    diff-base: origin/${{ github.base_ref }}
+    profile: standard
+```
+
 ### 1. 一键同步 Skills 到本地宿主（带前置安全审计）
 
 `scripts/install_skills.py` 会在同步前自动调用 `sec_gate.py`（`SEC_SKILL_INJECTION_OR_EXFIL`）拦截提示注入与凭据外泄风险：
