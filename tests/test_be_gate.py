@@ -653,6 +653,12 @@ class TestBeGate(unittest.TestCase):
                 encoding="utf-8",
             )
             (base / "build.rs").write_text("fn main() { Some(1).unwrap(); }\n", encoding="utf-8")
+            (base / "odd_lt.rs").write_text(
+                "fn odd_lifetime_does_not_hide_unwrap<'a>(x: &str) {\n"
+                "    let _ = Some(x).unwrap();\n"
+                "}\n",
+                encoding="utf-8",
+            )
             (base / "main.rs").write_text(
                 "fn run() {\n"
                 "    let v: Option<i32> = Some(1);\n"
@@ -669,7 +675,7 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep.status, "FAIL")
             rule_ids = [f.rule_id for f in rep.findings]
             self.assertEqual(rule_ids.count("BE_GO_UNHANDLED_ERR_OR_GOROUTINE"), 2)
-            self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 1)
+            self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 2)
 
 if __name__ == "__main__":
     unittest.main()

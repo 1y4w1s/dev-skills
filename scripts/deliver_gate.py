@@ -810,6 +810,13 @@ def _check_concurrent_writer_warning(
                     f"CONCURRENT_SESSION_WARNING ({touched_file.name}): "
                     f"another session wrote this file {age}s ago; re-read before editing."
                 )
+    data = {
+        k: v
+        for k, v in data.items()
+        if isinstance(v, dict)
+        and isinstance(v.get("ts"), (int, float))
+        and now - float(v["ts"]) <= 3600
+    }
     data[fkey] = {"session_id": session_key, "ts": now}
     _save_json_dict(state_root, writers_file, data)
     return warn
@@ -868,7 +875,17 @@ def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
         diff_blob = df_proc.stdout if df_proc.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         diff_blob = ""
-    diff_hash = hashlib.sha256((st_proc.stdout + "\n" + diff_blob).encode("utf-8")).hexdigest()[:16]
+    untracked_parts = []
+    for ln in st_proc.stdout.splitlines():
+        if ln.startswith("?? "):
+            up = repo_root / ln[3:].strip().strip(chr(34))
+            if up.is_file() and up.suffix.lower() == ".py":
+                untracked_parts.append(
+                    up.name + ":" + hashlib.sha256(up.read_bytes()).hexdigest()[:12]
+                )
+    diff_hash = hashlib.sha256(
+        (st_proc.stdout + "\n" + diff_blob + "\n" + "|".join(untracked_parts)).encode("utf-8")
+    ).hexdigest()[:16]
     state_root, state_file = _hook_state_file(session_key)
     data = _load_json_dict(state_file)
     if data.get("__stop_tests_passed_hash__") == diff_hash:

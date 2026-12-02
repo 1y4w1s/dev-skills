@@ -1462,6 +1462,60 @@ def _scan_go_file(
     return findings, []
 
 
+def _strip_rust_comments_keep_lines(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append("\n" if text[i] == "\n" else " ")
+                i += 1
+            continue
+        if ch == '"':
+            out.append(ch)
+            i += 1
+            while i < n:
+                sc = text[i]
+                if sc == "\\" and i + 1 < n:
+                    out.append("  ")
+                    i += 2
+                    continue
+                if sc == '"':
+                    out.append(sc)
+                    i += 1
+                    break
+                out.append("\n" if sc == "\n" else " ")
+                i += 1
+            continue
+        if ch == "'" and i + 2 < n:
+            if text[i + 1] == "\\" and i + 3 < n and text[i + 3] == "'":
+                out.append("'  '")
+                i += 4
+                continue
+            if text[i + 1] != "'" and text[i + 2] == "'":
+                out.append("' '")
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _scan_rust_file(
     rs_path: Path,
     rel_path: Path,
@@ -1479,7 +1533,7 @@ def _scan_rust_file(
         ]
     if _is_rust_test_file(rel_path, root_is_test_dir):
         return [], []
-    cleaned = _mask_rust_cfg_test(_strip_js_comments_keep_lines(raw))
+    cleaned = _mask_rust_cfg_test(_strip_rust_comments_keep_lines(raw))
     findings: list[Finding] = []
     msg = messages.get(
         "BE_RUST_UNWRAP_IN_PROD",

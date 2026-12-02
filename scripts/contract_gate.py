@@ -65,7 +65,7 @@ JS_ROUTE_RE = re.compile(
     r"""\b(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*['"](/api/[^'"]+)['"]"""
 )
 FE_API_RE = re.compile(
-    r"""\b(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(\s*['"](/api/[^'"?]+)"""
+    r"""\b(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(\s*['"`](/api/[^'"`?]+)"""
 )
 
 
@@ -108,6 +108,7 @@ def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
 
 def _norm_api_path(path_str: str) -> str:
     clean = path_str.split("?", 1)[0].rstrip("/") or "/"
+    clean = re.sub(r"\$\{[^}]+\}", "{p}", clean)
     clean = re.sub(r"\{[^}]+\}", "{p}", clean)
     clean = re.sub(r":[A-Za-z_][A-Za-z0-9_]*", "{p}", clean)
     return clean
@@ -217,9 +218,27 @@ def check_path_report(
                     )
                 )
 
-        r_pat = PY_ROUTE_RE if ext == ".py" else JS_ROUTE_RE
-        for m in r_pat.finditer(raw):
-            backend_routes.add(_norm_api_path(m.group(1)))
+        if ext == ".py":
+            router_prefixes: dict[str, str] = {}
+            for pm in re.finditer(
+                r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*APIRouter\s*\([^)]*\bprefix\s*=\s*['\"](/api[^'\"]*)['\"]",
+                raw,
+            ):
+                router_prefixes[pm.group(1)] = pm.group(2).rstrip("/")
+            for m in PY_ROUTE_RE.finditer(raw):
+                backend_routes.add(_norm_api_path(m.group(1)))
+            if router_prefixes:
+                for rm in re.finditer(
+                    r"@([A-Za-z_][A-Za-z0-9_]*)\.(?:get|post|put|patch|delete)\s*\(\s*['\"](/[^'\"]*)['\"]",
+                    raw,
+                ):
+                    pref = router_prefixes.get(rm.group(1))
+                    if pref:
+                        sub_p = "" if rm.group(2) == "/" else rm.group(2)
+                        backend_routes.add(_norm_api_path(pref + sub_p))
+        else:
+            for m in JS_ROUTE_RE.finditer(raw):
+                backend_routes.add(_norm_api_path(m.group(1)))
         if ext != ".py":
             for m in FE_API_RE.finditer(raw):
                 ln = 1 + raw[: m.start()].count("\n")

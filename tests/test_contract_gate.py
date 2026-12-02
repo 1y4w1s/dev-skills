@@ -59,5 +59,22 @@ class TestContractGate(unittest.TestCase):
             self.assertEqual(rep.status, "PASS", rep.findings)
 
 
+    def test_api_router_prefix_and_template_literal_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "routes.py").write_text(
+                "router = APIRouter(prefix='/api/v1')\n"
+                "@router.get('/items/{item_id}')\n"
+                "def get_item(item_id: int):\n"
+                "    return {}\n",
+                encoding="utf-8",
+            )
+            (base / "client.ts").write_text(
+                "export const load = (id: string) => fetch(`/api/v1/items/${id}`);\n",
+                encoding="utf-8",
+            )
+            rep = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "PASS", rep.findings)
+
 if __name__ == "__main__":
     unittest.main()
