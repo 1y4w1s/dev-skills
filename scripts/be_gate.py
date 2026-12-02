@@ -1286,6 +1286,8 @@ def _scan_js_ts_file(
         r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
     )
     for m_lp in js_loop_re.finditer(cleaned):
+        if re.search(r"\b(?:attempt|attempts|retry|retries|backoff)\b", m_lp.group(0), re.I):
+            continue
         b_start = m_lp.end() - 1
         depth = 0
         b_end = b_start

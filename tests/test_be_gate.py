@@ -677,5 +677,21 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rule_ids.count("BE_GO_UNHANDLED_ERR_OR_GOROUTINE"), 2)
             self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 2)
 
+    def test_ts_retry_loop_not_flagged_as_n_plus_one(self) -> None:
+        code = (
+            'async function retryFetch(url: string, signal: AbortSignal) {\n'
+            '  for (let attempt = 0; attempt <= 2; attempt++) {\n'
+            '    const res = await fetch(url, { signal });\n'
+            '    if (res.ok) return res;\n'
+            '  }\n'
+            '}\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / 'client.ts'
+            fp.write_text(code, encoding='utf-8')
+            rep = be_gate.check_path_report(fp, lang='en')
+            n1 = [f for f in rep.findings if f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO']
+            self.assertEqual(n1, [])
+
 if __name__ == "__main__":
     unittest.main()
