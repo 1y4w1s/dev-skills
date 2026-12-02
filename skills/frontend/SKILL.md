@@ -17,7 +17,7 @@ description: Frontend and desktop UI engineering execution. Owns interaction sta
 4. **Numeric & Layout Stability**: apply `tabular-nums` to counters, timers, prices, and numeric tables (mark dynamic counters with `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (for JS-rendered tables, scope CSS as `.table-scroll <child>` so `ui_gate.py` detects the scroll ancestor); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text.
 5. **Deterministic Verification Before Claiming Done**:
    - Run `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`, `status=PASS`; `--doctrine` scans `html/css/scss/vue` plus `.tsx`/`.jsx` class-token checks; a clean `ui_gate.py` run is syntax-only, **not visual approval**, and L3c review is required).
-   - Run `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (verify `1440x900`, `820x900`, `375x812`, and `prefers-reduced-motion: reduce`; `SKIPPED_MISSING_RUNTIME` means L3b did not run and must be disclosed in L3c).
+   - **MANDATORY Runtime Gate (HTML)**: run `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (`1440/820/375/320px`, reduced-motion, `>=44x44px` mobile hit targets); fix all failures before claiming done (disclose `SKIPPED_MISSING_RUNTIME` exit `3` in L3c).
    - Present UI reviews with both `Before/After` and `Anti-Slop & Probe` tables (`references/review-checklist.md`) citing exact file:line, probe metrics, and any waived `--doctrine` items.
 
 ## Lazy-Loaded References (Load ONLY When Needed)

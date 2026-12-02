@@ -13,7 +13,7 @@ description: Visual and UX design decisions for web and desktop interfaces. Owns
 When two rules compete on the same surface, resolve strictly in this order:
 1. **Accessibility & Functional Safety**:
    - WCAG AA contrast (`>=4.5:1` body, `>=3:1` large text/UI) and `prefers-reduced-motion`.
-   - Touch hit targets: `>=44x44px` hard floor on mobile for rows, nav, close/back, and primary actions (dense-table compact exception applies to desktop pointer only; non-primary inline mobile controls `>=36x36px` with `>=8px` gap).
+   - Touch hit targets: `>=44x44px` hard floor on mobile for all interactive controls (`a`/`button`/`input`; dense-table compact exception is desktop pointer only).
    - Zero **page-level** horizontal overflow (component-level `overflow-x: auto` scroll wrappers are explicitly allowed for wide tables, code blocks, or long unbreakable tokens).
 2. **Surface Mode**: `Persuade` | `Operate` | `Read` | `Experience` (mutually exclusive per surface, not per company).
 3. **Interaction Frequency Tier**: high-frequency keyboard/daily actions override decorative motion (`100+/day` = `0ms`).
@@ -24,7 +24,7 @@ When two rules compete on the same surface, resolve strictly in this order:
 2. **Establish Hierarchy First**: define primary focal element, secondary support, and chrome suppression (Inverted-L chrome for `Operate`, single focal hero for `Persuade`, calm reading column for `Read`).
 3. **Lock Visual Tokens**: derive surfaces from a minimal perceptual palette (OKLCH/LCH base + accent + contrast) and framework-native spacing scale (4px grid).
 4. **Source Real Assets**: corporate/marketing surfaces require real product UI captures, verified photography, or purposeful diagrams—never synthetic gradient blobs or stock-looking AI hero fills.
-5. **Run Anti-Slop & Visual Critique Pass**: strip decorative badges/chartjunk, and on flagship surfaces execute >= 1 real-screenshot critique & polish loop (`references/art-direction-and-iteration.md`) before handing off to `frontend` (and validate UX spec docs with `python scripts/doc_gate.py check . --profile ux --lang <zh-CN|en>`).
+5. **Anti-Slop & Mandatory Gates**: strip decorative badges/chartjunk, run >= 1 screenshot critique loop on flagship pages (`references/art-direction-and-iteration.md`), validate UX specs via `doc_gate.py check . --profile ux`, and for any HTML page **mandatorily** pass `python scripts/ui_gate.py check <html_file> --strict-unknown` + `python scripts/ui_runtime_probe.py <html_file> --format json --require-runtime` (`>=44x44px` mobile targets, exit `0`).
 
 ## Lazy-Loaded References (Load ONLY When Needed)
 - `references/style-matrix.md` — load when recommending or selecting a visual style (`Business Kind × Surface Mode` gate, `Do Not Use For` matrix, and `variance`/`motion`/`density` dials).
