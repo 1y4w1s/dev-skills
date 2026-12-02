@@ -11,6 +11,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import be_gate  # noqa: E402
+import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
 import sec_gate  # noqa: E402
@@ -184,6 +185,24 @@ def run_deliver_gate(
         failures.append(
             f"sec_gate: {len(sec_rep.findings)} finding(s), {len(sec_rep.unknowns)} unknown(s)"
             f"{_fmt_sample(sec_rep.findings)}"
+        )
+
+    checked.append('db_gate')
+    db_rep = db_gate.check_path_report(
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
+    )
+    total_scanned += db_rep.scanned_files
+    no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == 'DB_NO_SCANNED_FILES'
+    if db_rep.status == 'ERROR':
+        failures.append('db_gate: ERROR')
+    elif not no_db and (db_rep.findings or (strict_unknown and db_rep.unknowns)):
+        failures.append(
+            f'db_gate: {len(db_rep.findings)} finding(s), {len(db_rep.unknowns)} unknown(s)'
+            f'{_fmt_sample(db_rep.findings)}',
         )
 
     if prd is None and arch is None:

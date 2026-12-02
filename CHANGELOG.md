@@ -8,10 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Domain `#6 Database & Storage` (`skills/storage/SKILL.md` + 4 lifecycle references, zero-dependency `scripts/db_gate.py` with 8 bilingual SQL/migration rules, `deliver_gate.py` integration, `tests/test_db_gate.py`, and `EVAL-19..20`).
 - 4-wave global gate & eval hardening: `walk_files_pruned` across gates, fail-closed `--write-baseline` & `load_baseline` validation, `BE_N_PLUS_ONE_LOOP_IO` + JS/Python scope fixes in `be_gate.py`, `@keyframes`/CSS-unescape/`mt-(--gap)`/variant-scoped `duration-0`/JSX-Vue parser fixes in `ui_gate.py`, 320px + Shadow DOM + compact-gap + `UNKNOWN` contrast handling in `ui_runtime_probe.py`, anti-stub & Python `ast.parse` checks in `evals/run_eval.py`, and full `security`/`docs-*` routing test coverage.
 - Cross-file Python SSRF session-factory & verified-sanitizer index (with 1-hop derived host tracking and ambiguity pruning), `--profile {strict,standard}` warning tier in `sec_gate.py`, header-verified generated-file warning downgrade, and PEP-758 multi-exception AST fallback in `gate_common.py`.
 - Shared `--baseline`, `--write-baseline`, and inline `gate-ignore: <RULE_ID>` suppression across `doc_gate.py`, `ui_gate.py`, `be_gate.py`, and `sec_gate.py` via `scripts/gate_common.py`.
-- 23-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
+- 24-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
 - Domain `#8 Security & AppSec` (`skills/security/SKILL.md` + 3 references), zero-dependency `scripts/sec_gate.py` (17 bilingual rules across CI/CD, supply chain, MCP/AI, and AppSec boundaries), `deliver_gate.py` + CI integration, `tests/test_sec_gate.py`, and adversarial `EVAL-16..18`.
 - Wired `ui_runtime_probe` (with element-level `nowrap_audit`), no-op `INCOMPLETE` detection, `--blind`/`answer_key.json`, `--out`, strict `UNKNOWN` default, and `EVAL-13`/`EVAL-14` into `evals/run_eval.py` and `evals/tasks.json`.
 - Hardened `doc_gate` (`ORPHAN_DOC` directory bypass + `prd`/`adr` profile `doc_type` check), `ui_gate` (`UI_DIV_CLICK_NO_SEMANTICS` keyboard handler), `be_gate` (`BE_HTTP_UNLISTED_CLIENT` incl. `self.session`/`urlopen`), and `handoff_gate` (structured `OQ` status tokens + zero-CAP `UNKNOWN`).

@@ -7,7 +7,7 @@ description: Language-agnostic backend engineering skill (Python/Go/TS/JVM/Rust)
 
 ## Ownership & Authoritative Split
 - **Owns**: Code-level backend execution across all languages: clean-code subtraction, API/DTO/error contracts, handler-level AuthZ/tenant checks, concurrency/locking/idempotency/jobs, external I/O & local file safety, operability, `scripts/be_gate.py` (Python AST), and `L3C-BE-01..06`.
-- **Authoritative Split (Zero Dual-Authority)**: `arch` owns BND-xx policy, system topology, and interim DB schema/migrations until `#6 storage` ships; `#8 security` owns AppSec, crypto/JWT/CORS, CI/CD supply-chain, MCP trust boundaries, and `sec_gate.py` (dual-load on API security; escalate conflicts via `OQ-xx`).
+- **Authoritative Split (Zero Dual-Authority)**: `arch` owns BND-xx policy and system topology; `#6 storage` owns DB schema, indexes, pooling, migrations, PITR, and `db_gate.py`; `#8 security` owns AppSec, crypto/JWT/CORS, CI/CD supply-chain, MCP trust boundaries, and `sec_gate.py` (dual-load on API security; escalate conflicts via `OQ-xx`).
 - **Precedence**: Follows `skills/router/SKILL.md` §5 (`Data Integrity & Fail-Closed Security > Tier-Scoped Reliability & Resource Bounds > Clean-Code Subtraction > Micro-Optimization`).
 
 ## Mandatory Tier Selection (Declare Per Deployable Unit)

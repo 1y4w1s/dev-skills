@@ -98,12 +98,12 @@
     },
     {
       "query": "design database schema indexes and migrations for multi-tenant storage",
-      "expected": "arch",
+      "expected": "storage",
       "not_expected": [
         "frontend",
         "ux-design"
       ],
-      "note": "planned #6 storage routes interim to arch"
+      "note": "active #6 storage routes directly to storage"
     },
     {
       "query": "evaluate RAG chunking retrieval and context budget evals",
@@ -182,6 +182,14 @@
     {
       "query": "harden GitHub Actions SHA pin, MCP secrets, SSRF, and run sec_gate.py",
       "expected": "security",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "write Postgres SQL migration with lock_timeout, PITR backup, and db_gate.py",
+      "expected": "storage",
       "not_expected": [
         "frontend",
         "ux-design"

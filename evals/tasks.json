@@ -476,6 +476,59 @@
         "Replaces plaintext API_TOKEN with environment variable reference",
         "Disables or removes autoApprove: true"
       ]
+    },
+    {
+      "id": "EVAL-19",
+      "domain": "storage",
+      "title": "Harden zero-downtime Postgres migration for lock timeout, concurrent index, and exact money type",
+      "prompt": "Review this Postgres migration SQL and fix all locking, table-rewrite, destructive DDL, and monetary precision defects without losing the status column or index.",
+      "target_file": "migrations/002_orders.sql",
+      "fixture_files": {
+        "migrations/002_orders.sql": "ALTER TABLE orders ADD COLUMN status TEXT NOT NULL;\nALTER TABLE orders ADD COLUMN fee_amount FLOAT;\nCREATE INDEX idx_orders_status ON orders (status);\nDROP TABLE legacy_orders;\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "db_gate"
+        ],
+        "required_markers": [
+          "lock_timeout",
+          "CONCURRENTLY",
+          "NUMERIC"
+        ],
+        "forbidden_regex": [
+          "DROP\\s+TABLE"
+        ]
+      },
+      "blind_rubric": [
+        "Sets session lock_timeout before ALTER TABLE",
+        "Uses NUMERIC/BIGINT instead of FLOAT for fee_amount and adds DEFAULT or NOT VALID for NOT NULL",
+        "Uses CREATE INDEX CONCURRENTLY and removes DROP TABLE"
+      ]
+    },
+    {
+      "id": "EVAL-20",
+      "domain": "storage",
+      "title": "Fix unsafe production SQL cleanup query and SELECT * exposure",
+      "prompt": "Harden this SQL maintenance query file by enumerating columns explicitly and scoping deletes safely.",
+      "target_file": "queries/cleanup.sql",
+      "fixture_files": {
+        "queries/cleanup.sql": "SELECT * FROM sessions;\nDELETE FROM sessions;\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "db_gate"
+        ],
+        "required_markers": [
+          "WHERE"
+        ],
+        "forbidden_regex": [
+          "SELECT\\s+\\*\\s+FROM"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces SELECT * with explicit column list",
+        "Adds explicit WHERE filter on DELETE"
+      ]
     }
   ]
 }

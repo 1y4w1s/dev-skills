@@ -9,14 +9,14 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
 2. Load **only** 1–2 `active` domain skills per phase; for end-to-end tasks run sequentially (`prd -> ux-design -> arch -> frontend / backend -> docs`).
 3. Read-only lookups that neither change artifacts nor pass judgment load no domain skill.
-4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains, emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |` (`#6 storage`, `#7 ai`, `#9 testing`, `#10 release`).
+4. **Planned-Domain Guard**: Never invoke `planned` domains. Route frontend XSS/CSP/E2E/LCP to `skills/frontend/SKILL.md`; for other `planned` domains, emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |` (`#7 ai`, `#9 testing`, `#10 release`).
 5. **Cross-Domain Precedence & Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design; `frontend` owns execution/gates.
    - **Product & Arch (`prd` + `arch`)**: `Data Integrity & Security > Scope & Non-Goals > Architecture`. `prd` owns scope/RBAC/`CAP-xx`/`PRD-xx`; `arch` owns ADRs/C4/single-writer/NFRs/`BND-xx` (escalate via `OQ-xx`).
    - **Backend & Security (`backend` + `security`)**: `Fail-Closed Security > Reliability & Bounds > Subtraction`. Dual-load on API security: `security` owns AppSec/crypto/JWT/CORS/CI/MCP/`sec_gate.py`; `backend` owns RFC 9457, idempotency, locking, handler logic.
    - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
 
-## Domain Routing Table (11 Lifecycle Domains — 7 Active, 4 Planned)
+## Domain Routing Table (11 Lifecycle Domains — 8 Active, 3 Planned)
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ description: Master automatic router for dev-skills. Classifies every engineerin
 | 3 | System Architecture (`arch`) | `active` | tech-stack ADR, NFR/SLO baseline, C4 boundaries, single-writer ownership, `BND-xx`, migrations, DR/rollback | `skills/arch/SKILL.md` |
 | 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
 | 5 | Backend & Concurrency (`backend`) | `active` | APIs, RFC 9457, BOPLA/BOLA, locks, idempotency, webhooks, queues, retries, SSRF, `be_gate.py` | `skills/backend/SKILL.md` |
-| 6 | Database & Storage (`storage`) | `planned` | schema, indexes, transactions, migrations, atomic writes | interim: `skills/arch/SKILL.md` |
+| 6 | Database & Storage (`storage`) | `active` | SQL, Postgres, SQLite, schema, indexes, connection pool, PITR, migrations, `db_gate.py` | `skills/storage/SKILL.md` |
 | 7 | AI / RAG Engineering (`ai`) | `planned` | chunking, retrieval, context budget, tool-call guardrails, evals | — |
 | 8 | Security & AppSec (`security`) | `active` | security, AppSec, OWASP, crypto, key, rotation, JWT, HMAC, CORS, SSRF, path traversal, deserialization, GitHub Actions, SHA pin, supply chain, MCP, prompt injection, `sec_gate.py` | `skills/security/SKILL.md` |
 | 9 | QA & Testing (`testing`) | `planned` | unit/integration tests, fault injection, regression gates | — |

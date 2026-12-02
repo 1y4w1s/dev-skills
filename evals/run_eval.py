@@ -17,6 +17,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import be_gate  # noqa: E402
+import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
 import sec_gate  # noqa: E402
@@ -31,9 +32,18 @@ ACTIVE_DOMAINS = {
     "frontend",
     "backend",
     "security",
+    "storage",
     "docs-orchestrator",
 }
-VALID_GATES = {"ui_gate", "be_gate", "sec_gate", "doc_gate", "ui_runtime_probe", "handoff_gate"}
+VALID_GATES = {
+    "db_gate",
+    "ui_gate",
+    "be_gate",
+    "sec_gate",
+    "doc_gate",
+    "ui_runtime_probe",
+    "handoff_gate",
+}
 VALID_DOC_PROFILES = {"general", "prd", "adr"}
 
 
@@ -336,6 +346,13 @@ def grade_arm(
                 reasons.append(
                     f"be_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)"
+                )
+        elif gate_name == "db_gate":
+            rep = db_gate.check_path_report(target, lang="en", no_suppress=True)
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"db_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "sec_gate":
             rep = sec_gate.check_path_report(target, lang="en")

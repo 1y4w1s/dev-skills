@@ -63,6 +63,14 @@
     "SEC_APP_INJECTION_SQL_OR_CMD": "Use parameterized SQL queries and argument-list process calls; avoid f-string/concat SQL and shell=True/os.system/exec",
     "SEC_APP_CRYPTO_JWT_CORS": "Use CSPRNG secrets, constant-time compare_digest, verified JWT signatures (no alg=none), and never combine CORS * with credentials",
     "SEC_DECODE_ERROR": "Security scan target file is not valid UTF-8 and could not be decoded",
-    "BE_N_PLUS_ONE_LOOP_IO": "Avoid outbound HTTP calls inside loops (N+1 I/O); batch or fetch concurrently outside the loop"
+    "BE_N_PLUS_ONE_LOOP_IO": "Avoid outbound HTTP calls inside loops (N+1 I/O); batch or fetch concurrently outside the loop",
+    "DB_DESTRUCTIVE_DDL": "Avoid destructive DROP TABLE/COLUMN or TRUNCATE in migrations; use expand-contract after zero readers remain",
+    "DB_UNSAFE_DML_NO_WHERE": "DELETE or UPDATE without a WHERE clause risks wiping or corrupting the entire table",
+    "DB_DDL_MISSING_LOCK_TIMEOUT": "Set session lock_timeout before ALTER TABLE or PARTITION OF to prevent DDL lock queuing outages",
+    "DB_CREATE_INDEX_NOT_CONCURRENT": "Use CREATE INDEX CONCURRENTLY on existing tables to avoid blocking production writes",
+    "DB_NOT_NULL_WITHOUT_DEFAULT": "Avoid ALTER TABLE ... ADD COLUMN NOT NULL without DEFAULT or NOT VALID; backfill first",
+    "DB_FLOAT_MONEY_COLUMN": "Never use FLOAT/REAL/DOUBLE for monetary or balance columns; use integer minor units or NUMERIC",
+    "DB_SELECT_STAR": "Avoid SELECT * in production queries/views; enumerate columns explicitly",
+    "DB_DECODE_ERROR": "SQL file is not valid UTF-8 and could not be decoded"
   }
 }

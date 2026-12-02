@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+import db_gate  # noqa: E402
+
+
+class TestDbGate(unittest.TestCase):
+    def test_detects_all_seven_sql_rules(self) -> None:
+        bad_sql = chr(10).join([
+            'CREATE TABLE payments (id BIGINT PRIMARY KEY, total_amount FLOAT)' + chr(59),
+            'ALTER TABLE users ADD COLUMN role TEXT NOT NULL' + chr(59),
+            'CREATE INDEX idx_users_role ON users (role)' + chr(59),
+            'DROP TABLE legacy_audit' + chr(59),
+            'DELETE FROM sessions' + chr(59),
+            'SELECT * FROM users' + chr(59),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'bad.sql'
+            p.write_text(bad_sql, encoding='utf-8')
+            rep = db_gate.check_path_report(p, lang='en')
+            self.assertEqual(rep.status, 'FAIL')
+            expected = set(db_gate.DB_RULE_IDS) - {'DB_DECODE_ERROR'}
+            self.assertEqual({f.rule_id for f in rep.findings}, expected)
+
+    def test_clean_migration_and_sqlite_exemptions(self) -> None:
+        sq = chr(39)
+        good_pg = chr(10).join([
+            '-- safe migration',
+            'SET LOCAL lock_timeout = ' + sq + '2s' + sq + chr(59),
+            'CREATE TABLE orders (id BIGINT PRIMARY KEY, total_cents BIGINT)' + chr(59),
+            'CREATE INDEX idx_orders_id ON orders (id)' + chr(59),
+            'ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT '
+            + sq + 'open' + sq + chr(59),
+            'CREATE INDEX CONCURRENTLY idx_orders_status ON orders (status)' + chr(59),
+            'SELECT id, status FROM orders WHERE EXISTS (SELECT * FROM users)' + chr(59),
+        ])
+        good_sqlite = chr(10).join([
+            'PRAGMA journal_mode = WAL' + chr(59),
+            'ALTER TABLE items ADD COLUMN tag TEXT DEFAULT ' + sq + 'x' + sq + chr(59),
+            'CREATE INDEX idx_items_tag ON items (tag)' + chr(59),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '001_pg.sql').write_text(good_pg, encoding='utf-8')
+            (root / '002_sqlite.sql').write_text(good_sqlite, encoding='utf-8')
+            rep = db_gate.check_path_report(root, lang='zh-CN')
+            self.assertEqual(rep.status, 'PASS', rep)
+
+    def test_write_baseline_fail_closed_and_self_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            txt = base / 'empty.txt'
+            txt.write_text('hi', encoding='utf-8')
+            self.assertEqual(
+                db_gate.main([
+                    'check', str(txt), '--write-baseline', str(base / 'bl.json')
+                ]),
+                1,
+            )
+            gbk = base / 'bad_enc.sql'
+            gbk.write_bytes('SELECT 1'.encode('utf-16'))
+            rep = db_gate.check_path_report(gbk, lang='en')
+            self.assertEqual(rep.status, 'UNKNOWN')
+            self.assertEqual(rep.unknowns[0].code, 'DB_DECODE_ERROR')
+        self.assertEqual(db_gate.main(['self-test']), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

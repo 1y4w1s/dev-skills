@@ -1,0 +1,576 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import gate_common
+
+DB_RULE_IDS = (
+    'DB_DESTRUCTIVE_DDL',
+    'DB_UNSAFE_DML_NO_WHERE',
+    'DB_DDL_MISSING_LOCK_TIMEOUT',
+    'DB_CREATE_INDEX_NOT_CONCURRENT',
+    'DB_NOT_NULL_WITHOUT_DEFAULT',
+    'DB_FLOAT_MONEY_COLUMN',
+    'DB_SELECT_STAR',
+    'DB_DECODE_ERROR',
+)
+
+SKIP_DIRS = {
+    '.git',
+    '.venv',
+    'venv',
+    '__pycache__',
+    'node_modules',
+    '.pytest_cache',
+    'dist',
+    'build',
+}
+
+MONEY_COL_RE = re.compile(
+    r'(?:^|)(?:price|amount|balance|fee|cost|salary|revenue|refund|subtotal)(?:$|)',
+    re.IGNORECASE,
+)
+FLOAT_TYPE_RE = re.compile(
+    r'^(?:float|real|double|float4|float8|binary_float|binary_double)\b',
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class UnknownItem:
+    code: str
+    file: str
+    line: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class GateReport:
+    status: str
+    passed: bool | None
+    scanned_files: int
+    findings: list[Finding]
+    unknowns: list[UnknownItem]
+    warnings: list[Finding] = field(default_factory=list)
+
+
+def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / 'locales')
+    target = base / f'{lang}.json'
+    if not target.is_file():
+        available = sorted(p.stem for p in base.glob('*.json')) if base.is_dir() else []
+        raise FileNotFoundError(f'Locale {lang!r} not found in {base}. Available: {available}')
+    return json.loads(target.read_text(encoding='utf-8'))
+
+
+def _strip_sql_comments_keep_lines(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_sq = False
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            out.append(ch)
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+            i += 1
+            continue
+        if ch == "'":
+            in_sq = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == '-' and i + 1 < n and text[i + 1] == '-':
+            out.append('  ')
+            i += 2
+            while i < n and text[i] != '\n':
+                out.append(' ')
+                i += 1
+            continue
+        if ch == '/' and i + 1 < n and text[i + 1] == '*':
+            out.append('  ')
+            i += 2
+            while i < n:
+                if text[i] == '*' and i + 1 < n and text[i + 1] == '/':
+                    out.append('  ')
+                    i += 2
+                    break
+                out.append('\n' if text[i] == '\n' else ' ')
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
+
+
+def _split_sql_statements(cleaned: str) -> list[tuple[int, str]]:
+    stmts: list[tuple[int, str]] = []
+    buf: list[str] = []
+    in_sq = False
+    start_line = 1
+    cur_line = 1
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        ch = cleaned[i]
+        if not buf and ch.isspace():
+            if ch == '\n':
+                cur_line += 1
+            i += 1
+            continue
+        if not buf:
+            start_line = cur_line
+        if ch == '\n':
+            cur_line += 1
+        if in_sq:
+            buf.append(ch)
+            if ch == "'" and i + 1 < n and cleaned[i + 1] == "'":
+                buf.append(cleaned[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+            i += 1
+            continue
+        if ch == "'":
+            in_sq = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == ';':
+            stmt = ''.join(buf).strip()
+            if stmt:
+                stmts.append((start_line, stmt))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = ''.join(buf).strip()
+    if tail:
+        stmts.append((start_line, tail))
+    return stmts
+
+
+def _norm_table_name(raw: str) -> str:
+    return raw.strip().strip('"').strip('`').lower().split('.')[-1]
+
+
+def _scan_sql_file(
+    sql_path: Path, rel_path: Path, messages: dict[str, str]
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    try:
+        raw = sql_path.read_text(encoding='utf-8-sig')
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [
+            UnknownItem(
+                'DB_DECODE_ERROR',
+                rel_str,
+                1,
+                messages.get('DB_DECODE_ERROR', str(exc)[:120]),
+            )
+        ]
+    cleaned = _strip_sql_comments_keep_lines(raw)
+    stmts = _split_sql_statements(cleaned)
+    findings: list[Finding] = []
+    is_sqlite = any(re.match(r'^PRAGMA\b', st, re.I) for _, st in stmts)
+    has_lock_timeout = False
+    created_tables: set[str] = set()
+
+    for line_no, stmt in stmts:
+        low = ' '.join(stmt.split())
+        if re.search(
+            r'^SET\s+(?:LOCAL\s+|SESSION\s+)?lock_timeout\b',
+            low,
+            re.I,
+        ):
+            has_lock_timeout = True
+            continue
+        m_ct = re.match(
+            r'^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?'
+            r'([^(\s]+)',
+            low,
+            re.I,
+        )
+        if m_ct:
+            created_tables.add(_norm_table_name(m_ct.group(1)))
+            if (
+                re.search(r'\bPARTITION\s+OF\b', low, re.I)
+                and not has_lock_timeout
+                and not is_sqlite
+            ):
+                findings.append(
+                    Finding(
+                        'DB_DDL_MISSING_LOCK_TIMEOUT',
+                        'error',
+                        rel_str,
+                        line_no,
+                        messages['DB_DDL_MISSING_LOCK_TIMEOUT'],
+                        'CREATE TABLE ... PARTITION OF without lock_timeout',
+                    )
+                )
+            paren_idx = stmt.find('(')
+            if paren_idx != -1:
+                for col_ln_off, raw_col_line in enumerate(stmt[paren_idx + 1:].splitlines()):
+                    for col_line in raw_col_line.split(','):
+                        cm = re.match(
+                            r'^\s*[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s+([A-Za-z0-9_]+)',
+                            col_line,
+                        )
+                        if (
+                            cm
+                            and MONEY_COL_RE.search(cm.group(1))
+                            and FLOAT_TYPE_RE.match(cm.group(2))
+                        ):
+                            findings.append(
+                                Finding(
+                                    'DB_FLOAT_MONEY_COLUMN',
+                                    'error',
+                                    rel_str,
+                                    line_no + stmt[:paren_idx].count('\n') + col_ln_off,
+                                    messages['DB_FLOAT_MONEY_COLUMN'],
+                                    f'{cm.group(1)} {cm.group(2)}',
+                                )
+                            )
+
+        if re.search(
+            r'^DROP\s+(?:TABLE|DATABASE|SCHEMA)\b|^TRUNCATE\b',
+            low,
+            re.I,
+        ) or re.search(
+            r'^ALTER\s+TABLE\b.*?\bDROP\s+COLUMN\b',
+            low,
+            re.I,
+        ):
+            findings.append(
+                Finding(
+                    'DB_DESTRUCTIVE_DDL',
+                    'error',
+                    rel_str,
+                    line_no,
+                    messages['DB_DESTRUCTIVE_DDL'],
+                    low[:72],
+                )
+            )
+
+        if re.match(
+            r'^(?:DELETE\s+FROM|UPDATE\s+[^\s]+\s+SET)\b',
+            low,
+            re.I,
+        ):
+            if not re.search(r'\bWHERE\b', low, re.I):
+                findings.append(
+                    Finding(
+                        'DB_UNSAFE_DML_NO_WHERE',
+                        'error',
+                        rel_str,
+                        line_no,
+                        messages['DB_UNSAFE_DML_NO_WHERE'],
+                        low[:72],
+                    )
+                )
+
+        if re.match(r'^ALTER\s+TABLE\b', low, re.I):
+            if not has_lock_timeout and not is_sqlite:
+                findings.append(
+                    Finding(
+                        'DB_DDL_MISSING_LOCK_TIMEOUT',
+                        'error',
+                        rel_str,
+                        line_no,
+                        messages['DB_DDL_MISSING_LOCK_TIMEOUT'],
+                        'ALTER TABLE without lock_timeout',
+                    )
+                )
+            m_add = re.search(
+                (r'\bADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?[`"]?'
+                r'([A-Za-z_][A-Za-z0-9_]*)[`"]?\s+([A-Za-z0-9_]+)(.*)'),
+                low,
+                re.I,
+            )
+            if m_add:
+                if MONEY_COL_RE.search(m_add.group(1)) and FLOAT_TYPE_RE.match(m_add.group(2)):
+                    findings.append(
+                        Finding(
+                            'DB_FLOAT_MONEY_COLUMN',
+                            'error',
+                            rel_str,
+                            line_no,
+                            messages['DB_FLOAT_MONEY_COLUMN'],
+                            f'{m_add.group(1)} {m_add.group(2)}',
+                        )
+                    )
+                rest = m_add.group(3)
+                if (
+                    re.search(r'\bNOT\s+NULL\b', rest, re.I)
+                    and not re.search(r'\bDEFAULT\b', rest, re.I)
+                    and not re.search(r'\bNOT\s+VALID\b', rest, re.I)
+                ):
+                    findings.append(
+                        Finding(
+                            'DB_NOT_NULL_WITHOUT_DEFAULT',
+                            'error',
+                            rel_str,
+                            line_no,
+                            messages['DB_NOT_NULL_WITHOUT_DEFAULT'],
+                            f'ADD COLUMN {m_add.group(1)} NOT NULL without DEFAULT',
+                        )
+                    )
+
+        m_idx = re.match(
+            r'^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)'
+            r'(?:IF\s+NOT\s+EXISTS\s+)?(?:[^\s]+\s+)?ON\s+(?!ONLY\b)([^(\s]+)',
+            low,
+            re.I,
+        )
+        if m_idx and not is_sqlite:
+            tbl = _norm_table_name(m_idx.group(1))
+            if tbl not in created_tables:
+                findings.append(
+                    Finding(
+                        'DB_CREATE_INDEX_NOT_CONCURRENT',
+                        'error',
+                        rel_str,
+                        line_no,
+                        messages['DB_CREATE_INDEX_NOT_CONCURRENT'],
+                        f'CREATE INDEX on {tbl} without CONCURRENTLY',
+                    )
+                )
+
+        if re.search(
+            r'\bSELECT\s+\*\s+FROM\b', low, re.I
+        ):
+            if not re.search(
+                r'\bEXISTS\s*\(\s*SELECT\s+\*\s+FROM\b'
+                r'',
+                low,
+                re.I,
+            ):
+                findings.append(
+                    Finding(
+                        'DB_SELECT_STAR',
+                        'error',
+                        rel_str,
+                        line_no,
+                        messages['DB_SELECT_STAR'],
+                        'SELECT * FROM',
+                    )
+                )
+
+    return findings, []
+
+
+def _norm_rel_prefix(raw: str) -> str:
+    norm = raw.strip().replace('\\', '/')
+    while norm.startswith('./'):
+        norm = norm[2:]
+    return norm.strip('/')
+
+
+def _collect_sql_files(
+    target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
+) -> list[tuple[Path, Path]]:
+    excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
+    if target.is_file():
+        return [(target, Path(target.name))] if target.suffix.lower() == '.sql' else []
+    files: list[tuple[Path, Path]] = []
+    for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
+        if not p.is_file() or p.suffix.lower() != '.sql':
+            continue
+        rel = p.relative_to(target)
+        norm = _norm_rel_prefix(rel.as_posix())
+        if any(norm == pref or norm.startswith(pref + '/') for pref in excludes):
+            continue
+        files.append((p, rel))
+    return files
+
+
+def check_path_report(
+    target: Path,
+    lang: str = 'zh-CN',
+    locales_dir: Path | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
+    baseline_path: Path | None = None,
+    no_suppress: bool = False,
+) -> GateReport:
+    target = target.resolve()
+    locale = load_locale(lang, locales_dir=locales_dir)
+    messages: dict[str, str] = locale['messages']
+    if not target.exists():
+        return GateReport(
+            status='ERROR',
+            passed=False,
+            scanned_files=0,
+            findings=[],
+            unknowns=[UnknownItem('DB_TARGET_NOT_FOUND', target.as_posix(), 0, 'target not found')],
+        )
+    sql_files = _collect_sql_files(target, exclude_paths=exclude_paths)
+    if not sql_files:
+        return GateReport(
+            status='UNKNOWN',
+            passed=None,
+            scanned_files=0,
+            findings=[],
+            unknowns=[
+                UnknownItem('DB_NO_SCANNED_FILES', target.as_posix(), 0, 'no SQL files found')
+            ],
+        )
+    all_findings: list[Finding] = []
+    all_unknowns: list[UnknownItem] = []
+    for sp, rel in sql_files:
+        fl, ul = _scan_sql_file(sp, rel, messages)
+        all_findings.extend(fl)
+        all_unknowns.extend(ul)
+
+    all_findings, _ = gate_common.filter_suppressed_findings(
+        all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
+    )
+    if baseline_path is not None:
+        all_findings, _ = gate_common.filter_baseline(
+            all_findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
+        )
+    all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
+    status = 'FAIL' if all_findings else ('UNKNOWN' if all_unknowns else 'PASS')
+    return GateReport(
+        status=status,
+        passed=(True if status == 'PASS' else (None if status == 'UNKNOWN' else False)),
+        scanned_files=len(sql_files),
+        findings=all_findings,
+        unknowns=all_unknowns,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='db_gate',
+        description='Zero-dependency static quality gate for SQL schemas, migrations, and DML.',
+    )
+    sub = parser.add_subparsers(dest='command', required=True)
+    chk = sub.add_parser('check', help='Scan .sql files for schema, lock, and safety defects.')
+    chk.add_argument('target', nargs='?', default='.', help='File or directory to scan.')
+    chk.add_argument('--lang', default='zh-CN', help='Locale pack name in locales/.')
+    chk.add_argument('--strict-unknown', action='store_true', help='Exit 1 on UNKNOWN.')
+    chk.add_argument('--format', choices=['text', 'json'], default='text')
+    chk.add_argument('--exclude', action='append', default=[], help='Relative prefix to exclude.')
+    chk.add_argument('--no-suppress', action='store_true', help='Ignore gate-ignore comments.')
+    chk.add_argument('--baseline', type=Path, default=None, help='Baseline JSON path.')
+    chk.add_argument('--write-baseline', type=Path, default=None, help='Write baseline JSON.')
+    sub.add_parser('self-test', help='Run embedded negative/positive self-tests.')
+    return parser
+
+
+def run_self_test(lang: str = 'zh-CN') -> int:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        bad = base / 'bad.sql'
+        bad.write_text(
+            'DROP TABLE users' + ';' + '\n' + 'DELETE FROM orders' + ';' + '\n',
+            encoding='utf-8',
+        )
+        good = base / 'good.sql'
+        good.write_text(
+            "SET LOCAL lock_timeout = '2s';" + '\n'
+            + 'CREATE TABLE orders (id BIGINT PRIMARY KEY, total_cents BIGINT)' + ';' + '\n'
+            + 'CREATE INDEX idx_orders_id ON orders (id)' + ';' + '\n',
+            encoding='utf-8',
+        )
+        ok = (
+            check_path_report(bad, lang=lang).status == 'FAIL'
+            and check_path_report(good, lang=lang).status == 'PASS'
+        )
+        print('[PASS] db_gate self-test OK' if ok else '[FAIL] db_gate self-test failed')
+        return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    args = build_parser().parse_args(argv)
+    if args.command == 'self-test':
+        return run_self_test()
+    if args.command == 'check':
+        try:
+            report = check_path_report(
+                Path(args.target),
+                lang=args.lang,
+                exclude_paths=args.exclude,
+                baseline_path=args.baseline,
+                no_suppress=args.no_suppress,
+            )
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            print(f'[ERROR] {exc}', file=sys.stderr)
+            return 2
+
+        if args.write_baseline is not None:
+            if report.status == 'ERROR':
+                for u in report.unknowns:
+                    print(f'[ERROR] {u.code} {u.file}:{u.line} - {u.detail}', file=sys.stderr)
+                return 2
+            if report.status == 'UNKNOWN':
+                for u in report.unknowns:
+                    print(f'[UNKNOWN] {u.code} {u.file}:{u.line} - {u.detail}', file=sys.stderr)
+                return 1
+            written = gate_common.write_baseline(
+                args.write_baseline, report.findings, root_id=Path(args.target).resolve().name
+            )
+            print(f'[PASS] wrote {written} baseline finding(s) to {args.write_baseline}')
+            return 0
+
+        eff_pass = False if (report.status == 'UNKNOWN' and args.strict_unknown) else report.passed
+        payload = {
+            'status': report.status,
+            'passed': eff_pass,
+            'scanned_files': report.scanned_files,
+            'count': len(report.findings),
+            'unknown_count': len(report.unknowns),
+            'findings': [asdict(f) for f in report.findings],
+            'unknowns': [asdict(u) for u in report.unknowns],
+        }
+        if args.format == 'json':
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            if report.status == 'PASS':
+                print(f'[PASS] db gate clean ({args.lang}, {report.scanned_files} file(s))')
+            else:
+                for f in report.findings:
+                    print(f'[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})')
+                for u in report.unknowns:
+                    tag = 'ERROR' if report.status == 'ERROR' else 'UNKNOWN'
+                    print(f'[{tag}] {u.code} {u.file}:{u.line} - {u.detail}')
+                if report.findings:
+                    print(f'Total findings: {len(report.findings)}')
+        if report.status == 'ERROR':
+            return 2
+        if report.status == 'FAIL' or (report.status == 'UNKNOWN' and args.strict_unknown):
+            return 1
+        return 0
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

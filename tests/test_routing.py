@@ -73,6 +73,7 @@ class TestRouting(unittest.TestCase):
             "frontend",
             "backend",
             "security",
+            "storage",
             "docs-init",
             "docs-orchestrator",
             "docs-worker",

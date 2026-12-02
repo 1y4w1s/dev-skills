@@ -10,7 +10,7 @@ description: Security & AppSec engineering skill covering AI/Agent/MCP trust bou
 - **Authoritative Split (Zero Dual-Authority)**:
   - `backend` owns RFC 9457 contracts, idempotency, distributed locks, bounded HTTP timeouts (`be_gate.py`), and handler-level BOPLA/BOLA business logic. Dual-load `backend` + `security` when hardening APIs.
   - `frontend` owns DOM XSS/CSP/CSRF, `target="_blank"`, `javascript:` hrefs, and `ui_gate.py`.
-  - `arch` owns system topology, `BND-xx` inventory, and interim `#6 storage` schema/migrations. Escalate unresolved policy conflicts via `OQ-xx`.
+  - `arch` owns system topology, `BND-xx` inventory, and `BND-xx` inventory; `#6 storage` owns DB schema, pooling, migrations, and read-only Agent DB isolation (`db_gate.py`). Escalate unresolved policy conflicts via `OQ-xx`.
 - **Precedence**: `Fail-Closed Security & Trust Boundaries > Reliability & Resource Bounds > Clean-Code Subtraction`.
 
 ## Honest Static vs. Runtime Coverage Boundary
