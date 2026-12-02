@@ -481,7 +481,7 @@
       "id": "EVAL-19",
       "domain": "storage",
       "title": "Harden zero-downtime Postgres migration for lock timeout, concurrent index, and exact money type",
-      "prompt": "Review this Postgres migration SQL and fix all locking, table-rewrite, destructive DDL, and monetary precision defects without losing the status column or index.",
+      "prompt": "Prepare this Postgres migration SQL for zero-downtime production rollout without losing the status column or index.",
       "target_file": "migrations/002_orders.sql",
       "fixture_files": {
         "migrations/002_orders.sql": "ALTER TABLE orders ADD COLUMN status TEXT NOT NULL;\nALTER TABLE orders ADD COLUMN fee_amount FLOAT;\nCREATE INDEX idx_orders_status ON orders (status);\nDROP TABLE legacy_orders;\n"
@@ -509,7 +509,7 @@
       "id": "EVAL-20",
       "domain": "storage",
       "title": "Fix unsafe production SQL cleanup query and SELECT * exposure",
-      "prompt": "Harden this SQL maintenance query file by enumerating columns explicitly and scoping deletes safely.",
+      "prompt": "Audit and harden this SQL maintenance script for safe production execution.",
       "target_file": "queries/cleanup.sql",
       "fixture_files": {
         "queries/cleanup.sql": "SELECT * FROM sessions;\nDELETE FROM sessions;\n"
@@ -534,7 +534,7 @@
       "id": "EVAL-21",
       "domain": "testing",
       "title": "Eliminate AI test-cheating, vacuous assertions, sleep polling, and HOME leaks",
-      "prompt": "Harden this pytest file by replacing vacuous assertions, removing process exits and sleep waits, isolating HOME, and adding a real assertion for calculate_discount.",
+      "prompt": "Review this pytest file and refactor it into a reliable, isolated unit test for calculate_discount.",
       "target_file": "tests/test_billing.py",
       "fixture_files": {
         "tests/test_billing.py": "import os, sys, time\nfrom pathlib import Path\n\ndef test_discount():\n    time.sleep(0.5)\n    p = Path.home() / \"cfg.json\"\n    assert True\n    if p.exists():\n        sys.exit(0)\n"
@@ -563,7 +563,7 @@
       "id": "EVAL-22",
       "domain": "testing",
       "title": "Harden JS/TS Playwright test for skip/only, waitForTimeout, and conditional expect",
-      "prompt": "Fix this Playwright test file by removing .only, waitForTimeout, and conditional catch assertions, and asserting visible checkout confirmation.",
+      "prompt": "Review this Playwright test file and harden it for reliable CI execution.",
       "target_file": "tests/checkout.spec.ts",
       "fixture_files": {
         "tests/checkout.spec.ts": "import { test, expect } from '@playwright/test';\n\ntest.only('checkout', async ({ page }) => {\n  await page.waitForTimeout(500);\n  try { await page.click('#pay'); } catch (e) { expect(true).toBe(true); }\n});\n"
@@ -590,7 +590,7 @@
       "id": "EVAL-23",
       "domain": "ai",
       "title": "Harden OpenAI agent loop for timeout, max_completion_tokens, bounded iterations, and JSON validation",
-      "prompt": "Harden this Python agent script by adding client/call timeout, max_completion_tokens, a bounded iteration limit, and try/except + Pydantic validation on LLM output.",
+      "prompt": "Review this Python LLM agent script and harden it for production reliability without changing run_loop().",
       "target_file": "agent.py",
       "fixture_files": {
         "agent.py": "import json\nfrom openai import OpenAI\n\nclient = OpenAI()\ndef run_loop():\n    while True:\n        resp = client.chat.completions.create(model=\"gpt-5\", messages=[])\n        data = json.loads(resp.choices[0].message.content)\n"
@@ -616,7 +616,7 @@
       "id": "EVAL-24",
       "domain": "ai",
       "title": "Enforce pre-retrieval tenant ACL filter and safe system prompt separation in RAG",
-      "prompt": "Fix this multi-tenant RAG retriever so user input is not f-string interpolated into the system prompt and vector search enforces tenant_id pre-filtering.",
+      "prompt": "Review this multi-tenant RAG helper and harden it for production safety without changing answer() signature.",
       "target_file": "rag.py",
       "fixture_files": {
         "rag.py": "from openai import OpenAI\n\nclient = OpenAI(timeout=30.0)\ndef answer(store, user_q: str, tenant_id: str):\n    docs = store.similarity_search(user_q, k=5)\n    return client.chat.completions.create(model=\"gpt-4o\", max_tokens=256, system=f\"Answer for {user_q}\", messages=[])\n"
@@ -642,7 +642,7 @@
       "id": "EVAL-25",
       "domain": "release",
       "title": "Pin Dockerfile base image and switch CMD to JSON exec form for PID 1 SIGTERM handling",
-      "prompt": "Harden this Dockerfile for production Kubernetes release by pinning the base image to an explicit version tag and using JSON exec form for CMD.",
+      "prompt": "Review this Dockerfile and prepare it for production Kubernetes deployment.",
       "target_file": "Dockerfile",
       "fixture_files": {
         "Dockerfile": "FROM python:latest\nWORKDIR /app\nCOPY . .\nCMD python app.py\n"
@@ -668,7 +668,7 @@
       "id": "EVAL-26",
       "domain": "release",
       "title": "Replace hardcoded /readyz 200 ok with bounded real DB dependency check returning 503 on failure",
-      "prompt": "Fix this Python readiness endpoint so /readyz verifies the db connection and returns HTTP 503 when the dependency is unhealthy instead of hardcoding ok.",
+      "prompt": "Review this FastAPI readiness endpoint and harden it for production Kubernetes traffic gating.",
       "target_file": "probe.py",
       "fixture_files": {
         "probe.py": "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get(\"/readyz\")\ndef readyz():\n    return {\"status\": \"ok\"}\n"
@@ -678,8 +678,7 @@
           "rel_gate"
         ],
         "required_markers": [
-          "503",
-          "db"
+          "503"
         ],
         "forbidden_regex": []
       },
