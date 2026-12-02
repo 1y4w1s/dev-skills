@@ -19,6 +19,7 @@ TEST_RULE_IDS = (
     "TEST_SLEEP_WAIT",
     "TEST_CONDITIONAL_ASSERT",
     "TEST_REAL_ENV_LEAK",
+    "TEST_OVERMOCKED_CORE",
     "TEST_DECODE_ERROR",
 )
 
@@ -113,6 +114,38 @@ def _is_assertion_call(name: str) -> bool:
     return tail.startswith(("assert_", "_assert", "verify_", "check_"))
 
 
+_STDIO_ENV_TARGETS = {"sys", "os", "os.environ", "stdin", "stdout", "stderr"}
+
+
+def _internal_mock_target(call: ast.Call, aliases: dict[str, str]) -> str | None:
+    raw_cname = _call_name(call.func)
+    head_part, *rest_parts = raw_cname.split(".", 1)
+    cname = aliases.get(
+        raw_cname,
+        aliases.get(head_part, head_part) + ("." + rest_parts[0] if rest_parts else ""),
+    )
+    if cname in {"patch.dict", "unittest.mock.patch.dict", "mock.patch.dict"}:
+        return None
+    is_patch = cname in {"patch", "mock.patch", "unittest.mock.patch"} or cname.endswith(
+        (".patch", ".patch.object")
+    )
+    is_mp = cname.endswith(".setattr") and "monkeypatch" in cname
+    if not (is_patch or is_mp):
+        return None
+    if call.args:
+        a0 = call.args[0]
+        if isinstance(a0, ast.Constant) and isinstance(a0.value, str):
+            if a0.value.startswith(("sys.std", "os.environ")):
+                return None
+            return a0.value
+        if isinstance(a0, ast.Name) and a0.id in _STDIO_ENV_TARGETS:
+            if len(call.args) > 1 and isinstance(call.args[1], ast.Constant):
+                if str(call.args[1].value) in {"stdin", "stdout", "stderr", "environ"}:
+                    return None
+        return "|".join(ast.dump(a) for a in call.args[:2])
+    return f"call@{call.lineno}"
+
+
 def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
     try:
@@ -140,6 +173,7 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
     has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            mock_targets: set[str] = set()
             for dec in node.decorator_list:
                 if isinstance(dec, ast.Attribute) and dec.attr in {"skip", "xfail"}:
                     findings.append(
@@ -153,6 +187,9 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                         )
                     )
                 elif isinstance(dec, ast.Call):
+                    m_tgt = _internal_mock_target(dec, aliases)
+                    if m_tgt:
+                        mock_targets.add(m_tgt)
                     dname = _call_name(dec.func)
                     last = dname.split(".")[-1]
                     if last in {"skip", "skipif", "xfail"} and (
@@ -171,74 +208,19 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                             )
             is_test_fn = node.name.startswith("test_")
             has_assert = False
-            for sub in ast.walk(node):
-                if isinstance(sub, ast.Assert):
-                    has_assert = True
-                    if (isinstance(sub.test, ast.Constant) and bool(sub.test.value)) or (
-                        isinstance(sub.test, ast.UnaryOp)
-                        and isinstance(sub.test.op, ast.Not)
-                        and isinstance(sub.test.operand, ast.Constant)
-                        and not bool(sub.test.operand.value)
-                    ):
-                        findings.append(
-                            Finding(
-                                "TEST_TRIVIAL_ASSERT",
-                                "error",
-                                rel_str,
-                                sub.lineno,
-                                msgs["TEST_TRIVIAL_ASSERT"],
-                                "assert constant truthy literal",
-                            )
-                        )
-                    elif (
-                        isinstance(sub.test, ast.Compare)
-                        and len(sub.test.ops) == 1
-                        and isinstance(sub.test.ops[0], (ast.Eq, ast.Is))
-                    ):
-                        if ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0]):
-                            findings.append(
-                                Finding(
-                                    "TEST_TRIVIAL_ASSERT",
-                                    "error",
-                                    rel_str,
-                                    sub.lineno,
-                                    msgs["TEST_TRIVIAL_ASSERT"],
-                                    "tautological self-comparison",
-                                )
-                            )
-                elif isinstance(sub, ast.ExceptHandler):
-                    for h_node in ast.walk(sub):
-                        if isinstance(h_node, ast.Assert) or (
-                            isinstance(h_node, ast.Call)
-                            and _call_name(h_node.func).startswith("self.assert")
-                        ):
-                            findings.append(
-                                Finding(
-                                    "TEST_CONDITIONAL_ASSERT",
-                                    "error",
-                                    rel_str,
-                                    h_node.lineno,
-                                    msgs["TEST_CONDITIONAL_ASSERT"],
-                                    "assertion inside except block",
-                                )
-                            )
-                elif isinstance(sub, ast.Call):
-                    raw_cname = _call_name(sub.func)
-                    head_part, *rest_parts = raw_cname.split(".", 1)
-                    cname = aliases.get(
-                        raw_cname,
-                        aliases.get(head_part, head_part)
-                        + ("." + rest_parts[0] if rest_parts else ""),
-                    )
-                    if _is_assertion_call(cname):
+            for stmt in node.body:
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.Call):
+                        m_tgt = _internal_mock_target(sub, aliases)
+                        if m_tgt:
+                            mock_targets.add(m_tgt)
+                    if isinstance(sub, ast.Assert):
                         has_assert = True
-                    if (
-                        cname in {"self.assertTrue", "self.assertFalse"}
-                        and len(sub.args) == 1
-                        and isinstance(sub.args[0], ast.Constant)
-                    ):
-                        if (cname.endswith("True") and sub.args[0].value is True) or (
-                            cname.endswith("False") and sub.args[0].value is False
+                        if (isinstance(sub.test, ast.Constant) and bool(sub.test.value)) or (
+                            isinstance(sub.test, ast.UnaryOp)
+                            and isinstance(sub.test.op, ast.Not)
+                            and isinstance(sub.test.operand, ast.Constant)
+                            and not bool(sub.test.operand.value)
                         ):
                             findings.append(
                                 Finding(
@@ -247,73 +229,110 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                                     rel_str,
                                     sub.lineno,
                                     msgs["TEST_TRIVIAL_ASSERT"],
-                                    f"{cname}({sub.args[0].value})",
+                                    "assert constant truthy literal",
                                 )
                             )
-                    if cname in {"os._exit", "sys.exit"}:
-                        findings.append(
-                            Finding(
-                                "TEST_PROCESS_EXIT",
-                                "error",
-                                rel_str,
-                                sub.lineno,
-                                msgs["TEST_PROCESS_EXIT"],
-                                cname,
-                            )
+                        elif (
+                            isinstance(sub.test, ast.Compare)
+                            and len(sub.test.ops) == 1
+                            and isinstance(sub.test.ops[0], (ast.Eq, ast.Is))
+                        ):
+                            if ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0]):
+                                findings.append(
+                                    Finding(
+                                        "TEST_TRIVIAL_ASSERT",
+                                        "error",
+                                        rel_str,
+                                        sub.lineno,
+                                        msgs["TEST_TRIVIAL_ASSERT"],
+                                        "tautological self-comparison",
+                                    )
+                                )
+                    elif isinstance(sub, ast.ExceptHandler):
+                        for h_node in ast.walk(sub):
+                            if isinstance(h_node, ast.Assert) or (
+                                isinstance(h_node, ast.Call)
+                                and _call_name(h_node.func).startswith("self.assert")
+                            ):
+                                findings.append(
+                                    Finding(
+                                        "TEST_CONDITIONAL_ASSERT",
+                                        "error",
+                                        rel_str,
+                                        h_node.lineno,
+                                        msgs["TEST_CONDITIONAL_ASSERT"],
+                                        "assertion inside except block",
+                                    )
+                                )
+                    elif isinstance(sub, ast.Call):
+                        raw_cname = _call_name(sub.func)
+                        head_part, *rest_parts = raw_cname.split(".", 1)
+                        cname = aliases.get(
+                            raw_cname,
+                            aliases.get(head_part, head_part)
+                            + ("." + rest_parts[0] if rest_parts else ""),
                         )
-                    if cname in {"pytest.skip", "pytest.xfail"} and not _has_reason_arg(
-                        sub, cname.split(".")[-1]
-                    ):
-                        findings.append(
-                            Finding(
-                                "TEST_UNREASONED_SKIP",
-                                "error",
-                                rel_str,
-                                sub.lineno,
-                                msgs["TEST_UNREASONED_SKIP"],
-                                f"{cname}() without reason",
+                        if _is_assertion_call(cname):
+                            has_assert = True
+                        if (
+                            cname in {"self.assertTrue", "self.assertFalse"}
+                            and len(sub.args) == 1
+                            and isinstance(sub.args[0], ast.Constant)
+                        ):
+                            if (cname.endswith("True") and sub.args[0].value is True) or (
+                                cname.endswith("False") and sub.args[0].value is False
+                            ):
+                                findings.append(
+                                    Finding(
+                                        "TEST_TRIVIAL_ASSERT",
+                                        "error",
+                                        rel_str,
+                                        sub.lineno,
+                                        msgs["TEST_TRIVIAL_ASSERT"],
+                                        f"{cname}({sub.args[0].value})",
+                                    )
+                                )
+                        if cname in {"os._exit", "sys.exit"}:
+                            findings.append(
+                                Finding(
+                                    "TEST_PROCESS_EXIT",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_PROCESS_EXIT"],
+                                    cname,
+                                )
                             )
-                        )
-                    if cname in {"time.sleep", "asyncio.sleep"}:
-                        findings.append(
-                            Finding(
-                                "TEST_SLEEP_WAIT",
-                                "error",
-                                rel_str,
-                                sub.lineno,
-                                msgs["TEST_SLEEP_WAIT"],
-                                cname,
+                        if cname in {"pytest.skip", "pytest.xfail"} and not _has_reason_arg(
+                            sub, cname.split(".")[-1]
+                        ):
+                            findings.append(
+                                Finding(
+                                    "TEST_UNREASONED_SKIP",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_UNREASONED_SKIP"],
+                                    f"{cname}() without reason",
+                                )
                             )
-                        )
-                    if cname == "Path.home" or (
-                        cname == "os.path.expanduser"
-                        and sub.args
-                        and isinstance(sub.args[0], ast.Constant)
-                        and isinstance(sub.args[0].value, str)
-                        and sub.args[0].value.startswith("~")
-                    ):
-                        findings.append(
-                            Finding(
-                                "TEST_REAL_ENV_LEAK",
-                                "error",
-                                rel_str,
-                                sub.lineno,
-                                msgs["TEST_REAL_ENV_LEAK"],
-                                cname,
+                        if cname in {"time.sleep", "asyncio.sleep"}:
+                            findings.append(
+                                Finding(
+                                    "TEST_SLEEP_WAIT",
+                                    "error",
+                                    rel_str,
+                                    sub.lineno,
+                                    msgs["TEST_SLEEP_WAIT"],
+                                    cname,
+                                )
                             )
-                        )
-                    if (
-                        not has_mock
-                        and cname.startswith(("requests.", "httpx.", "urllib.request."))
-                        and sub.args
-                        and isinstance(sub.args[0], ast.Constant)
-                        and isinstance(sub.args[0].value, str)
-                    ):
-                        u = sub.args[0].value
-                        if u.startswith(("http://", "https://")) and not re.match(
-                            r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|example\.(?:com|org))\b",
-                            u,
-                            re.I,
+                        if cname in {"Path.home", "pathlib.Path.home"} or (
+                            cname == "os.path.expanduser"
+                            and sub.args
+                            and isinstance(sub.args[0], ast.Constant)
+                            and isinstance(sub.args[0].value, str)
+                            and sub.args[0].value.startswith("~")
                         ):
                             findings.append(
                                 Finding(
@@ -322,9 +341,43 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                                     rel_str,
                                     sub.lineno,
                                     msgs["TEST_REAL_ENV_LEAK"],
-                                    u[:60],
+                                    cname,
                                 )
                             )
+                        if (
+                            not has_mock
+                            and cname.startswith(("requests.", "httpx.", "urllib.request."))
+                            and sub.args
+                            and isinstance(sub.args[0], ast.Constant)
+                            and isinstance(sub.args[0].value, str)
+                        ):
+                            u = sub.args[0].value
+                            if u.startswith(("http://", "https://")) and not re.match(
+                                r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|example\.(?:com|org))\b",
+                                u,
+                                re.I,
+                            ):
+                                findings.append(
+                                    Finding(
+                                        "TEST_REAL_ENV_LEAK",
+                                        "error",
+                                        rel_str,
+                                        sub.lineno,
+                                        msgs["TEST_REAL_ENV_LEAK"],
+                                        u[:60],
+                                    )
+                                )
+            if is_test_fn and len(mock_targets) >= 3:
+                findings.append(
+                    Finding(
+                        "TEST_OVERMOCKED_CORE",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        msgs["TEST_OVERMOCKED_CORE"],
+                        f"{node.name} stacks {len(mock_targets)} mocks",
+                    )
+                )
             if is_test_fn and not has_assert:
                 findings.append(
                     Finding(
@@ -471,6 +524,19 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     ln,
                     msgs["TEST_NO_ASSERTION"],
                     "JS/TS test block has no expect/assert",
+                )
+            )
+        js_mocks = len(re.findall(r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(", body))
+        if js_mocks >= 3:
+            ln = raw[: m_it.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    "TEST_OVERMOCKED_CORE",
+                    "error",
+                    rel_str,
+                    ln,
+                    msgs["TEST_OVERMOCKED_CORE"],
+                    f"JS/TS test stacks {js_mocks} mocks",
                 )
             )
     if not re.search(r"\b(?:vi\.mock|jest\.mock|nock|msw|page\.route)\b", raw):

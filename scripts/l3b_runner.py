@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -140,6 +141,73 @@ def probe_sqlite_migrations(target: Path) -> EngineResult:
         conn.close()
 
 
+def probe_postgres_migrations(
+    target: Path,
+    *,
+    pg_url: str | None = None,
+    which_fn: Callable[[str], str | None] = _default_which,
+    runner_fn: Callable[[list[str], Path], subprocess.CompletedProcess[str]] = _default_runner,
+) -> EngineResult:
+    mig_dir = target / "migrations" if target.is_dir() else target.parent
+    sqls = sorted(mig_dir.glob("*.sql")) if mig_dir.is_dir() else []
+    if not sqls:
+        return EngineResult(
+            "postgres_migration_replay", "storage", "NOT_APPLICABLE", 0, "no migrations/*.sql found"
+        )
+    has_pg_sql = any(
+        PG_ONLY_RE.search(sp.read_text(encoding="utf-8-sig", errors="replace")) for sp in sqls
+    )
+    raw_url = pg_url if pg_url is not None else os.environ.get("DEV_SKILLS_PG_URL", "")
+    resolved_url = raw_url.strip()
+    if not has_pg_sql and not resolved_url:
+        return EngineResult(
+            "postgres_migration_replay", "storage", "NOT_APPLICABLE", 0, "no postgres SQL dialect"
+        )
+    if not resolved_url:
+        return EngineResult(
+            "postgres_migration_replay",
+            "storage",
+            "SKIPPED_MISSING_RUNTIME",
+            None,
+            "DEV_SKILLS_PG_URL not set for postgres migrations",
+        )
+    if which_fn("psql") is None:
+        return EngineResult(
+            "postgres_migration_replay",
+            "storage",
+            "SKIPPED_MISSING_RUNTIME",
+            None,
+            "psql binary not found on PATH",
+        )
+    cwd = target if target.is_dir() else target.parent
+    for sp in sqls:
+        proc = runner_fn(
+            [
+                "psql",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "--single-transaction",
+                "-d",
+                resolved_url,
+                "-f",
+                str(sp),
+            ],
+            cwd,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:160]
+            return EngineResult(
+                "postgres_migration_replay", "storage", "FAIL", proc.returncode, detail or sp.name
+            )
+    return EngineResult(
+        "postgres_migration_replay",
+        "storage",
+        "PASS",
+        0,
+        f"replayed {len(sqls)} postgres migration(s) cleanly",
+    )
+
+
 def probe_http_endpoint(url: str, expected_status: int = 200) -> EngineResult:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -177,6 +245,8 @@ def run_l3b(
     require_runtime: bool = False,
     readyz_url: str | None = None,
     expect_readyz_status: int = 200,
+    mutation: bool = False,
+    pg_url: str | None = None,
     which_fn: Callable[[str], str | None] = _default_which,
     runner_fn: Callable[[list[str], Path], subprocess.CompletedProcess[str]] = _default_runner,
 ) -> dict[str, Any]:
@@ -209,6 +279,11 @@ def run_l3b(
         specs.append(
             ("cargo", "backend/rust", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"])
         )
+    if mutation:
+        if any(f.suffix.lower() == ".py" for f in buckets["code"]):
+            specs.append(("mutmut", "testing", ["mutmut", "run"]))
+        if any(f.suffix.lower() in {".ts", ".tsx", ".js", ".jsx"} for f in buckets["code"]):
+            specs.append(("stryker", "testing", ["stryker", "run"]))
 
     results: list[EngineResult] = []
     for eng, dom, cmd in specs:
@@ -227,6 +302,11 @@ def run_l3b(
     mig_res = probe_sqlite_migrations(root)
     if mig_res.status != "NOT_APPLICABLE":
         results.append(mig_res)
+    pg_res = probe_postgres_migrations(
+        root, pg_url=pg_url, which_fn=which_fn, runner_fn=runner_fn
+    )
+    if pg_res.status != "NOT_APPLICABLE":
+        results.append(pg_res)
     if readyz_url:
         results.append(probe_http_endpoint(readyz_url, expected_status=expect_readyz_status))
 
@@ -253,6 +333,8 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--require-runtime", action="store_true")
     chk.add_argument("--readyz-url", default=None)
     chk.add_argument("--expect-readyz-status", type=int, default=200)
+    chk.add_argument("--mutation", action="store_true")
+    chk.add_argument("--pg-url", default=None)
     chk.add_argument("--format", choices=["text", "json"], default="text")
     return p
 
@@ -266,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
         require_runtime=args.require_runtime,
         readyz_url=args.readyz_url,
         expect_readyz_status=args.expect_readyz_status,
+        mutation=args.mutation,
+        pg_url=args.pg_url,
     )
     if args.format == "json":
         print(json.dumps(rep, ensure_ascii=False, indent=2))

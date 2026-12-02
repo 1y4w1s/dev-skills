@@ -390,6 +390,80 @@ def _attach_error_listeners(
     page.on("pageerror", _on_pageerror)
 
 
+def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
+    if not hasattr(page, "locator") or not hasattr(page, "keyboard"):
+        return []
+    issues: list[dict[str, Any]] = []
+    destructive = (
+        "delete",
+        "remove",
+        "destroy",
+        "reset",
+        "logout",
+        "sign out",
+        "删除",
+        "重置",
+        "退出",
+        "注销",
+    )
+    try:
+        btns = page.locator("button:visible, [role='button']:visible")
+        count = min(btns.count(), 8)
+    except Exception as exc:  # noqa: BLE001
+        return [{"kind": "interaction_query_error", "detail": str(exc)[:100]}]
+    clicked = 0
+    for idx in range(count):
+        if clicked >= 3:
+            break
+        loc = btns.nth(idx)
+        try:
+            if not loc.is_enabled():
+                continue
+            label = (loc.inner_text(timeout=300) or "").strip()
+            if any(tok in label.lower() for tok in destructive):
+                continue
+            if loc.get_attribute("type") == "submit":
+                continue
+            loc.click(timeout=1000)
+            clicked += 1
+            if hasattr(page, "wait_for_timeout"):
+                page.wait_for_timeout(120)
+            state = page.evaluate(
+                """() => {
+                  const docEl = document.documentElement;
+                  const overflow = docEl.scrollWidth - docEl.clientWidth;
+                  const modalSel =
+                    "[role='dialog']:not([hidden]), dialog[open], [aria-modal='true']";
+                  const modal = document.querySelector(modalSel);
+                  let modalFocusOk = true;
+                  if (modal) {
+                    const cs = getComputedStyle(modal);
+                    if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+                      const ae = document.activeElement;
+                      modalFocusOk = Boolean(ae && (modal.contains(ae) || modal === ae));
+                    }
+                  }
+                  return { overflow, hasModal: Boolean(modal), modalFocusOk };
+                }"""
+            )
+            if isinstance(state, dict):
+                if state.get("overflow", 0) > 0:
+                    issues.append(
+                        {
+                            "kind": "interaction_overflow",
+                            "button": label[:24],
+                            "overflow": state["overflow"],
+                        }
+                    )
+                if state.get("hasModal"):
+                    if not state.get("modalFocusOk", True):
+                        issues.append({"kind": "modal_focus_not_trapped", "button": label[:24]})
+                    page.keyboard.press("Escape")
+        except Exception as exc:  # noqa: BLE001
+            issues.append({"kind": "interaction_click_error", "detail": str(exc)[:100]})
+    return issues
+
+
 def probe_target(
     target: str,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
@@ -452,6 +526,11 @@ def probe_target(
                             "isReducedMotion": vp["reduced_motion"] == "reduce",
                         },
                     )
+                    interaction_issues = (
+                        _run_safe_interaction_probe(page)
+                        if vp["name"] == "desktop_1440x900"
+                        else []
+                    )
                 except Exception as exc:  # noqa: BLE001
                     return {
                         "status": "ERROR",
@@ -474,6 +553,7 @@ def probe_target(
                     or bool(dom_metrics["missing_tabular_nums"])
                     or bool(dom_metrics["low_contrast"])
                     or bool(reduced_violations)
+                    or bool(interaction_issues)
                 )
                 if vp_failed:
                     any_fail = True
@@ -483,6 +563,7 @@ def probe_target(
                         "passed": not vp_failed,
                         "console_errors": console_errors,
                         "page_errors": page_errors,
+                        "interaction_issues": interaction_issues,
                         **dom_metrics,
                     }
                 )

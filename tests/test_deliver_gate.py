@@ -342,6 +342,55 @@ class TestDeliverGate(unittest.TestCase):
                 with patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))):
                     self.assertEqual(deliver_gate.main(["hook"]), 0)
 
+    def test_pre_tool_use_git_grep_injects_cross_file_callers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shared = root / "shared_tax.py"
+            shared.write_text(
+                "def compute_tax(amount):\n    return amount * 0.1\n", encoding="utf-8"
+            )
+            (root / "orders.py").write_text(
+                "from shared_tax import compute_tax\nTOTAL = compute_tax(100)\n",
+                encoding="utf-8",
+            )
+            (root / "test_tax.py").write_text(
+                "from shared_tax import compute_tax\n"
+                "def test_tax():\n    assert compute_tax(10) == 1\n",
+                encoding="utf-8",
+            )
+            for cmd in (
+                ["git", "init"],
+                ["git", "config", "user.email", "ci@example.com"],
+                ["git", "config", "user.name", "CI"],
+                ["git", "add", "."],
+                ["git", "commit", "-m", "init"],
+            ):
+                subprocess.run(
+                    cmd, cwd=root, check=True, capture_output=True, text=True, encoding="utf-8"
+                )
+            pre_ev = {
+                "cwd": str(root),
+                "session_id": "s-git-grep",
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": str(shared),
+                    "old_string": "def compute_tax(amount):",
+                },
+            }
+            buf = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(pre_ev))),
+                patch.object(sys, "stdout", buf),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+            out = json.loads(buf.getvalue())
+            ctx = out["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("CHANGE_IMPACT_HINT", ctx)
+            self.assertIn("compute_tax", ctx)
+            self.assertIn("orders.py", ctx)
+            self.assertIn("test_tax.py", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()

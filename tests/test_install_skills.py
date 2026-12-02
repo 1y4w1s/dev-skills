@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +45,58 @@ class TestInstallSkills(unittest.TestCase):
             self.assertFalse(blocked["passed"])
             self.assertEqual(blocked["status"], "BLOCKED_BY_SEC_GATE")
             self.assertFalse((base / "out").exists())
+
+    def test_write_claude_hooks_merges_idempotently_and_runs_e2e(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            claude_dir = repo / ".claude"
+            claude_dir.mkdir()
+            (claude_dir / "settings.json").write_text(
+                json.dumps({"permissions": {"allow": ["Read"]}, "hooks": {"PreToolUse": []}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                install_skills.main(["--write-claude-hooks", str(repo)]),
+                0,
+            )
+            self.assertEqual(
+                install_skills.main(["--write-claude-hooks", str(repo)]),
+                0,
+            )
+            data = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["permissions"], {"allow": ["Read"]})
+            for ev in ("PreToolUse", "PostToolUse", "Stop"):
+                self.assertEqual(len(data["hooks"][ev]), 1)
+            cmd_str = data["hooks"]["Stop"][0]["hooks"][0]["command"]
+            cmd_parts = shlex.split(cmd_str, posix=True)
+            cmd_parts[0] = sys.executable
+
+            (repo / "app.py").write_text("x = 1" + chr(10), encoding="utf-8")
+            p_ok = subprocess.run(
+                cmd_parts,
+                input=json.dumps({"cwd": str(repo), "hook_event_name": "Stop"}),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+
+            (repo / "app.py").write_text(
+                "import pickle" + chr(10) + "pickle.loads(b'x')" + chr(10),
+                encoding="utf-8",
+            )
+            p_bad = subprocess.run(
+                cmd_parts,
+                input=json.dumps({"cwd": str(repo), "hook_event_name": "Stop"}),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
 
 
 if __name__ == "__main__":

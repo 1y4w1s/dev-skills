@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -108,6 +109,42 @@ def verify_sync(source_root: Path, dest_dir: Path) -> dict[str, Any]:
     }
 
 
+def write_claude_hooks(
+    project_root: Path,
+    deliver_gate_path: Path | None = None,
+) -> Path:
+    gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
+    cmd = f"python {gate_script.as_posix()} hook"
+    settings_path = project_root / ".claude" / "settings.json"
+    data: dict[str, Any] = {}
+    if settings_path.is_file():
+        loaded = json.loads(settings_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            data = loaded
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        hooks = {}
+        data["hooks"] = hooks
+    entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
+    for ev in ("PreToolUse", "PostToolUse", "Stop"):
+        arr = hooks.get(ev)
+        if not isinstance(arr, list):
+            arr = []
+        if not any(
+            isinstance(item, dict)
+            and any(
+                isinstance(h, dict) and "deliver_gate.py hook" in str(h.get("command", ""))
+                for h in item.get("hooks", [])
+            )
+            for item in arr
+        ):
+            arr.append(entry)
+        hooks[ev] = arr
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return settings_path
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="install_skills",
@@ -119,11 +156,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--skip-audit", action="store_true")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--write-claude-hooks", type=Path, default=None)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.write_claude_hooks is not None:
+        out = write_claude_hooks(args.write_claude_hooks)
+        print(f"[PASS] wrote Claude hooks -> {out}")
+        return 0
     dest = args.dest if args.dest is not None else resolve_host_dest(args.host)
     if args.check:
         chk = verify_sync(args.source, dest)

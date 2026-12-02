@@ -17,6 +17,7 @@ class TestTestGate(unittest.TestCase):
             [
                 "import os, sys, time, pytest, requests",
                 "from pathlib import Path",
+                "from unittest.mock import patch",
                 "@pytest.mark.skip",
                 "def test_bad():",
                 "    time.sleep(0.1)",
@@ -30,6 +31,11 @@ class TestTestGate(unittest.TestCase):
                 "    sys.exit(0)",
                 "def test_empty():",
                 "    x = 1 + 1",
+                "@patch('app.svc.a')",
+                "@patch('app.svc.b')",
+                "@patch('app.svc.c')",
+                "def test_overmocked(a, b, c):",
+                "    assert a is not None",
             ]
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,6 +146,21 @@ class TestTestGate(unittest.TestCase):
             )
             rep = test_gate.check_path_report(p, lang="en")
             self.assertEqual([f.rule_id for f in rep.findings], ["TEST_REAL_ENV_LEAK"])
+
+    def test_stdio_and_env_patches_not_flagged_as_overmocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "test_io_ok.py"
+            p.write_text(
+                "import io, sys\nfrom unittest.mock import patch\n"
+                "def test_cli():\n"
+                "    with patch.dict('os.environ', {'X': '1'}), "
+                "patch.object(sys, 'stdin', io.StringIO('')), "
+                "patch.object(sys, 'stdout', io.StringIO()):\n"
+                "        assert sys.stdin.read() == ''\n",
+                encoding="utf-8",
+            )
+            rep = test_gate.check_path_report(p, lang="en")
+            self.assertEqual(rep.status, "PASS", rep.findings)
 
 
 if __name__ == "__main__":

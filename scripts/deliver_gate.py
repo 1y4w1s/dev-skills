@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -402,6 +404,53 @@ def _is_high_blast_path(cand: Path, repo_root: Path) -> bool:
     )
 
 
+_SYMBOL_DEF_RE = re.compile(
+    r"(?:^|\n)\s*(?:async\s+)?(?:def|class|export\s+(?:async\s+)?function|export\s+const)\s+([A-Za-z_]\w{2,})"
+)
+
+
+def _extract_probe_symbol(cand: Path, tool_input: dict[str, Any] | None) -> str | None:
+    if isinstance(tool_input, dict):
+        old_s = tool_input.get("old_string")
+        if isinstance(old_s, str) and old_s.strip():
+            m = _SYMBOL_DEF_RE.search(old_s)
+            if m:
+                return m.group(1)
+    try:
+        head = cand.read_text(encoding="utf-8", errors="replace")[:4096]
+    except OSError:
+        return None
+    for m in _SYMBOL_DEF_RE.finditer(head):
+        sym = m.group(1)
+        if not sym.startswith("_"):
+            return sym
+    return None
+
+
+def _find_cross_file_callers(cand: Path, repo_root: Path, symbol: str) -> list[str]:
+    try:
+        rel_self = cand.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel_self = cand.as_posix()
+    try:
+        proc = subprocess.run(
+            ["git", "grep", "-l", "-F", symbol],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    hits = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip() and ln.strip() != rel_self]
+    return hits[:8]
+
+
 def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> int:
     state_root = Path(
         os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
@@ -437,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     hook_event = ""
     session_key = ""
     touched_file: Path | None = None
+    hook_tool_input: dict[str, Any] | None = None
     repo_root = target
     if args.command == "hook":
         try:
@@ -478,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
                 if hook_event in {"PreToolUse", "PostToolUse"}:
                     ti = payload.get("tool_input")
                     if isinstance(ti, dict):
+                        hook_tool_input = ti
                         fp_val = ti.get("file_path") or ti.get("path")
                         if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
                             cand_fp = Path(fp_val)
@@ -517,26 +568,37 @@ def main(argv: list[str] | None = None) -> int:
                     session_key or str(repo_root.resolve()), touched_file, rep["passed"]
                 )
             if rep["passed"]:
-                if (
-                    hook_event == "PreToolUse"
-                    and touched_file is not None
-                    and _is_high_blast_path(touched_file, repo_root)
-                ):
-                    hint = (
-                        f"CHANGE_IMPACT_HINT ({touched_file.name}): high-blast-radius path; "
-                        "verify callers via git grep and confirm Two-Way vs One-Way reversibility "
-                        "per skills/change-impact/SKILL.md."
-                    )
-                    print(
-                        json.dumps(
-                            {
-                                "hookSpecificOutput": {
-                                    "hookEventName": "PreToolUse",
-                                    "additionalContext": hint,
-                                }
-                            }
+                if hook_event == "PreToolUse" and touched_file is not None:
+                    high_blast = _is_high_blast_path(touched_file, repo_root)
+                    sym = _extract_probe_symbol(touched_file, hook_tool_input)
+                    callers = _find_cross_file_callers(touched_file, repo_root, sym) if sym else []
+                    if high_blast or len(callers) >= 2:
+                        caller_note = (
+                            f" Callers/tests referencing `{sym}` ({len(callers)}): "
+                            f"{', '.join(callers)}."
+                            if callers
+                            else ""
                         )
-                    )
+                        hint = (
+                            f"CHANGE_IMPACT_HINT ({touched_file.name}): "
+                            + (
+                                "high-blast-radius path; "
+                                if high_blast
+                                else f"shared symbol `{sym}` referenced across files; "
+                            )
+                            + "confirm Two-Way vs One-Way reversibility per "
+                            "skills/change-impact/SKILL.md." + caller_note
+                        )
+                        print(
+                            json.dumps(
+                                {
+                                    "hookSpecificOutput": {
+                                        "hookEventName": "PreToolUse",
+                                        "additionalContext": hint,
+                                    }
+                                }
+                            )
+                        )
                 return 0
             reason = ", ".join(rep["failures"])
             if hook_event == "PostToolUse" and touched_file is not None and fail_count >= 2:

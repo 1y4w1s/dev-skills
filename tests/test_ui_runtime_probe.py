@@ -263,6 +263,50 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertEqual(bad_out["status"], "FAIL")
             self.assertFalse(bad_out["passed"])
 
+    def test_safe_interaction_probe_detects_modal_focus_and_overflow(self) -> None:
+        class _FakeBtn:
+            def is_enabled(self) -> bool:
+                return True
+
+            def inner_text(self, timeout: int = 300) -> str:
+                return "Open Settings"
+
+            def get_attribute(self, _name: str) -> str | None:
+                return None
+
+            def click(self, timeout: int = 1000) -> None:
+                return None
+
+        class _FakeLocator:
+            def count(self) -> int:
+                return 1
+
+            def nth(self, _i: int) -> _FakeBtn:
+                return _FakeBtn()
+
+        class _FakeKeyboard:
+            def __init__(self) -> None:
+                self.keys: list[str] = []
+
+            def press(self, key: str) -> None:
+                self.keys.append(key)
+
+        class _InteractivePage:
+            def __init__(self) -> None:
+                self.keyboard = _FakeKeyboard()
+
+            def locator(self, _sel: str) -> _FakeLocator:
+                return _FakeLocator()
+
+            def evaluate(self, _script: str) -> dict[str, Any]:
+                return {"overflow": 24, "hasModal": True, "modalFocusOk": False}
+
+        page = _InteractivePage()
+        issues = ui_runtime_probe._run_safe_interaction_probe(page)
+        kinds = {i["kind"] for i in issues}
+        self.assertEqual(kinds, {"interaction_overflow", "modal_focus_not_trapped"})
+        self.assertEqual(page.keyboard.keys, ["Escape"])
+
 
 if __name__ == "__main__":
     unittest.main()

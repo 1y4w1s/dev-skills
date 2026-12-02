@@ -99,6 +99,56 @@ class TestL3bRunner(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_mutation_and_postgres_migration_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "app.py").write_text("x = 1" + chr(10), encoding="utf-8")
+            (base / "index.ts").write_text("export const x = 1;" + chr(10), encoding="utf-8")
+            mig = base / "migrations"
+            mig.mkdir()
+            (mig / "001_pg.sql").write_text(
+                "CREATE TABLE t (id SERIAL PRIMARY KEY, payload JSONB);" + chr(10),
+                encoding="utf-8",
+            )
+            miss_pg = l3b_runner.probe_postgres_migrations(base, pg_url="")
+            self.assertEqual(miss_pg.status, "SKIPPED_MISSING_RUNTIME")
+            miss_psql = l3b_runner.probe_postgres_migrations(
+                base, pg_url="postgres://localhost/db", which_fn=lambda _b: None
+            )
+            self.assertEqual(miss_psql.status, "SKIPPED_MISSING_RUNTIME")
+            ok_pg = l3b_runner.probe_postgres_migrations(
+                base,
+                pg_url="postgres://localhost/db",
+                which_fn=lambda b: b,
+                runner_fn=lambda cmd, _cwd: subprocess.CompletedProcess(cmd, 0, "CREATE TABLE", ""),
+            )
+            self.assertEqual(ok_pg.status, "PASS")
+            bad_pg = l3b_runner.probe_postgres_migrations(
+                base,
+                pg_url="postgres://localhost/db",
+                which_fn=lambda b: b,
+                runner_fn=lambda cmd, _cwd: subprocess.CompletedProcess(cmd, 1, "", "syntax error"),
+            )
+            self.assertEqual(bad_pg.status, "FAIL")
+
+            mut_miss = l3b_runner.run_l3b(
+                base, mutation=True, require_runtime=True, which_fn=lambda _b: None
+            )
+            self.assertEqual(mut_miss["status"], "SKIPPED_MISSING_RUNTIME")
+            engines = {r["engine"] for r in mut_miss["results"]}
+            self.assertIn("mutmut", engines)
+            self.assertIn("stryker", engines)
+            self.assertIn("postgres_migration_replay", engines)
+
+            mut_ok = l3b_runner.run_l3b(
+                base,
+                mutation=True,
+                pg_url="postgres://localhost/db",
+                which_fn=lambda b: b,
+                runner_fn=lambda cmd, _cwd: subprocess.CompletedProcess(cmd, 0, "ok", ""),
+            )
+            self.assertEqual(mut_ok["status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

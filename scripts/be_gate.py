@@ -19,6 +19,7 @@ BE_RULE_IDS = (
     "BE_MUTABLE_DEFAULT_ARG",
     "BE_PROD_TEST_MODE_BRANCH",
     "BE_N_PLUS_ONE_LOOP_IO",
+    "BE_UNCLOSED_RESOURCE_OR_LEAK",
 )
 
 HTTP_VERBS = {
@@ -483,6 +484,96 @@ def _check_test_expr(
     return None
 
 
+RESOURCE_LEAK_CTORS = {
+    "open",
+    "builtins.open",
+    "sqlite3.connect",
+    "httpx.Client",
+    "httpx.AsyncClient",
+    "aiohttp.ClientSession",
+    "requests.Session",
+    "requests.sessions.Session",
+}
+
+
+def _scan_py_resource_leaks(
+    stmts: list[ast.stmt],
+    aliases: dict[str, str],
+    rel_str: str,
+    messages: dict[str, str],
+    findings: list[Finding],
+) -> None:
+    if not stmts:
+        return
+    managed: set[str] = set()
+    closed_or_returned: set[str] = set()
+    opened: list[tuple[str, int, str]] = []
+
+    def _walk_local(ns: list[ast.stmt], in_with: bool = False) -> None:
+        for st in ns:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(st, (ast.With, ast.AsyncWith)):
+                for it in st.items:
+                    if isinstance(it.optional_vars, ast.Name):
+                        managed.add(it.optional_vars.id)
+                _walk_local(st.body, in_with=True)
+                continue
+            for sub in ast.walk(st):
+                if isinstance(sub, ast.Return) and sub.value is not None:
+                    for rv in ast.walk(sub.value):
+                        if isinstance(rv, ast.Name):
+                            closed_or_returned.add(rv.id)
+                elif isinstance(sub, ast.Call):
+                    if isinstance(sub.func, ast.Attribute) and sub.func.attr in {"close", "aclose"}:
+                        if isinstance(sub.func.value, ast.Name):
+                            closed_or_returned.add(sub.func.value.id)
+                elif isinstance(sub, ast.Expr) and isinstance(sub.value, ast.Call):
+                    cname = _resolve_dotted(sub.value.func, aliases)
+                    if cname and cname.endswith(".create_task"):
+                        findings.append(
+                            Finding(
+                                "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                                "error",
+                                rel_str,
+                                sub.lineno,
+                                messages["BE_UNCLOSED_RESOURCE_OR_LEAK"],
+                                f"Unreferenced {cname}() fire-and-forget task",
+                            )
+                        )
+            if not in_with and isinstance(st, ast.Assign) and isinstance(st.value, ast.Call):
+                cname = _resolve_dotted(st.value.func, aliases)
+                if cname in RESOURCE_LEAK_CTORS:
+                    is_inproc_kw = cname in {"httpx.Client", "httpx.AsyncClient"} and any(
+                        kw.arg in {"app", "transport"} for kw in st.value.keywords
+                    )
+                    if not is_inproc_kw:
+                        for tgt in st.targets:
+                            if isinstance(tgt, ast.Name):
+                                opened.append((tgt.id, st.lineno, cname))
+            for child_attr in ("body", "orelse", "finalbody"):
+                child = getattr(st, child_attr, None)
+                if isinstance(child, list):
+                    _walk_local(child, in_with=in_with)
+            if isinstance(st, ast.Try):
+                for h in st.handlers:
+                    _walk_local(h.body, in_with=in_with)
+
+    _walk_local(stmts)
+    for var_name, ln, cname in opened:
+        if var_name not in managed and var_name not in closed_or_returned:
+            findings.append(
+                Finding(
+                    "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                    "error",
+                    rel_str,
+                    ln,
+                    messages["BE_UNCLOSED_RESOURCE_OR_LEAK"],
+                    f"{var_name} = {cname}(...) opened outside with/async with without close()",
+                )
+            )
+
+
 def _scan_python_file(
     path: Path,
     rel_path: Path,
@@ -502,6 +593,8 @@ def _scan_python_file(
     is_test = _is_test_file(rel_path, root_is_test_dir)
     aliases = _build_import_map(tree)
     mod_binds = _collect_bindings(tree.body, aliases)
+    if not is_test:
+        _scan_py_resource_leaks(tree.body, aliases, rel_str, messages, findings)
 
     def _walk_scope_stmts(
         stmts_in: list[ast.stmt], cur_binds: tuple[Any, ...], in_loop: bool
@@ -524,6 +617,8 @@ def _scan_python_file(
 
         for st_in in stmts_in:
             if isinstance(st_in, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not is_test:
+                    _scan_py_resource_leaks(st_in.body, aliases, rel_str, messages, findings)
                 defaults = list(st_in.args.defaults) + list(st_in.args.kw_defaults)
                 if any(_is_mutable_default(d) for d in defaults):
                     findings.append(

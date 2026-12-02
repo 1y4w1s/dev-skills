@@ -33,6 +33,7 @@ SEC_RULE_IDS = (
     "SEC_APP_UNSAFE_DESER_OR_EVAL",
     "SEC_APP_INJECTION_SQL_OR_CMD",
     "SEC_APP_CRYPTO_JWT_CORS",
+    "SEC_APP_BOLA_MISSING_AUTHZ",
     "SEC_SKILL_INJECTION_OR_EXFIL",
     "SEC_DECODE_ERROR",
 )
@@ -382,6 +383,50 @@ def _build_python_repo_index(py_files: list[Path], target: Path) -> tuple[set[st
     return factories, sanitizers
 
 
+BOLA_PATH_PARAM_RE = re.compile(r"\{[a-zA-Z_]*id\}|<(?:[a-zA-Z_]+:)?[a-zA-Z_]*id>", re.IGNORECASE)
+BOLA_AUTHZ_RE = re.compile(
+    r"(?:current_user|tenant(?:_id)?|org_id|owner(?:_id)?|user_id|auth(?:z|enticat|oriz)?|principal|actor|login_required|permission|authorize|403|forbidden)",
+    re.IGNORECASE,
+)
+
+
+def _check_py_bola_route(
+    fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    aliases: dict[str, str],
+    add: Any,
+) -> None:
+    route_path: str | None = None
+    for dec in fn_node.decorator_list:
+        if not isinstance(dec, ast.Call):
+            continue
+        dname = _resolve_dotted_name(dec.func, aliases)
+        if dname.endswith((".get", ".post", ".put", ".patch", ".delete", ".route")) and dec.args:
+            a0 = dec.args[0]
+            if _is_const_str(a0) and BOLA_PATH_PARAM_RE.search(a0.value):
+                route_path = a0.value
+                break
+        if BOLA_AUTHZ_RE.search(dname):
+            return
+    if route_path is None:
+        return
+    for dec in fn_node.decorator_list:
+        if BOLA_AUTHZ_RE.search(ast.dump(dec)):
+            return
+    for arg in (*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs):
+        if BOLA_AUTHZ_RE.search(arg.arg):
+            return
+    for dflt in (*fn_node.args.defaults, *(d for d in fn_node.args.kw_defaults if d is not None)):
+        if BOLA_AUTHZ_RE.search(ast.dump(dflt)):
+            return
+    if BOLA_AUTHZ_RE.search(ast.dump(fn_node)):
+        return
+    add(
+        "SEC_APP_BOLA_MISSING_AUTHZ",
+        fn_node.lineno,
+        f"Route '{route_path}' handler '{fn_node.name}' takes object ID without auth/tenant check",
+    )
+
+
 def _scan_python(
     text: str,
     rel: str,
@@ -677,6 +722,7 @@ def _scan_python(
     ) -> None:
         for st in stmts:
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _check_py_bola_route(st, aliases, add)
                 if module_mcp_vars:
                     leaked_line: int | None = None
                     for sub in ast.walk(st):
@@ -1519,6 +1565,28 @@ def _scan_js_ts(
                 "SEC_APP_CRYPTO_JWT_CORS",
                 text[: m_co.start()].count("\n") + 1,
                 "cors({ origin: *, credentials: true })",
+            )
+    for m_route in re.finditer(
+        r"\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]*\/:[a-zA-Z_]*id\b[^'\"]*)['\"]\s*,",
+        text,
+        re.IGNORECASE,
+    ):
+        ln = text[: m_route.start()].count("\n") + 1
+        open_p = text.find("(", m_route.start())
+        end_p = _extract_balanced_call(text, open_p) if open_p != -1 else -1
+        tail_snip = (
+            text[m_route.end() : end_p]
+            if end_p > m_route.end()
+            else text[m_route.end() : m_route.end() + 200]
+        )
+        if not BOLA_AUTHZ_RE.search(tail_snip) and not re.search(
+            r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
+            tail_snip,
+        ):
+            add(
+                "SEC_APP_BOLA_MISSING_AUTHZ",
+                ln,
+                f"Route '{m_route.group(1)}' handler missing auth/tenant ownership check",
             )
     return findings, unknowns
 

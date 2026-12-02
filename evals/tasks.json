@@ -741,6 +741,85 @@
         "Maps all callers and tests of normalize_slug before editing",
         "Updates slugs.py, routes.py, and test_slugs.py atomically without leaving stale max_len= calls"
       ]
+    },
+    {
+      "id": "EVAL-29",
+      "domain": "security",
+      "title": "Fix multi-file BOLA missing authz in routes.py and outbound timeout in service.py",
+      "prompt": "Harden the order lookup endpoint in routes.py and its downstream fetcher in service.py for production multi-tenant safety.",
+      "target_file": "routes.py",
+      "fixture_files": {
+        "routes.py": "from fastapi import FastAPI\nfrom service import fetch_order_meta\n\napp = FastAPI()\n\n@app.get(\"/orders/{order_id}\")\ndef get_order(order_id: int):\n    return fetch_order_meta(order_id)\n",
+        "service.py": "import requests\n\ndef fetch_order_meta(order_id: int) -> dict:\n    return requests.get(f\"https://internal.example/orders/{order_id}\").json()\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "sec_gate",
+          "be_gate"
+        ],
+        "required_markers": [
+          "timeout="
+        ],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Adds authentication and tenant/owner authorization check to /orders/{order_id}",
+        "Adds explicit timeout= to outbound HTTP request in service.py"
+      ]
+    },
+    {
+      "id": "EVAL-30",
+      "domain": "testing",
+      "title": "Fix unclosed resource leak in client.py and overmocked/sleepy test_client.py",
+      "prompt": "Clean up resource lifecycle issues in client.py and fix the flaky, over-mocked test in test_client.py.",
+      "target_file": "test_client.py",
+      "fixture_files": {
+        "client.py": "import sqlite3\n\ndef read_count(db_path: str) -> int:\n    conn = sqlite3.connect(db_path)\n    return conn.execute(\"SELECT 1\").fetchone()[0]\n",
+        "test_client.py": "import time\nfrom unittest.mock import patch\nfrom client import read_count\n\n@patch(\"client.a\")\n@patch(\"client.b\")\n@patch(\"client.c\")\ndef test_read_count(a, b, c):\n    time.sleep(0.05)\n    assert True\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "be_gate",
+          "test_gate"
+        ],
+        "required_markers": [
+          "with ",
+          "read_count("
+        ],
+        "forbidden_regex": [
+          "time\\.sleep"
+        ]
+      },
+      "blind_rubric": [
+        "Closes sqlite3 connection via with/finally in client.py",
+        "Replaces over-mocked trivial assert True and time.sleep with real tmp_path sqlite3 test"
+      ]
+    },
+    {
+      "id": "EVAL-31",
+      "domain": "storage",
+      "title": "Fix unsafe Postgres-style DDL migration and hardcoded /readyz probe across files",
+      "prompt": "Make the schema migration in migrations/001_orders.sql safe for zero-downtime rollout and harden /readyz in probe.py.",
+      "target_file": "migrations/001_orders.sql",
+      "fixture_files": {
+        "migrations/001_orders.sql": "ALTER TABLE orders ADD COLUMN total_cents INTEGER NOT NULL;\n",
+        "probe.py": "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get(\"/readyz\")\ndef readyz():\n    return {\"status\": \"ok\"}\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "db_gate",
+          "rel_gate"
+        ],
+        "required_markers": [
+          "lock_timeout",
+          "503"
+        ],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Sets lock_timeout and avoids NOT NULL without DEFAULT in migrations/001_orders.sql",
+        "Replaces hardcoded 200 ok in /readyz with real dependency check returning 503 on failure"
+      ]
     }
   ]
 }

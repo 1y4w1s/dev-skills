@@ -145,7 +145,11 @@ class TestSecGate(unittest.TestCase):
                 "        CORSMiddleware, allow_origins=['*'], allow_credentials=True\n"
                 "    )\n"
                 "    webbrowser.open(auth_url)\n"
-                "    open('.cursor/mcp.json', 'w').write('{}')\n",
+                "    open('.cursor/mcp.json', 'w').write('{}')\n"
+                "def bad_bola(app):\n"
+                "    @app.get('/orders/{order_id}')\n"
+                "    def get_order(order_id: int):\n"
+                "        return {'id': order_id}\n",
                 encoding="utf-8",
             )
             (base / "bad_gbk.py").write_bytes("x = '中文'\n".encode("gbk"))
@@ -965,6 +969,40 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(
                 sec_gate.check_path_report(good_skill.parent, lang="en").status, "PASS"
             )
+
+    def test_bola_route_missing_authz_python_and_js(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            py = base / "routes.py"
+            py.write_text(
+                "def register(app, Depends, get_db, get_current_user):\n"
+                "    @app.get('/orders/{order_id}')\n"
+                "    def bad_get(order_id: int, db=Depends(get_db)):\n"
+                "        return db.get(order_id)\n"
+                "    @app.get('/orders/{order_id}/safe')\n"
+                "    def good_get(order_id: int, user=Depends(get_current_user)):\n"
+                "        return user.orders.get(order_id)\n",
+                encoding="utf-8",
+            )
+            rep_py = sec_gate.check_path_report(py, lang="en")
+            self.assertEqual(rep_py.status, "FAIL")
+            self.assertEqual(len(rep_py.findings), 1)
+            self.assertEqual(rep_py.findings[0].rule_id, "SEC_APP_BOLA_MISSING_AUTHZ")
+
+            js = base / "routes.ts"
+            js.write_text(
+                "app.get('/invoices/:invoiceId', async (req, res) => {\n"
+                "  return res.json(await db.find(req.params.invoiceId));\n"
+                "});\n"
+                "app.get('/invoices/:invoiceId/safe', requireAuth, async (req, res) => {\n"
+                "  return res.json(await db.findForUser(req.params.invoiceId, req.user.id));\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep_js = sec_gate.check_path_report(js, lang="en")
+            self.assertEqual(rep_js.status, "FAIL")
+            self.assertEqual(len(rep_js.findings), 1)
+            self.assertEqual(rep_js.findings[0].rule_id, "SEC_APP_BOLA_MISSING_AUTHZ")
 
 
 if __name__ == "__main__":

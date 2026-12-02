@@ -30,6 +30,7 @@ class TestBeGate(unittest.TestCase):
             "        subprocess.run('echo hi', shell=True)\n"
             "    except Exception:\n"
             "        return []\n"
+            "    f = open('x.txt', 'w')\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "app.py"
@@ -576,6 +577,44 @@ class TestBeGate(unittest.TestCase):
             self.assertIn("BE_PROD_TEST_MODE_BRANCH", js_rules)
             self.assertIn("BE_BARE_OR_SILENT_EXCEPT", js_rules)
             self.assertIn("BE_N_PLUS_ONE_LOOP_IO", js_rules)
+
+    def test_unclosed_resource_and_async_create_task_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "leaks.py"
+            bad.write_text(
+                "import asyncio, sqlite3\n"
+                "async def run():\n"
+                "    asyncio.create_task(asyncio.sleep(0))\n"
+                "def db():\n"
+                "    c = sqlite3.connect(':memory:')\n"
+                "    return 1\n",
+                encoding="utf-8",
+            )
+            rep_bad = be_gate.check_path_report(bad, lang="en")
+            self.assertEqual(rep_bad.status, "FAIL")
+            self.assertEqual(len(rep_bad.findings), 2)
+            self.assertTrue(
+                all(f.rule_id == "BE_UNCLOSED_RESOURCE_OR_LEAK" for f in rep_bad.findings)
+            )
+
+            good = Path(tmp) / "clean_res.py"
+            good.write_text(
+                "import asyncio, sqlite3\n"
+                "async def run():\n"
+                "    t = asyncio.create_task(asyncio.sleep(0))\n"
+                "    await t\n"
+                "def db_factory():\n"
+                "    return sqlite3.connect(':memory:')\n"
+                "def db_closed():\n"
+                "    c = sqlite3.connect(':memory:')\n"
+                "    try:\n"
+                "        return c.execute('SELECT 1').fetchone()\n"
+                "    finally:\n"
+                "        c.close()\n",
+                encoding="utf-8",
+            )
+            rep_good = be_gate.check_path_report(good, lang="en")
+            self.assertEqual(rep_good.status, "PASS", rep_good.findings)
 
 
 if __name__ == "__main__":
