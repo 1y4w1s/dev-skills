@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Cross-file Python SSRF session-factory & verified-sanitizer index (with 1-hop derived host tracking and ambiguity pruning), `--profile {strict,standard}` warning tier in `sec_gate.py`, header-verified generated-file warning downgrade, and PEP-758 multi-exception AST fallback in `gate_common.py`.
 - Shared `--baseline`, `--write-baseline`, and inline `gate-ignore: <RULE_ID>` suppression across `doc_gate.py`, `ui_gate.py`, `be_gate.py`, and `sec_gate.py` via `scripts/gate_common.py`.
 - 23-case table-driven routing suite (including adversarial `planned`-domain refusal cases) in `tests/routing_cases.json` and `tests/test_routing.py` parsing `skills/router/SKILL.md` directly.
 - Domain `#8 Security & AppSec` (`skills/security/SKILL.md` + 3 references), zero-dependency `scripts/sec_gate.py` (17 bilingual rules across CI/CD, supply chain, MCP/AI, and AppSec boundaries), `deliver_gate.py` + CI integration, `tests/test_sec_gate.py`, and adversarial `EVAL-16..18`.
