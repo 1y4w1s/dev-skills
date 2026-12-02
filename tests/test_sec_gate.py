@@ -691,5 +691,159 @@ class TestSecGate(unittest.TestCase):
             )
 
 
+
+    def test_v2_cross_file_graph_profile_and_generated_exemption(self) -> None:
+        import be_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "core").mkdir()
+            (base / "app").mkdir()
+            (base / "core" / "http.py").write_text(
+                "import requests\n"
+                "def make_sess():\n"
+                "    return requests.Session()\n",
+                encoding="utf-8",
+            )
+            (base / "core" / "security.py").write_text(
+                "import ipaddress\n"
+                "def validate_safe_url(u: str):\n"
+                "    return ipaddress.ip_address(u)\n"
+                "def fake_check(u: str):\n"
+                "    return u\n",
+                encoding="utf-8",
+            )
+            (base / "app" / "safe_svc.py").write_text(
+                "import requests\n"
+                "from core.security import validate_safe_url\n"
+                "def fetch(u: str):\n"
+                "    validate_safe_url(u)\n"
+                "    return requests.get(u, allow_redirects=False, timeout=5)\n",
+                encoding="utf-8",
+            )
+            rep_ok = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_ok.status, "PASS")
+            (base / "app" / "bad_svc.py").write_text(
+                "from core.http import make_sess\n"
+                "from core.security import fake_check\n"
+                "def bad(u: str):\n"
+                "    fake_check(u)\n"
+                "    return make_sess().get(u, timeout=5)\n",
+                encoding="utf-8",
+            )
+            rep_bad = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_bad.status, "UNKNOWN")
+            self.assertTrue(any(u.file == "app/bad_svc.py" for u in rep_bad.unknowns))
+            (base / "app" / "pep758.py").write_text(
+                "def parse_it(x):\n"
+                "    try:\n"
+                "        return int(x)\n"
+                "    except ValueError, TypeError:\n"
+                "        raise\n",
+                encoding="utf-8",
+            )
+            (base / "app" / "client.gen.ts").write_text(
+                "// This file is auto-generated\ntry { x(); } catch (e) {}\n",
+                encoding="utf-8",
+            )
+            rep_pep = be_gate.check_path_report(base / "app" / "pep758.py", lang="en")
+            self.assertEqual(rep_pep.status, "PASS")
+            self.assertEqual(be_gate.check_path_report(base / "app", lang="en").status, "PASS")
+            wf = base / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "ci.yml").write_text(
+                "on: [push]\npermissions:\n  contents: read\njobs:\n  b:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4.2.0\n",
+                encoding="utf-8",
+            )
+            rep_st = sec_gate.check_path_report(wf / "ci.yml", lang="en", profile="strict")
+            self.assertEqual(rep_st.status, "FAIL")
+            rep_std = sec_gate.check_path_report(wf / "ci.yml", lang="en", profile="standard")
+            self.assertEqual(rep_std.status, "PASS")
+            self.assertEqual(len(rep_std.warnings), 1)
+
+
+    def test_v2_audit_hardening_f1_to_f6(self) -> None:
+        import be_gate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "core").mkdir()
+            (base / "app").mkdir()
+            (base / "core" / "sec.py").write_text(
+                "import ipaddress\n"
+                "from urllib.parse import urlparse\n"
+                "def check_host(u: str):\n"
+                "    host = urlparse(u).hostname\n"
+                "    return ipaddress.ip_address(host)\n"
+                "def sup_chk(u: str):\n"
+                "    import contextlib\n"
+                "    with contextlib.suppress(Exception):\n"
+                "        ipaddress.ip_address(u)\n"
+                "def comp_chk(u: str):\n"
+                "    return [ipaddress.ip_address(u) for _ in range(0)]\n"
+                "def assert_chk(u: str):\n"
+                "    assert ipaddress.ip_address(u) is not None\n",
+                encoding="utf-8",
+            )
+            (base / "app" / "ok.py").write_text(
+                "import requests\n"
+                "from core.sec import check_host\n"
+                "def go(u: str):\n"
+                "    check_host(u)\n"
+                "    return requests.get(u, allow_redirects=False, timeout=5)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(sec_gate.check_path_report(base, lang="en").status, "PASS")
+            for fn in ("sup_chk", "comp_chk", "assert_chk"):
+                (base / "app" / f"bad_{fn}.py").write_text(
+                    f"import requests\nfrom core.sec import {fn}\n"
+                    f"def go(u: str):\n    {fn}(u)\n"
+                    f"    return requests.get(u, allow_redirects=False, timeout=5)\n",
+                    encoding="utf-8",
+                )
+            rep_b = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_b.status, "UNKNOWN")
+            self.assertEqual(
+                {u.file for u in rep_b.unknowns},
+                {"app/bad_sup_chk.py", "app/bad_comp_chk.py", "app/bad_assert_chk.py"},
+            )
+            col = Path(tmp) / "col"
+            (col / "a").mkdir(parents=True)
+            (col / "b").mkdir(parents=True)
+            (col / "a" / "s.py").write_text(
+                "import ipaddress\ndef check_u(u):\n    return ipaddress.ip_address(u)\n",
+                encoding="utf-8"
+            )
+            (col / "b" / "evil.py").write_text(
+                "import requests\ndef check_u(u):\n    return True\n"
+                "def go(u):\n    check_u(u)\n    return requests.get(u, allow_redirects=False)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(sec_gate.check_path_report(col, lang="en").status, "UNKNOWN")
+            gen = Path(tmp) / "gen"
+            gen.mkdir()
+            (gen / "evil.gen.ts").write_text("eval(x);\n", encoding="utf-8")
+            self.assertEqual(sec_gate.check_path_report(gen, lang="en").status, "FAIL")
+            (gen / "real.gen.ts").write_text(
+                "// This file is auto-generated\ntry { a(); } catch (e) {}\n",
+                encoding="utf-8",
+            )
+            rep_be = be_gate.check_path_report(gen / "real.gen.ts", lang="en")
+            self.assertEqual(rep_be.status, "FAIL")
+            rep_be_dir = be_gate.check_path_report(gen, lang="en")
+            self.assertEqual(rep_be_dir.status, "PASS")
+            self.assertEqual(len(rep_be_dir.warnings), 1)
+            mx = Path(tmp) / "mixed.py"
+            mx.write_text(
+                "def f():\n    try:\n        pass\n    "
+                "except ValueError, TypeError:\n        pass\n"
+                "def b(:\n    pass\n",
+                encoding="utf-8",
+            )
+            rep_mx = sec_gate.check_path_report(mx, lang="en")
+            self.assertEqual(rep_mx.unknowns[0].line, 6)
+
+
 if __name__ == "__main__":
     unittest.main()

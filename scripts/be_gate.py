@@ -5,7 +5,7 @@ import ast
 import json
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +97,7 @@ class GateReport:
     scanned_files: int
     findings: list[Finding]
     unknowns: list[UnknownItem]
+    warnings: list[Finding] = field(default_factory=list)
 
 
 def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
@@ -456,7 +457,7 @@ def _scan_python_file(
     unknowns: list[UnknownItem] = []
     try:
         source = path.read_text(encoding="utf-8-sig")
-        tree = ast.parse(source, filename=rel_str)
+        tree = gate_common.parse_python_ast(source, filename=rel_str)
     except (OSError, UnicodeDecodeError, SyntaxError) as exc:
         unknowns.append(UnknownItem("BE_PARSE_ERROR", rel_str, 1, str(exc)[:120]))
         return findings, unknowns
@@ -1044,6 +1045,11 @@ def check_path_report(
             f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
         else:
             f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
+        if not target.is_file() and gate_common.is_generated_file(py_path):
+            f_list = [
+                Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)
+                for f in f_list
+            ]
         all_findings.extend(f_list)
         all_unknowns.extend(u_list)
 
@@ -1054,8 +1060,12 @@ def check_path_report(
         all_findings, _ = gate_common.filter_baseline(
             all_findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
         )
-    all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    all_warnings = [f for f in all_findings if f.severity == "warning"]
+    all_errors = [f for f in all_findings if f.severity != "warning"]
+    all_errors.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    all_warnings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
+    all_findings = all_errors
     if all_findings:
         status = "FAIL"
     elif all_unknowns:
@@ -1068,6 +1078,7 @@ def check_path_report(
         scanned_files=len(py_files),
         findings=all_findings,
         unknowns=all_unknowns,
+        warnings=all_warnings,
     )
 
 
@@ -1166,9 +1177,11 @@ def main(argv: list[str] | None = None) -> int:
             "passed": effective_pass,
             "scanned_files": report.scanned_files,
             "count": len(report.findings),
+            "warning_count": len(report.warnings),
             "unknown_count": len(report.unknowns),
             "findings": [asdict(f) for f in report.findings],
             "unknowns": [asdict(u) for u in report.unknowns],
+            "warnings": [asdict(w) for w in report.warnings],
         }
         if args.format == "json":
             print(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -5,7 +5,7 @@ import ast
 import json
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +116,7 @@ class GateReport:
     scanned_files: int
     findings: list[Finding]
     unknowns: list[UnknownItem]
+    warnings: list[Finding] = field(default_factory=list)
 
 
 def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
@@ -220,13 +221,131 @@ def _taint_expr_kind(node: ast.AST) -> str | None:
     return None
 
 
+def _is_session_ctor_name(cname: str) -> bool:
+    return cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib3.")) and (
+        cname.lower().endswith(("session", "asyncclient", "client", "clientsession"))
+    )
+
+
+_SKIP_EVAL_NODES = (
+    ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda, ast.IfExp,
+)
+_UNCONDITIONAL_STMTS = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)
+
+
+def _iter_unconditional_nodes(node: ast.AST):
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        for child in reversed(list(ast.iter_child_nodes(cur))):
+            if not isinstance(child, _SKIP_EVAL_NODES):
+                stack.append(child)
+
+
+def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> bool:
+    if not isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    params = {
+        a.arg for a in (*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs)
+    }
+    if not params:
+        return False
+    for sub in ast.walk(fn_node):
+        if isinstance(sub, ast.Try) and any(
+            isinstance(h_st, (ast.Pass, ast.Continue, ast.Return))
+            for h in sub.handlers
+            for h_st in h.body
+        ):
+            return False
+        if isinstance(sub, (ast.With, ast.AsyncWith)) and any(
+            isinstance(it.context_expr, ast.Call)
+            and _resolve_dotted_name(it.context_expr.func, aliases) in {
+                "suppress", "contextlib.suppress",
+            }
+            for it in sub.items
+        ):
+            return False
+    derived: set[str] = set()
+    for b_stmt in fn_node.body:
+        if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
+            continue
+        for sub in _iter_unconditional_nodes(b_stmt):
+            if isinstance(sub, ast.Call):
+                cname = _resolve_dotted_name(sub.func, aliases)
+                if cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")):
+                    return False
+                if cname.startswith("ipaddress.") or cname in {"ip_address", "ip_network"}:
+                    if any(
+                        isinstance(n_id, ast.Name) and n_id.id in (params | derived)
+                        for n_id in _iter_unconditional_nodes(sub)
+                    ):
+                        return True
+        if (
+            isinstance(b_stmt, ast.Assign)
+            and len(b_stmt.targets) == 1
+            and isinstance(b_stmt.targets[0], ast.Name)
+        ):
+            if any(
+                isinstance(n_id, ast.Name) and n_id.id in (params | derived)
+                for n_id in _iter_unconditional_nodes(b_stmt.value)
+            ):
+                derived.add(b_stmt.targets[0].id)
+    return False
+
+
+def _build_python_repo_index(py_files: list[Path], target: Path) -> tuple[set[str], set[str]]:
+    raw_factories: dict[str, set[str]] = {}
+    raw_sanitizers: dict[str, set[str]] = {}
+    defined_counts: dict[str, int] = {}
+    is_dir = target.is_dir()
+    for p in py_files:
+        text = _read_text_safely(p)
+        if text is None:
+            continue
+        try:
+            tree = gate_common.parse_python_ast(text, p.name)
+        except SyntaxError:
+            continue
+        aliases = _collect_import_aliases(tree)
+        mod_dotted = ""
+        if is_dir:
+            parts = list(p.relative_to(target).with_suffix("").parts)
+            if parts and parts[-1] == "__init__":
+                parts = parts[:-1]
+            mod_dotted = ".".join(parts)
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                defined_counts[stmt.name] = defined_counts.get(stmt.name, 0) + 1
+                is_fac = any(
+                    isinstance(sub, ast.Return)
+                    and isinstance(sub.value, ast.Call)
+                    and _is_session_ctor_name(_resolve_dotted_name(sub.value.func, aliases))
+                    for sub in ast.walk(stmt)
+                )
+                if is_fac and mod_dotted:
+                    raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
+                if _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
+                    raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
+    ambiguous = {name for name, cnt in defined_counts.items() if cnt > 1}
+    factories = {fqn for fqns in raw_factories.values() for fqn in fqns}
+    sanitizers = {
+        fqn for name, fqns in raw_sanitizers.items() if name not in ambiguous for fqn in fqns
+    }
+    return factories, sanitizers
+
+
 def _scan_python(
-    text: str, rel: str, messages: dict[str, str]
+    text: str,
+    rel: str,
+    messages: dict[str, str],
+    repo_session_factories: set[str] | frozenset[str] = frozenset(),
+    repo_url_sanitizers: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
     try:
-        tree = ast.parse(text, filename=rel)
+        tree = gate_common.parse_python_ast(text, filename=rel)
     except SyntaxError as exc:
         unknowns.append(
             UnknownItem(
@@ -261,12 +380,15 @@ def _scan_python(
     dict_vars: dict[str, ast.Dict] = {}
     http_session_vars: set[str] = set()
     partial_http_vars: set[str] = set()
-    session_factory_funcs: set[str] = set()
+    session_factory_funcs: set[str] = set(repo_session_factories)
+    url_sanitizers: set[str] = set(repo_url_sanitizers)
     urlparse_calls: set[tuple[int, int]] = set()
 
     def _is_http_session_call(call_node: ast.Call) -> bool:
         cname = _resolve_dotted_name(call_node.func, aliases)
-        if cname in session_factory_funcs:
+        if cname in session_factory_funcs or any(
+            cname.endswith("." + f) for f in session_factory_funcs if "." in f
+        ):
             return True
         if cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib3.")) and (
             cname.lower().endswith(("session", "asyncclient", "client", "clientsession"))
@@ -281,6 +403,8 @@ def _scan_python(
                     if _is_http_session_call(sub.value):
                         session_factory_funcs.add(stmt.name)
                         break
+            if _is_verified_url_sanitizer(stmt, aliases):
+                url_sanitizers.add(stmt.name)
 
     for sub in ast.walk(tree):
         if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
@@ -329,20 +453,38 @@ def _scan_python(
     def _collect_ip_checked_vars(scope_node: ast.AST) -> dict[str, int]:
         checked: dict[str, int] = {}
         body_stmts = getattr(scope_node, "body", [scope_node])
+        assign_srcs: dict[str, set[str]] = {}
         for b_stmt in body_stmts:
-            if isinstance(b_stmt, (ast.If, ast.While, ast.For, ast.AsyncFor, ast.Try)):
+            if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
                 continue
+            if (
+                isinstance(b_stmt, ast.Assign)
+                and len(b_stmt.targets) == 1
+                and isinstance(b_stmt.targets[0], ast.Name)
+            ):
+                assign_srcs[b_stmt.targets[0].id] = {
+                    nd.id
+                    for nd in _iter_unconditional_nodes(b_stmt.value)
+                    if isinstance(nd, ast.Name)
+                }
             nodes_ordered = sorted(
-                (n for n in ast.walk(b_stmt) if hasattr(n, "lineno")),
-                key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)),
+                (nd for nd in _iter_unconditional_nodes(b_stmt) if hasattr(nd, "lineno")),
+                key=lambda nd: (getattr(nd, "lineno", 0), getattr(nd, "col_offset", 0)),
             )
             for sub in nodes_ordered:
                 if isinstance(sub, ast.Call):
                     cname = _resolve_dotted_name(sub.func, aliases)
-                    if cname.startswith("ipaddress.") or cname in {"ip_address", "ip_network"}:
+                    if (
+                        cname.startswith("ipaddress.")
+                        or cname in {"ip_address", "ip_network"}
+                        or cname in url_sanitizers
+                        or any(cname.endswith("." + u) for u in url_sanitizers if "." in u)
+                    ):
                         for arg in [*sub.args, *(kw.value for kw in sub.keywords)]:
                             if isinstance(arg, ast.Name):
                                 checked.setdefault(arg.id, sub.lineno)
+                                for src_id in assign_srcs.get(arg.id, ()) :
+                                    checked.setdefault(src_id, sub.lineno)
                 elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Name):
                     src_line = checked.get(sub.value.id)
                     if src_line is not None and sub.lineno > src_line:
@@ -1015,15 +1157,17 @@ def _scan_js_ts(
     return findings, unknowns
 
 
-def _scan_workflow_yaml(text: str, rel: str, messages: dict[str, str]) -> list[Finding]:
+def _scan_workflow_yaml(
+    text: str, rel: str, messages: dict[str, str], profile: str = "strict"
+) -> list[Finding]:
     findings: list[Finding] = []
     lines = text.splitlines()
 
-    def add(rule_id: str, line: int, detail: str) -> None:
+    def add(rule_id: str, line: int, detail: str, severity: str = "error") -> None:
         findings.append(
             Finding(
                 rule_id=rule_id,
-                severity="error",
+                severity=severity,
                 file=rel,
                 line=line,
                 message=messages.get(rule_id, rule_id),
@@ -1102,7 +1246,17 @@ def _scan_workflow_yaml(text: str, rel: str, messages: dict[str, str]) -> list[F
                             f"Docker action not pinned by sha256 digest: {ref}",
                         )
                 elif not GHA_SHA_RE.search(ref):
-                    add("SEC_GHA_UNPINNED_ACTION", idx, f"Action not pinned to 40-char SHA: {ref}")
+                    sev = (
+                        "warning"
+                        if profile == "standard" and re.search(r"@v?\d+(?:\.\d+)*$", ref)
+                        else "error"
+                    )
+                    add(
+                        "SEC_GHA_UNPINNED_ACTION",
+                        idx,
+                        f"Action not pinned to 40-char SHA: {ref}",
+                        severity=sev,
+                    )
 
         if has_pr_target and re.search(
             r"github\.event\.pull_request\.(?:head|number)|github\.head_ref|refs/pull/", stripped
@@ -1297,6 +1451,7 @@ def check_path_report(
     locales_dir: Path | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
     no_suppress: bool = False,
+    profile: str = "strict",
 ) -> GateReport:
     locale = load_locale(lang, locales_dir)
     messages: dict[str, str] = locale["messages"]
@@ -1343,6 +1498,8 @@ def check_path_report(
             ],
         )
 
+    py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
+    repo_factories, repo_sanitizers = _build_python_repo_index(py_candidates, target)
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
     for p in candidates:
@@ -1356,16 +1513,27 @@ def check_path_report(
             )
             continue
         ext = p.suffix.lower()
+        is_gen = not is_single and gate_common.is_generated_file(p)
         if ext in PY_EXTS:
-            f_py, u_py = _scan_python(text, rel, messages)
+            f_py, u_py = _scan_python(text, rel, messages, repo_factories, repo_sanitizers)
+            if is_gen:
+                f_py = [
+                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)
+                    for f in f_py
+                ]
             findings.extend(f_py)
             unknowns.extend(u_py)
         elif ext in JS_TS_EXTS:
             f_js_ts, u_js_ts = _scan_js_ts(text, rel, messages)
+            if is_gen:
+                f_js_ts = [
+                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)
+                    for f in f_js_ts
+                ]
             findings.extend(f_js_ts)
             unknowns.extend(u_js_ts)
         elif ext in YAML_EXTS:
-            findings.extend(_scan_workflow_yaml(text, rel, messages))
+            findings.extend(_scan_workflow_yaml(text, rel, messages, profile=profile))
         elif ext == ".json":
             f_js, u_js = _scan_json_config(text, rel, messages)
             findings.extend(f_js)
@@ -1379,11 +1547,13 @@ def check_path_report(
     unknowns, _ = gate_common.filter_suppressed_findings(
         unknowns, target, is_single_file=is_single, no_suppress=no_suppress
     )
-    if findings:
-        return GateReport("FAIL", False, len(candidates), findings, unknowns)
+    warnings = [f for f in findings if f.severity == "warning"]
+    errors = [f for f in findings if f.severity != "warning"]
+    if errors:
+        return GateReport("FAIL", False, len(candidates), errors, unknowns, warnings)
     if unknowns:
-        return GateReport("UNKNOWN", None, len(candidates), findings, unknowns)
-    return GateReport("PASS", True, len(candidates), findings, unknowns)
+        return GateReport("UNKNOWN", None, len(candidates), errors, unknowns, warnings)
+    return GateReport("PASS", True, len(candidates), errors, unknowns, warnings)
 
 
 def check_path(
@@ -1393,7 +1563,7 @@ def check_path(
     exclude_paths: list[str] | tuple[str, ...] = (),
 ) -> list[Finding]:
     rep = check_path_report(target, lang=lang, locales_dir=locales_dir, exclude_paths=exclude_paths)
-    items = list(rep.findings)
+    items = list(rep.findings) + list(rep.warnings)
     for u in rep.unknowns:
         items.append(Finding(u.code, "unknown", u.file, u.line, u.detail, u.detail))
     return items
@@ -1443,6 +1613,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--exclude", action="append", default=[])
     chk.add_argument("--baseline", type=Path, default=None)
     chk.add_argument("--write-baseline", type=Path, default=None)
+    chk.add_argument("--profile", choices=["strict", "standard"], default="strict")
     sub.add_parser("self-test", help="Run embedded sec_gate self-test.")
     return parser
 
@@ -1459,6 +1630,7 @@ def main(argv: list[str] | None = None) -> int:
             lang=args.lang,
             exclude_paths=args.exclude,
             no_suppress=args.no_suppress,
+            profile=args.profile,
         )
         findings = rep.findings
         suppressed = 0
@@ -1493,10 +1665,12 @@ def main(argv: list[str] | None = None) -> int:
                 "passed": passed,
                 "scanned_files": rep.scanned_files,
                 "count": len(findings),
+                "warning_count": len(rep.warnings),
                 "unknown_count": len(rep.unknowns),
                 "baseline_suppressed": suppressed,
                 "findings": [asdict(f) for f in findings],
                 "unknowns": [asdict(u) for u in rep.unknowns],
+                "warnings": [asdict(w) for w in rep.warnings],
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
@@ -1508,6 +1682,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - [{f.rule_id}] {f.file}:{f.line} {f.message} ({f.detail})")
             for u in rep.unknowns:
                 print(f"  - [UNKNOWN:{u.code}] {u.file}:{u.line} {u.detail}")
+            for w in rep.warnings:
+                print(f"  - [WARNING:{w.rule_id}] {w.file}:{w.line} {w.message} ({w.detail})")
         if status == "FAIL" or (status == "UNKNOWN" and args.strict_unknown):
             return 1
         return 0
