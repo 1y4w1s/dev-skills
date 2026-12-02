@@ -12,6 +12,8 @@ source_files:
 
 # 5 域全局深度审计复盘（v2 `603866f`）
 
+Status: amended 2026-12-02
+
 - **Start time**: 2026-12-02T08:57+08:00
 - **Initial purpose**: 对 `dev-skills` 在 `603866f` / `52049ec` 状态下按安全、前端/UX、后端/架构/PRD/门禁底座、路由/文档/双语、评测/CI 五个维度进行只读极限拷打，定位剩余 P0/P1 缺陷与超一线代差。
 - **Strategy**: 5 路只读专项审计并行核查 `skills/`、`scripts/`、`evals/`、`tests/`、`docs/`、`locales/` 与 `.github/workflows/ci.yml`。
@@ -56,3 +58,9 @@ source_files:
 
 ## Decision
 - **Action**: 已同步沉淀至长期记忆 `workflows/dev_skills_pitfalls`；后续按域分批修复 P0（优先解析器底座、作用域表、语义校验与 `os.walk` 剪枝）。
+
+
+## Amendments
+- 2026-12-02 · § 2 HTML 实体编码绕过：经 `9b0753e` 实测，`HTMLParser` 在属性解析时已将 `&#106;`/`&#x6a;` 解码为 `javascript:`，`ui_gate` 实测 exit 1 命中 4 条 `UI_JAVASCRIPT_HREF`，原条目为误报。
+- 2026-12-02 · § 2 `--doctrine` 跳过 `.tsx`/`.vue`：实际 `ui_gate.py` 已覆盖 `.tsx`/`.vue` class-token 静态检查，仅 `@keyframes` reflow 漏报成立。
+- 2026-12-02 · § 4 `test_routing.py` 与 `--write-baseline`：`routing_cases.json` 已包含 `security` 用例，真实缺口为 `active_dirs` 未纳入 `security` 与 4 个 `docs-*` 子技能（降级为 P2）；`sec_gate`/`ui_gate` `--write-baseline` 静默写出空基线提升为 P0。

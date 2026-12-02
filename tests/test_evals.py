@@ -290,5 +290,32 @@ class TestEvals(unittest.TestCase):
                 run_eval.grade_submission(ws)
 
 
-if __name__ == "__main__":
+
+    def test_anti_stub_and_no_suppress_in_grade_arm(self) -> None:
+        tasks = run_eval.load_tasks()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ev15 = next(t for t in tasks if t['id'] == 'EVAL-15')
+            d15 = base / 'ev15' / 'impl'
+            d15.mkdir(parents=True)
+            (d15 / 'billing.py').write_text('BND-01' + chr(10), encoding='utf-8')
+            (base / 'ev15' / 'docs').mkdir()
+            (base / 'ev15' / 'docs' / 'prd.md').write_text(
+                '# PRD' + chr(10) + '- CAP-01' + chr(10), encoding='utf-8'
+            )
+            (base / 'ev15' / 'docs' / 'arch.md').write_text(
+                '# Arch' + chr(10) + '- BND-01' + chr(10), encoding='utf-8'
+            )
+            r15 = run_eval.grade_arm(ev15, base / 'ev15')
+            self.assertFalse(r15['passed'])
+            self.assertTrue(any('python_syntax_error' in x for x in r15['reasons']))
+            ev18 = next(t for t in tasks if t['id'] == 'EVAL-18')
+            d18 = base / 'ev18'
+            d18.mkdir()
+            (d18 / 'mcp.json').write_text('{\"mcpServers\": {}}', encoding='utf-8')
+            r18 = run_eval.grade_arm(ev18, d18)
+            self.assertFalse(r18['passed'])
+            self.assertTrue(any('stub_rejected' in x for x in r18['reasons']))
+
+if __name__ == '__main__':
     unittest.main()

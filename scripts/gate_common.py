@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import math
+import os
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -34,20 +36,24 @@ def load_baseline(path: Path, expected_root: str | None = None) -> dict[str, int
         raise ValueError(
             f"Baseline root mismatch: expected '{expected_root}', got '{data.get('root')}'"
         )
+    fp_set = {str(fp) for fp in data["fingerprints"] if isinstance(fp, str)}
     raw_counts = data.get("counts")
     if isinstance(raw_counts, dict):
         parsed_counts: dict[str, int] = {}
         for k, v in raw_counts.items():
             if not isinstance(k, str) or isinstance(v, bool):
                 raise ValueError("Baseline counts must map string fingerprints to positive ints")
+            if isinstance(v, float) and not math.isfinite(v):
+                raise ValueError(f"Baseline count for '{k}' must be finite")
             try:
                 iv = int(v)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(
                     f"Baseline count for '{k}' must be an integer, got {type(v).__name__}"
                 ) from exc
-            if iv > 0:
-                parsed_counts[k] = iv
+            if iv <= 0 or iv > 100 or k not in fp_set:
+                raise ValueError(f"Invalid baseline count or unindexed fingerprint '{k}'")
+            parsed_counts[k] = iv
         return parsed_counts
     return {str(fp): 1 for fp in data["fingerprints"] if isinstance(fp, str)}
 
@@ -111,8 +117,12 @@ def is_line_suppressed(lines: Sequence[str], line_no: int, rule_id: str) -> bool
     if 2 <= line_no <= len(lines):
         check_indices.append(line_no - 2)
     target_rule = rule_id.upper()
+    comment_re = re.compile(r"(?:#|//|/\*|<!--).*$".strip())
     for idx in check_indices:
-        for match in GATE_IGNORE_RE.finditer(lines[idx]):
+        cm = comment_re.search(lines[idx])
+        if not cm:
+            continue
+        for match in GATE_IGNORE_RE.finditer(cm.group(0)):
             tokens = [t.strip().upper() for t in re.split(r"[\s,]+", match.group(1)) if t.strip()]
             if target_rule in tokens:
                 return True
@@ -147,6 +157,7 @@ def filter_suppressed_findings(
         else:
             kept.append(f)
     return kept, suppressed
+
 
 GENERATED_FILE_SUFFIXES = (
     ".gen.ts",
@@ -189,3 +200,13 @@ def parse_python_ast(source: str, filename: str = "<unknown>") -> ast.Module:
                 except SyntaxError as second:
                     raise second from exc
         raise
+
+
+def walk_files_pruned(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[Path]:
+    out: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        dp = Path(dirpath)
+        for fn in sorted(filenames):
+            out.append(dp / fn)
+    return out

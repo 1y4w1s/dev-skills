@@ -15,6 +15,7 @@ import be_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import sec_gate  # noqa: E402
 import ui_gate  # noqa: E402
+import ui_runtime_probe  # noqa: E402
 
 
 class TestUiGate(unittest.TestCase):
@@ -908,5 +909,79 @@ class TestUiGate(unittest.TestCase):
             self.assertEqual(ui_gate.main(["check", str(legacy), "--baseline", str(bl)]), 1)
 
 
-if __name__ == "__main__":
+
+    def test_wave3_ui_gate_and_probe_hardening(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            p_tw = base / 'tw.html'
+            p_tw.write_text(
+                '<div class=' + chr(34) + 'transition-all hover:duration-0' + chr(34) + '></div>',
+                encoding='utf-8',
+            )
+            self.assertEqual(ui_gate.check_path_report(p_tw, lang='en').status, 'FAIL')
+            p_gap = base / 'gap.html'
+            p_gap.write_text(
+                '<div class=' + chr(34) + 'mt-(--gap)' + chr(34) + '></div>',
+                encoding='utf-8',
+            )
+            rep_gap = ui_gate.check_path_report(p_gap, lang='en')
+            self.assertEqual(rep_gap.status, 'UNKNOWN')
+            self.assertEqual(rep_gap.unknowns[0].rule_id, 'UI_OFF_SCALE_SPACING')
+            p_css = base / 'anim.css'
+            p_css.write_text(
+                '@keyframes slide { from { width: 0; } to { width: 100px; } }' + chr(10)
+                + '.esc { trans' + chr(92) + '69 tion: all 200ms; }',
+                encoding='utf-8',
+            )
+            rep_css = ui_gate.check_path_report(p_css, lang='en')
+            self.assertEqual(rep_css.status, 'FAIL')
+            self.assertEqual(
+                {f.rule_id for f in rep_css.findings},
+                {'UI_REFLOW_ANIMATION', 'UI_TRANSITION_ALL'},
+            )
+            p_huge = base / 'huge.html'
+            p_huge.write_text(
+                '<div class=mt-[calc(' + ('9' * 400) + 'px)]></div>',
+                encoding='utf-8',
+            )
+            self.assertEqual(ui_gate.check_path_report(p_huge, lang='en').status, 'UNKNOWN')
+            p_tsx = base / 'Comp.tsx'
+            p_tsx.write_text(
+                chr(10).join([
+                    'export function fn<T extends object>(x: T) {',
+                    '  return (',
+                    '    <div className={cn(' + chr(34) + 'transition-all' + chr(34) + ')} '
+                    + chr(10)
+                    + '    style={{ transition: ' + chr(34) + 'all 200ms' + chr(34) + ' }}>',
+                    '      <div onClick={go} {...props}>x</div>',
+                    '    </div>',
+                    '  );',
+                    '}',
+                ]),
+                encoding='utf-8',
+            )
+            rep_tsx = ui_gate.check_path_report(p_tsx, lang='en')
+            self.assertEqual(rep_tsx.status, 'FAIL')
+            self.assertTrue(
+                any(u.rule_id == 'UI_DIV_CLICK_NO_SEMANTICS' for u in rep_tsx.unknowns)
+            )
+            p_vue = base / 'Nested.vue'
+            p_vue.write_text(
+                '<template><div><template #slot><img src=x.png /></template></div></template>',
+                encoding='utf-8',
+            )
+            self.assertEqual(ui_gate.check_path_report(p_vue, lang='en').status, 'FAIL')
+            p_txt = base / 'notes.txt'
+            p_txt.write_text('hello', encoding='utf-8')
+            self.assertEqual(
+                ui_gate.main(['check', str(p_txt), '--write-baseline', str(base / 'bl.json')]),
+                1,
+            )
+            p_html = base / 'app.html'
+            p_html.write_text('<html><body>ok</body></html>', encoding='utf-8')
+            probe_res = ui_runtime_probe.probe_target(str(p_html), playwright_loader=lambda: None)
+            self.assertEqual(probe_res['status'], 'SKIPPED_MISSING_RUNTIME')
+            self.assertTrue(any(v['width'] == 320 for v in ui_runtime_probe.VIEWPORT_MATRIX))
+
+if __name__ == '__main__':
     unittest.main()

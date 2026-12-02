@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -9,6 +10,11 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import gate_common  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -24,7 +30,19 @@ SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "bu
 
 
 def _default_which(binary: str) -> str | None:
-    return shutil.which(binary)
+    if sys.platform == "win32":
+        for ext in (".cmd", ".exe"):
+            if not binary.lower().endswith(ext):
+                found = shutil.which(binary + ext)
+                if found:
+                    return found
+    found = shutil.which(binary)
+    if found and sys.platform == "win32" and found.lower().endswith(".ps1"):
+        for ext in (".cmd", ".exe"):
+            cand = Path(found).with_suffix(ext)
+            if cand.is_file():
+                return str(cand)
+    return found
 
 
 def _default_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -37,37 +55,99 @@ def _default_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[st
             encoding="utf-8",
             errors="replace",
             capture_output=True,
+            timeout=60,
             check=False,
         )
     except OSError as exc:
         return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", "timeout after 60s")
 
 
-def _has_marker(target: Path, pattern: str) -> bool:
-    if (target / pattern).is_file():
-        return True
-    for p in target.rglob(pattern):
-        if p.is_file() and not (set(p.relative_to(target).parts[:-1]) & SKIP_DIRS):
-            return True
-    return False
+def _find_markers(target: Path, pattern: str) -> list[Path]:
+    files = [f for f in gate_common.walk_files_pruned(target, SKIP_DIRS) if f.is_file()]
+    if pattern.startswith("*"):
+        suf = pattern[1:].lower()
+        return [f for f in files if f.name.lower().endswith(suf)]
+    return [f for f in files if f.name == pattern]
 
 
-def detect_ecosystems(target: Path) -> list[tuple[str, str, list[str]]]:
-    detected: list[tuple[str, str, list[str]]] = []
-    if _has_marker(target, "pyproject.toml") or _has_marker(target, "*.py"):
-        detected.append(("python", "ruff", ["ruff", "check", "--output-format", "concise", "."]))
-    if _has_marker(target, "tsconfig.json"):
-        local_tsc = target / "node_modules" / ".bin" / (
-            "tsc.cmd" if sys.platform == "win32" else "tsc"
+def _resolve_ruff(
+    target: Path, which_fn: Callable[[str], str | None]
+) -> tuple[str | None, list[str]]:
+    for cand in (target / ".venv" / "Scripts" / "ruff.exe", target / ".venv" / "bin" / "ruff"):
+        if cand.is_file():
+            return str(cand), [str(cand), "check", "--output-format", "concise", "."]
+    found = which_fn("ruff")
+    if found:
+        return "ruff", ["ruff", "check", "--output-format", "concise", "."]
+    if which_fn is _default_which:
+        sys_ruff = Path(sys.executable).parent / ("ruff.exe" if sys.platform == "win32" else "ruff")
+        if sys_ruff.is_file():
+            return str(sys_ruff), [str(sys_ruff), "check", "--output-format", "concise", "."]
+        if importlib.util.find_spec("ruff") is not None:
+            return sys.executable, [
+                sys.executable,
+                "-m",
+                "ruff",
+                "check",
+                "--output-format",
+                "concise",
+                ".",
+            ]
+    return None, ["ruff", "check", "--output-format", "concise", "."]
+
+
+def detect_ecosystems(
+    target: Path, which_fn: Callable[[str], str | None] = _default_which
+) -> list[tuple[str, str, list[str], Path]]:
+    detected: list[tuple[str, str, list[str], Path]] = []
+    py_markers = _find_markers(target, "pyproject.toml") or _find_markers(target, "*.py")
+    if py_markers:
+        rbin, rcmd = _resolve_ruff(target, which_fn)
+        detected.append(("python", rbin or "ruff", rcmd, target))
+    ts_markers = _find_markers(target, "tsconfig.json")
+    if ts_markers:
+        ts_dir = ts_markers[0].parent
+        local_tsc = (
+            ts_dir / "node_modules" / ".bin" / ("tsc.cmd" if sys.platform == "win32" else "tsc")
         )
+        if not local_tsc.is_file():
+            local_tsc = (
+                target / "node_modules" / ".bin" / ("tsc.cmd" if sys.platform == "win32" else "tsc")
+            )
         if local_tsc.is_file():
-            detected.append(("typescript", str(local_tsc), [str(local_tsc), "--noEmit"]))
+            detected.append(("typescript", str(local_tsc), [str(local_tsc), "--noEmit"], ts_dir))
         else:
-            detected.append(("typescript", "tsc", ["tsc", "--noEmit"]))
-    if _has_marker(target, "go.mod"):
-        detected.append(("go", "go", ["go", "vet", "./..."]))
-    if _has_marker(target, "Cargo.toml"):
-        detected.append(("rust", "cargo", ["cargo", "clippy", "--message-format=short"]))
+            detected.append(("typescript", "tsc", ["tsc", "--noEmit"], ts_dir))
+    else:
+        pkg_markers = _find_markers(target, "package.json")
+        if pkg_markers:
+            js_dir = pkg_markers[0].parent
+            local_es = (
+                js_dir
+                / "node_modules"
+                / ".bin"
+                / ("eslint.cmd" if sys.platform == "win32" else "eslint")
+            )
+            if local_es.is_file():
+                detected.append(("javascript", str(local_es), [str(local_es), "."], js_dir))
+            elif which_fn("eslint"):
+                detected.append(("javascript", "eslint", ["eslint", "."], js_dir))
+            else:
+                js_files = _find_markers(js_dir, "*.js") + _find_markers(js_dir, "*.mjs")
+                if js_files:
+                    detected.append(
+                        ("javascript", "node", ["node", "--check", str(js_files[0])], js_dir)
+                    )
+    go_markers = _find_markers(target, "go.mod")
+    if go_markers:
+        detected.append(("go", "go", ["go", "vet", "./..."], go_markers[0].parent))
+    rs_markers = _find_markers(target, "Cargo.toml")
+    if rs_markers:
+        detected.append(
+            ("rust", "cargo", ["cargo", "clippy", "--message-format=short"], rs_markers[0].parent)
+        )
     return detected
 
 
@@ -86,7 +166,7 @@ def run_native_lint(
             "reason": f"Target directory not found: {target}",
         }
 
-    ecosystems = detect_ecosystems(target)
+    ecosystems = detect_ecosystems(target, which_fn=which_fn)
     if not ecosystems:
         return {
             "status": "UNKNOWN",
@@ -99,8 +179,8 @@ def run_native_lint(
     checks: list[ToolCheck] = []
     any_fail = False
     any_skipped = False
-    for eco, binary, cmd in ecosystems:
-        if which_fn(binary) is None:
+    for eco, binary, cmd, workdir in ecosystems:
+        if not Path(binary).is_file() and which_fn(binary) is None:
             any_skipped = True
             checks.append(
                 ToolCheck(
@@ -112,7 +192,7 @@ def run_native_lint(
                 )
             )
             continue
-        proc = runner_fn(cmd, target)
+        proc = runner_fn(cmd, workdir)
         if proc.returncode == 0:
             checks.append(ToolCheck(eco, cmd, "PASS", 0, "clean"))
         elif proc.returncode == 127:

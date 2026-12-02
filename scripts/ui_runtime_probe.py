@@ -31,6 +31,13 @@ VIEWPORT_MATRIX = (
         "check_hit_targets": True,
     },
     {
+        "name": "mobile_320x568",
+        "width": 320,
+        "height": 568,
+        "reduced_motion": "no-preference",
+        "check_hit_targets": True,
+    },
+    {
         "name": "mobile_375x812_reduced_motion",
         "width": 375,
         "height": 812,
@@ -104,11 +111,34 @@ DOM_AUDIT_JS = """
     }, 0);
   };
 
+  let crossOriginIframes = 0;
+  const collectRoots = (root, out) => {
+    out.push(root);
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) collectRoots(el.shadowRoot, out);
+      if (el.tagName && el.tagName.toLowerCase() === 'iframe') {
+        try {
+          if (el.contentDocument) collectRoots(el.contentDocument, out);
+        } catch (_e) {
+          crossOriginIframes += 1;
+        }
+      }
+    }
+  };
+  const allRoots = [];
+  collectRoots(document, allRoots);
+  const queryAllDeep = (sel) => {
+    const res = [];
+    for (const r of allRoots) {
+      for (const el of r.querySelectorAll(sel)) res.push(el);
+    }
+    return res;
+  };
   const overflowPx = document.documentElement.scrollWidth - document.documentElement.clientWidth;
 
   const brokenImages = [];
   const distortedImages = [];
-  for (const img of document.querySelectorAll('img')) {
+  for (const img of queryAllDeep('img')) {
     const rect = img.getBoundingClientRect();
     const isDeferredLazy = (
       img.loading === 'lazy' &&
@@ -138,15 +168,28 @@ DOM_AUDIT_JS = """
   const smallHitTargets = [];
   if (checkHitTargets) {
     const sel = 'a, button, input, select, textarea, [role="button"]';
-    for (const el of document.querySelectorAll(sel)) {
+    for (const el of queryAllDeep(sel)) {
       const tag = el.tagName.toLowerCase();
       if (tag === 'a' && el.closest('p, li, blockquote, dd') && !el.closest('nav')) continue;
       if (tag === 'input' && (el.type === 'checkbox' || el.type === 'radio')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
-      const isCompact = el.hasAttribute('data-compact-target');
+      const isPrimary = el.matches('[data-primary], .btn-primary, [type="submit"]');
+      const isCompact = el.hasAttribute('data-compact-target') && !isPrimary;
       const minFloor = isCompact ? 36 : 44;
-      if (rect.width < minFloor || rect.height < minFloor) {
+      let compactGapFail = false;
+      if (isCompact) {
+        for (const sib of queryAllDeep(sel)) {
+          if (sib === el) continue;
+          const sr = sib.getBoundingClientRect();
+          if (sr.width === 0 || sr.height === 0) continue;
+          const gx = Math.max(0, Math.max(rect.left - sr.right, sr.left - rect.right));
+          const gy = Math.max(0, Math.max(rect.top - sr.bottom, sr.top - rect.bottom));
+          const gap = Math.hypot(gx, gy);
+          if (gap < 8) { compactGapFail = true; break; }
+        }
+      }
+      if (rect.width < minFloor || rect.height < minFloor || compactGapFail) {
         smallHitTargets.push({
           tag: el.tagName.toLowerCase(),
           text: (el.textContent || '').trim().slice(0, 30),
@@ -161,7 +204,7 @@ DOM_AUDIT_JS = """
   const numSel = '[data-numeric], [data-counter], .kpi-value, td.num';
   const numericTextRe = /^-?[$€£¥]?\\d[\\d,.\\s/%]*$/;
   const checkedNumEls = new Set();
-  for (const el of document.querySelectorAll(numSel)) {
+  for (const el of queryAllDeep(numSel)) {
     checkedNumEls.add(el);
     const fvn = getComputedStyle(el).fontVariantNumeric || '';
     if (!fvn.includes('tabular-nums')) {
@@ -180,7 +223,7 @@ DOM_AUDIT_JS = """
     }
     return false;
   };
-  for (const el of document.querySelectorAll('td, [role="cell"]')) {
+  for (const el of queryAllDeep('td, [role="cell"]')) {
     if (checkedNumEls.has(el) || el.querySelector(numSel)) continue;
     if (el.hasAttribute('data-non-tabular') || el.closest('[data-non-tabular]')) continue;
     const txt = (el.textContent || '').trim();
@@ -202,7 +245,7 @@ DOM_AUDIT_JS = """
   const contrastSel = (
     'h1, h2, h3, h4, p, a, button, span, td, th, label, small, strong, em, code, div, li'
   );
-  for (const el of document.querySelectorAll(contrastSel)) {
+  for (const el of queryAllDeep(contrastSel)) {
     const tName = el.tagName.toLowerCase();
     if ((tName === 'div' || tName === 'li') && !hasDirectText(el)) continue;
     if (!el.textContent || !el.textContent.trim()) continue;
@@ -210,6 +253,11 @@ DOM_AUDIT_JS = """
     if (rect.width === 0 || rect.height === 0) continue;
     const cs = getComputedStyle(el);
     if (cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+    if (el.classList && el.classList.contains('sr-only')) continue;
+    if (
+      (rect.width <= 1 && rect.height <= 1 && cs.overflow === 'hidden') ||
+      cs.clipPath === 'inset(50%)'
+    ) continue;
     const rawFg = parseRgba(cs.color);
     const bg = resolveBg(el);
     if (!rawFg || !bg) {
@@ -234,7 +282,7 @@ DOM_AUDIT_JS = """
 
   const activeMotionUnderReduced = [];
   if (isReducedMotion) {
-    for (const el of document.querySelectorAll('*')) {
+    for (const el of queryAllDeep('*')) {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       const cs = getComputedStyle(el);
@@ -265,7 +313,7 @@ DOM_AUDIT_JS = """
     }
     return chain;
   };
-  for (const el of document.querySelectorAll("*")) {
+  for (const el of queryAllDeep("*")) {
     const cs = getComputedStyle(el);
     const ws = (cs.whiteSpace || "").toLowerCase();
     if (ws !== "nowrap" && ws !== "pre") continue;
@@ -296,6 +344,7 @@ DOM_AUDIT_JS = """
     missing_tabular_nums: missingTabularNums,
     low_contrast: lowContrast.slice(0, 20),
     skipped_contrast_count: skippedContrastCount,
+    cross_origin_iframes: crossOriginIframes,
     active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
     nowrap_audit: {
       total: totalNowrap,
@@ -391,7 +440,7 @@ def probe_target(
                             if "timeout" not in type(exc).__name__.lower():
                                 raise
                     if hasattr(page, "wait_for_timeout"):
-                        page.wait_for_timeout(450 if vp["name"] == "desktop_1440x900" else 100)
+                        page.wait_for_timeout(450)
                         page.evaluate(
                             "() => new Promise(r => requestAnimationFrame("
                             "() => requestAnimationFrame(r)))"
@@ -440,11 +489,25 @@ def probe_target(
         finally:
             browser.close()
 
+    any_unknown = any(
+        vp.get("skipped_contrast_count", 0) > 0 or vp.get("cross_origin_iframes", 0) > 0
+        for vp in results
+    )
+    if any_fail:
+        status, passed, reason = "FAIL", False, "One or more viewport checks failed."
+    elif any_unknown:
+        status, passed, reason = (
+            "UNKNOWN",
+            None,
+            "Skipped contrast (gradient/image) or cross-origin iframe.",
+        )
+    else:
+        status, passed, reason = "PASS", True, ""
     return {
-        "status": "FAIL" if any_fail else "PASS",
-        "passed": not any_fail,
+        "status": status,
+        "passed": passed,
         "target": url,
-        "reason": "" if not any_fail else "One or more viewport checks failed.",
+        "reason": reason,
         "viewports": results,
     }
 
@@ -534,6 +597,8 @@ def main(
             print(f"[SKIPPED_MISSING_RUNTIME] {report['reason']}")
         elif status == "ERROR":
             print(f"[ERROR] {report['reason']}")
+        elif status == "UNKNOWN":
+            print(f"[UNKNOWN] {report['reason']}")
         elif status == "PASS":
             total_skipped = sum(vp.get("skipped_contrast_count", 0) for vp in report["viewports"])
             note = f" (skipped_contrast={total_skipped})" if total_skipped else ""
@@ -554,6 +619,8 @@ def main(
 
     if report["status"] == "SKIPPED_MISSING_RUNTIME":
         return 3 if args.require_runtime else 0
+    if report["status"] == "UNKNOWN":
+        return 1 if args.require_runtime else 0
     return 0 if report["passed"] else 1
 
 

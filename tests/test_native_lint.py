@@ -45,6 +45,25 @@ class TestNativeLint(unittest.TestCase):
             rep = native_lint.run_native_lint(nested, which_fn=lambda _b: None)
             self.assertEqual({c["ecosystem"] for c in rep["checks"]}, {"python"})
 
+    def test_subdir_marker_package_json_and_venv_ruff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            sub = base / "web"
+            sub.mkdir()
+            (sub / "package.json").write_text("{}", encoding="utf-8")
+            (sub / "index.js").write_text("console.log(1);\n", encoding="utf-8")
+            seen: list[Path] = []
+
+            def fake_run(cmd, cwd):
+                seen.append(cwd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            rep = native_lint.run_native_lint(
+                base, which_fn=lambda b: "/bin/node" if b == "node" else None, runner_fn=fake_run
+            )
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(seen, [sub.resolve()])
+
 
 if __name__ == "__main__":
     unittest.main()

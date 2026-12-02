@@ -66,7 +66,19 @@ def _resolve_route_label(key: str, status: str, entry: str) -> str:
 
 class TestRouting(unittest.TestCase):
     def test_active_skill_descriptions_do_not_collide_and_router_table_routes_cases(self) -> None:
-        active_dirs = ("prd", "ux-design", "arch", "frontend", "backend", "docs-orchestrator")
+        active_dirs = (
+            "prd",
+            "ux-design",
+            "arch",
+            "frontend",
+            "backend",
+            "security",
+            "docs-init",
+            "docs-orchestrator",
+            "docs-worker",
+            "docs-reviewer",
+            "docs-audit",
+        )
         desc_tokens: dict[str, set[str]] = {}
         for name in active_dirs:
             raw = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")

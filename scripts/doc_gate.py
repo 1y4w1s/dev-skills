@@ -3,9 +3,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +26,8 @@ NEGATED_PLACEHOLDER_PREFIX_RE = re.compile(
     r"(?i)(?:(?:非|不得(?:再列)?|不再|禁止|无)\s*|\b(?:no|not|never|without)\s+)"
     r"(?:(?:active|open|remaining)\s+)?$"
 )
+REF_DEF_RE = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?")
+REF_USE_RE = re.compile(r"(!?)\[([^\]]*)\]\[([^\]]*)\]")
 FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 LEDGER_ROW_RE = re.compile(
     r"^\|\s*`(?P<fp>[a-f0-9]{8})`\s*\|\s*`(?P<rule>[A-Z0-9_]+)`\s*\|"
@@ -108,6 +113,10 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], int]:
                 item.strip().strip('"').strip("'") for item in inner.split(",") if item.strip()
             ]
         else:
+            if (value.startswith('"') and (len(value) < 2 or not value.endswith('"'))) or (
+                value.startswith("'") and (len(value) < 2 or not value.endswith("'"))
+            ):
+                meta["_frontmatter_error"] = f"unclosed quote in frontmatter key {key}"
             meta[key] = value.strip('"').strip("'")
     return meta, end_idx + 1
 
@@ -231,6 +240,11 @@ def _parse_link_destination(text: str, start: int) -> tuple[str | None, int]:
 
 def extract_relative_links(visible_lines: list[tuple[int, str]]) -> list[tuple[int, str, bool]]:
     links: list[tuple[int, str, bool]] = []
+    ref_defs: dict[str, str] = {}
+    for _, raw_line in visible_lines:
+        rm = REF_DEF_RE.match(raw_line)
+        if rm:
+            ref_defs[rm.group(1).strip().lower()] = rm.group(2).strip()
     for line_no, line in visible_lines:
         cleaned = strip_inline_code(line)
         i = 0
@@ -262,6 +276,14 @@ def extract_relative_links(visible_lines: list[tuple[int, str]]) -> list[tuple[i
             target_path = dest.split("#", 1)[0].split("?", 1)[0].strip()
             if target_path:
                 links.append((line_no, target_path, is_image))
+        for um in REF_USE_RE.finditer(cleaned):
+            ref_key = (um.group(3) or um.group(2)).strip().lower()
+            dest = ref_defs.get(ref_key)
+            if not dest or dest.startswith(("http://", "https://", "mailto:", "data:", "#")):
+                continue
+            target_path = dest.split("#", 1)[0].split("?", 1)[0].strip()
+            if target_path:
+                links.append((line_no, target_path, bool(um.group(1))))
     return links
 
 
@@ -382,6 +404,7 @@ def check_repo(
     docs_dir: str = "docs",
     lang: str = "zh-CN",
     max_index_lines: int = 120,
+    max_index_chars: int = 12000,
     locales_dir: Path | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
     frontmatter_mode: str = "strict",
@@ -433,7 +456,12 @@ def check_repo(
             )
             return findings
         index_lines = index_text.splitlines()
-        if len(index_lines) > max_index_lines:
+        if len(index_lines) > max_index_lines or len(index_text) > max_index_chars:
+            detail_len = (
+                f"{len(index_lines)} > {max_index_lines}"
+                if len(index_lines) > max_index_lines
+                else f"{len(index_text)} chars > {max_index_chars}"
+            )
             findings.append(
                 Finding(
                     "INDEX_TOO_LONG",
@@ -441,7 +469,7 @@ def check_repo(
                     index_rel,
                     len(index_lines),
                     messages["INDEX_TOO_LONG"],
-                    f"{len(index_lines)} > {max_index_lines}",
+                    detail_len,
                 )
             )
         for line_no, link_target, is_image in extract_relative_links(
@@ -473,13 +501,18 @@ def check_repo(
     if not docs_root.is_dir():
         return findings
 
+    profile_matched_count = 0
     placeholder_res = [re.compile(p, re.IGNORECASE) for p in locale.get("placeholder_patterns", [])]
     heading_res = [
         re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_heading_patterns", [])
     ]
     phrase_res = [re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])]
 
-    for md_path in sorted(docs_root.rglob("*.md")):
+    for md_path in [
+        p
+        for p in gate_common.walk_files_pruned(docs_root, {".git", "node_modules", "__pycache__"})
+        if p.suffix.lower() == ".md"
+    ]:
         if index_resolved is not None and md_path.resolve() == index_resolved:
             continue
         rel_to_repo = md_path.relative_to(repo_root)
@@ -537,6 +570,17 @@ def check_repo(
             rel_to_repo
         )
         skip_meta = is_exempt_doc or frontmatter_mode in ("off", "none")
+        if "_frontmatter_error" in meta:
+            findings.append(
+                Finding(
+                    "FRONTMATTER_MISSING",
+                    "error",
+                    rel_str,
+                    1,
+                    messages["FRONTMATTER_MISSING"],
+                    str(meta["_frontmatter_error"]),
+                )
+            )
         if not skip_meta:
             missing = [k for k in ("doc_type", "status", "source_files") if k not in meta]
             if missing:
@@ -579,7 +623,29 @@ def check_repo(
                             status_val,
                         )
                     )
+                if "lang" in meta and str(meta["lang"]).strip() not in ("en", "zh-CN"):
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            f"invalid lang={meta['lang']}",
+                        )
+                    )
                 raw_srcs = meta["source_files"]
+                if status_val == "active" and doc_type in CURRENT_STATE_DOC_TYPES and not raw_srcs:
+                    findings.append(
+                        Finding(
+                            "BROKEN_SOURCE_FILE",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["BROKEN_SOURCE_FILE"],
+                            "empty source_files for active doc",
+                        )
+                    )
                 src_files = raw_srcs if isinstance(raw_srcs, list) else [raw_srcs]
                 for raw_src in src_files:
                     norm_src = normalize_rel_path(str(raw_src))
@@ -647,7 +713,9 @@ def check_repo(
             or "adr" in rel_str.lower()
             or rel_str.startswith("docs/decisions/")
         )
+        is_arch_doc = doc_type_val == "architecture" or rel_str.startswith("docs/architecture/")
         if profile == "prd" and not is_exempt_doc and is_prd_doc:
+            profile_matched_count += 1
             if doc_type_val not in ("", "plan"):
                 findings.append(
                     Finding(
@@ -660,6 +728,17 @@ def check_repo(
                     )
                 )
             body_text = "\n".join(txt for _, txt in body_visible)
+            if chr(124) not in body_text:
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=prd missing markdown table",
+                    )
+                )
             for marker in ("Non-Goals", "CAP-", "PRD-", "Open Questions"):
                 if marker.lower() not in body_text.lower():
                     findings.append(
@@ -673,6 +752,7 @@ def check_repo(
                         )
                     )
         elif profile == "adr" and not is_exempt_doc and is_adr_doc:
+            profile_matched_count += 1
             if doc_type_val not in ("", "decision"):
                 findings.append(
                     Finding(
@@ -697,7 +777,54 @@ def check_repo(
                             f"profile=adr missing={marker}",
                         )
                     )
+        elif profile == "architecture" and not is_exempt_doc and is_arch_doc:
+            profile_matched_count += 1
+            if doc_type_val not in ("", "architecture"):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        f"profile=architecture requires doc_type=architecture (got {doc_type_val})",
+                    )
+                )
+            body_text = "".join(txt + chr(10) for _, txt in body_visible)
+            if "bnd-" not in body_text.lower() and "boundar" not in body_text.lower():
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=architecture missing=Boundaries",
+                    )
+                )
+            if "module" not in body_text.lower() and "component" not in body_text.lower():
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=architecture missing=Modules",
+                    )
+                )
 
+    if profile in ("prd", "adr", "architecture") and profile_matched_count == 0:
+        findings.append(
+            Finding(
+                "DOC_PROFILE_MISSING",
+                "error",
+                docs_dir,
+                1,
+                messages["DOC_PROFILE_MISSING"],
+                f"profile={profile} matched 0 documents",
+            )
+        )
     findings, _ = gate_common.filter_suppressed_findings(
         findings, repo_root, is_single_file=False, no_suppress=no_suppress
     )
@@ -719,7 +846,11 @@ def find_affected_docs(
         return []
     changed_norm = {normalize_rel_path(p) for p in changed_files if p.strip()}
     affected: list[str] = []
-    for md_path in sorted(docs_root.rglob("*.md")):
+    for md_path in [
+        p
+        for p in gate_common.walk_files_pruned(docs_root, {".git", "node_modules", "__pycache__"})
+        if p.suffix.lower() == ".md"
+    ]:
         text, err = _read_text_safely(md_path)
         if text is None:
             print(f"[WARN] skipped unreadable doc {md_path}: {err}", file=sys.stderr)
@@ -745,11 +876,41 @@ def record_failures(
     findings: list[dict[str, Any]],
     max_retries: int = 2,
 ) -> dict[str, Any]:
+    if ledger_path.exists() and not ledger_path.is_file():
+        raise ValueError(f"Ledger path is not a regular file: {ledger_path}")
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = ledger_path.with_suffix(".lock")
+    lock_fd = None
+    for _ in range(100):
+        try:
+            lock_fd = os.open(lock_path, os.O_CREAT + os.O_EXCL + os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > 10.0:
+                    lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            time.sleep(0.02)
+    if lock_fd is None:
+        raise TimeoutError(f"Could not acquire lock for {ledger_path}")
+    try:
+        return _record_failures_locked(ledger_path, findings, max_retries=max_retries)
+    finally:
+        try:
+            os.close(lock_fd)
+        except OSError:
+            pass
+        lock_path.unlink(missing_ok=True)
+
+
+def _record_failures_locked(
+    ledger_path: Path, findings: list[dict[str, Any]], max_retries: int = 2
+) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = {}
     existing_events: list[str] = []
     preserved_notes: list[str] = []
     in_events = False
-
     if ledger_path.is_file():
         ledger_text, ledger_err = _read_text_safely(ledger_path)
         if ledger_text is None:
@@ -826,7 +987,14 @@ def record_failures(
     events_section = ["", "## Event History", ""] + existing_events if existing_events else []
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     full_lines = header + body + notes_section + events_section
-    ledger_path.write_text("\n".join(full_lines) + "\n", encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".ledger_", suffix=".tmp", dir=str(ledger_path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(chr(10).join(full_lines) + chr(10))
+        os.replace(tmp_name, ledger_path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
     return {
         "recorded": updated,
         "max_retries": max_retries,
@@ -848,6 +1016,9 @@ def build_parser() -> argparse.ArgumentParser:
     check_p.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
     check_p.add_argument("--max-index-lines", type=int, default=120, help="Max lines in INDEX.md.")
     check_p.add_argument(
+        "--max-index-chars", type=int, default=12000, help="Max chars in INDEX.md."
+    )
+    check_p.add_argument(
         "--exclude",
         action="append",
         default=[],
@@ -861,7 +1032,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check_p.add_argument(
         "--profile",
-        choices=["general", "prd", "adr"],
+        choices=["general", "prd", "adr", "architecture"],
         default="general",
         help="Optional structural profile check: general, prd, or adr.",
     )
@@ -954,6 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
                 docs_dir=args.docs_dir,
                 lang=args.lang,
                 max_index_lines=args.max_index_lines,
+                max_index_chars=args.max_index_chars,
                 exclude_paths=args.exclude,
                 frontmatter_mode=args.frontmatter_mode,
                 tracked_only=args.tracked_only,
@@ -966,6 +1138,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
         if args.write_baseline is not None:
+            if any(
+                f.rule_id == "DOC_DECODE_ERROR"
+                or (f.rule_id == "DOC_PROFILE_MISSING" and "matched 0 documents" in f.detail)
+                for f in findings
+            ):
+                print(
+                    "[ERROR] Cannot write baseline when ERROR/UNKNOWN findings exist",
+                    file=sys.stderr,
+                )
+                return 2
             written = gate_common.write_baseline(
                 args.write_baseline, findings, root_id=repo_root.name
             )
@@ -1015,7 +1197,14 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("Each finding must be an object with 'rule_id' and 'file'")
             ledger_path = repo_root / args.ledger
             result = record_failures(ledger_path, items, max_retries=args.max_retries)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        except (
+            ValueError,
+            KeyError,
+            TypeError,
+            json.JSONDecodeError,
+            OSError,
+            TimeoutError,
+        ) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
             return 2
         if args.format == "json":

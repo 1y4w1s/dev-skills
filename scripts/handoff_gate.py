@@ -11,6 +11,10 @@ from typing import Any
 
 CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
 BND_RE = re.compile(r"\bBND-\d{2,3}\b")
+PRD_RE = re.compile(r"\bPRD-\d{2,3}\b")
+OUTBOUND_CALL_RE = re.compile(
+    r"\b(?:requests|httpx|aiohttp|urllib\.request)\.\w+\s*\(|\bfetch\s*\(|\baxios\.\w+\s*\(|\bsubprocess\.\w+\s*\("
+)
 OQ_LINE_RE = re.compile(r"\b(OQ-\d{2,3})\b")
 OPEN_STATUS_TOKENS = {
     "open",
@@ -111,7 +115,20 @@ def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
             neg_hit = bool(NEGATION_RE.search(joined) or PENDING_PHRASE_RE.search(joined))
             has_check_only = any(rc and not rc.lower().lstrip("✅✓☑️ ") for rc in target_raw)
             all_empty = (not has_check_only) and all(not c.strip() for c in target_cells)
-            if neg_hit or all_empty or (cell_words & OPEN_STATUS_TOKENS):
+            has_explicit_resolved = has_check_only or any(
+                bool(c)
+                and bool(RESOLVED_HEAD_RE.match(c))
+                and not NEGATION_RE.search(c)
+                and not PENDING_PHRASE_RE.search(c)
+                and not (set(WORD_TOKEN_RE.findall(c)) & OPEN_STATUS_TOKENS)
+                for c in target_cells
+            )
+            if (
+                neg_hit
+                or all_empty
+                or (cell_words & OPEN_STATUS_TOKENS)
+                or not has_explicit_resolved
+            ):
                 blockers.append(
                     HandoffFinding(
                         "HANDOFF_OPEN_BLOCKER",
@@ -168,8 +185,44 @@ def check_handoff(
                 "bnds": [],
             }
 
-    prd_text = prd_path.read_text(encoding="utf-8-sig")
-    arch_text = arch_path.read_text(encoding="utf-8-sig")
+    try:
+        prd_text = prd_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "status": "ERROR",
+            "passed": False,
+            "findings": [
+                asdict(
+                    HandoffFinding(
+                        "HANDOFF_READ_ERROR",
+                        "error",
+                        prd_path.as_posix(),
+                        f"Failed to read prd artifact: {exc}",
+                    )
+                )
+            ],
+            "caps": [],
+            "bnds": [],
+        }
+    try:
+        arch_text = arch_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "status": "ERROR",
+            "passed": False,
+            "findings": [
+                asdict(
+                    HandoffFinding(
+                        "HANDOFF_READ_ERROR",
+                        "error",
+                        arch_path.as_posix(),
+                        f"Failed to read arch artifact: {exc}",
+                    )
+                )
+            ],
+            "caps": [],
+            "bnds": [],
+        }
     caps = _extract_ids(prd_text, CAP_RE)
     arch_caps = set(_extract_ids(arch_text, CAP_RE))
     bnds = _extract_ids(arch_text, BND_RE)
@@ -194,23 +247,67 @@ def check_handoff(
                 )
             )
 
+    prds = _extract_ids(prd_text, PRD_RE)
+    arch_prds = set(_extract_ids(arch_text, PRD_RE))
+    for prd_id in prds:
+        if prd_id not in arch_prds:
+            findings.append(
+                HandoffFinding(
+                    "HANDOFF_UNMAPPED_PRD",
+                    "error",
+                    arch_path.as_posix(),
+                    f"{prd_id} declared in PRD is missing from architecture doc",
+                )
+            )
     findings.extend(_find_open_blockers(prd_text, prd_path.as_posix()))
     findings.extend(_find_open_blockers(arch_text, arch_path.as_posix()))
 
-    if impl_paths and bnds:
-        impl_texts = [p.read_text(encoding="utf-8-sig") for p in impl_paths if p.is_file()]
+    if impl_paths:
+        impl_texts: list[str] = []
+        for ip in impl_paths:
+            if ip.is_file():
+                try:
+                    impl_texts.append(ip.read_text(encoding="utf-8-sig"))
+                except (OSError, UnicodeDecodeError) as exc:
+                    return {
+                        "status": "ERROR",
+                        "passed": False,
+                        "findings": [
+                            asdict(
+                                HandoffFinding(
+                                    "HANDOFF_READ_ERROR",
+                                    "error",
+                                    ip.as_posix(),
+                                    f"Failed to read impl artifact: {exc}",
+                                )
+                            )
+                        ],
+                        "caps": caps,
+                        "bnds": bnds,
+                    }
         combined_impl = "\n".join(impl_texts)
-        impl_bnds = set(_extract_ids(combined_impl, BND_RE))
-        for bnd in bnds:
-            if bnd not in impl_bnds:
-                findings.append(
-                    HandoffFinding(
-                        "HANDOFF_UNMAPPED_BND",
-                        "error",
-                        impl_paths[0].as_posix(),
-                        f"{bnd} declared in arch is not referenced in implementation artifacts",
+        if bnds:
+            impl_bnds = set(_extract_ids(combined_impl, BND_RE))
+            for bnd in bnds:
+                if bnd not in impl_bnds:
+                    findings.append(
+                        HandoffFinding(
+                            "HANDOFF_UNMAPPED_BND",
+                            "error",
+                            impl_paths[0].as_posix(),
+                            f"{bnd} declared in arch is not referenced in implementation artifacts",
+                        )
                     )
+        elif OUTBOUND_CALL_RE.search(combined_impl):
+            findings.append(
+                HandoffFinding(
+                    "HANDOFF_NO_BNDS_DECLARED",
+                    "error",
+                    arch_path.as_posix(),
+                    "Implementation has outbound/boundary calls but architecture "
+                    "declares no BND-xx boundaries",
                 )
+            )
 
     if manifest_path is not None:
         if not manifest_path.is_file():

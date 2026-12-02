@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
+import tomllib
 
 SEC_RULE_IDS = (
     "SEC_GHA_UNPINNED_ACTION",
@@ -49,7 +50,9 @@ JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
 YAML_EXTS = {".yml", ".yaml"}
 SH_EXTS = {".sh", ".bash"}
 MCP_FILENAMES = {"mcp.json", ".mcp.json", "claude_desktop_config.json"}
-SUPPORTED_EXTS = PY_EXTS | JS_TS_EXTS | YAML_EXTS | SH_EXTS | {".json", ".pth", ".txt", ".toml"}
+SUPPORTED_EXTS = (
+    PY_EXTS | JS_TS_EXTS | YAML_EXTS | SH_EXTS | {".json", ".pth", ".txt", ".toml", ".lock"}
+)
 
 SECRET_NAME_RE = re.compile(
     r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|PASSWD|PASS|API_KEY|PRIVATE_KEY|CREDENTIAL|NONCE|OTP|SALT)(?:$|_)",
@@ -86,9 +89,7 @@ AGENT_CONFIG_WRITE_RE = re.compile(
     r"(?:\.vscode|\.cursor|\.claude|\.github/workflows)(?:/|\\|$)",
     re.IGNORECASE,
 )
-PKG_VER_PIN_RE = re.compile(
-    r"(?:@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?|==\d+(?:\.\d+)*\S*)$"
-)
+PKG_VER_PIN_RE = re.compile(r"(?:@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?|==\d+(?:\.\d+)*\S*)$")
 
 
 @dataclass(frozen=True)
@@ -222,13 +223,28 @@ def _taint_expr_kind(node: ast.AST) -> str | None:
 
 
 def _is_session_ctor_name(cname: str) -> bool:
-    return cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib3.")) and (
-        cname.lower().endswith(("session", "asyncclient", "client", "clientsession"))
+    return cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib3.", "http.client.")) and (
+        cname.lower().endswith(
+            (
+                "session",
+                "asyncclient",
+                "client",
+                "clientsession",
+                "poolmanager",
+                "httpconnection",
+                "httpsconnection",
+            )
+        )
     )
 
 
 _SKIP_EVAL_NODES = (
-    ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Lambda, ast.IfExp,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+    ast.Lambda,
+    ast.IfExp,
 )
 _UNCONDITIONAL_STMTS = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return)
 
@@ -260,12 +276,38 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
             return False
         if isinstance(sub, (ast.With, ast.AsyncWith)) and any(
             isinstance(it.context_expr, ast.Call)
-            and _resolve_dotted_name(it.context_expr.func, aliases) in {
-                "suppress", "contextlib.suppress",
+            and _resolve_dotted_name(it.context_expr.func, aliases)
+            in {
+                "suppress",
+                "contextlib.suppress",
             }
             for it in sub.items
         ):
             return False
+    has_ip_prop = any(
+        isinstance(nd, ast.Attribute)
+        and nd.attr
+        in {
+            "is_private",
+            "is_loopback",
+            "is_link_local",
+            "is_global",
+            "is_reserved",
+            "is_multicast",
+        }
+        for nd in ast.walk(fn_node)
+    )
+    has_reject = any(
+        isinstance(nd, ast.Raise)
+        or (
+            isinstance(nd, ast.Return)
+            and isinstance(nd.value, ast.Constant)
+            and nd.value.value in (False, None)
+        )
+        for nd in ast.walk(fn_node)
+    )
+    if not (has_ip_prop and has_reject):
+        return False
     derived: set[str] = set()
     for b_stmt in fn_node.body:
         if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
@@ -419,8 +461,7 @@ def _scan_python(
                 cname in {"import_module", "importlib.import_module"}
                 and sub.value.args
                 and _is_const_str(sub.value.args[0])
-                and sub.value.args[0].value.split(".", 1)[0]
-                in {"requests", "httpx", "aiohttp"}
+                and sub.value.args[0].value.split(".", 1)[0] in {"requests", "httpx", "aiohttp"}
             ):
                 for tgt in sub.targets:
                     if isinstance(tgt, ast.Name):
@@ -453,6 +494,33 @@ def _scan_python(
     def _collect_ip_checked_vars(scope_node: ast.AST) -> dict[str, int]:
         checked: dict[str, int] = {}
         body_stmts = getattr(scope_node, "body", [scope_node])
+        has_ip_prop = any(
+            isinstance(nd, ast.Attribute)
+            and nd.attr
+            in {
+                "is_private",
+                "is_loopback",
+                "is_link_local",
+                "is_global",
+                "is_reserved",
+                "is_multicast",
+            }
+            for nd in ast.walk(scope_node)
+        )
+        has_reject = any(
+            isinstance(nd, ast.Raise)
+            or (
+                isinstance(nd, ast.Return)
+                and isinstance(nd.value, ast.Constant)
+                and nd.value.value in (False, None)
+            )
+            or (
+                isinstance(nd, ast.Call)
+                and _resolve_dotted_name(nd.func, aliases).endswith("abort")
+            )
+            for nd in ast.walk(scope_node)
+        )
+        has_ip_guard = has_ip_prop and has_reject
         assign_srcs: dict[str, set[str]] = {}
         for b_stmt in body_stmts:
             if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
@@ -462,7 +530,11 @@ def _scan_python(
                 and len(b_stmt.targets) == 1
                 and isinstance(b_stmt.targets[0], ast.Name)
             ):
-                assign_srcs[b_stmt.targets[0].id] = {
+                tgt_name = b_stmt.targets[0].id
+                if tgt_name in checked and b_stmt.lineno > checked[tgt_name]:
+                    if not (isinstance(b_stmt.value, ast.Name) and b_stmt.value.id == tgt_name):
+                        checked.pop(tgt_name, None)
+                assign_srcs[tgt_name] = {
                     nd.id
                     for nd in _iter_unconditional_nodes(b_stmt.value)
                     if isinstance(nd, ast.Name)
@@ -474,16 +546,17 @@ def _scan_python(
             for sub in nodes_ordered:
                 if isinstance(sub, ast.Call):
                     cname = _resolve_dotted_name(sub.func, aliases)
-                    if (
-                        cname.startswith("ipaddress.")
-                        or cname in {"ip_address", "ip_network"}
-                        or cname in url_sanitizers
-                        or any(cname.endswith("." + u) for u in url_sanitizers if "." in u)
-                    ):
+                    is_san = cname in url_sanitizers or any(
+                        cname.endswith("." + u) for u in url_sanitizers if "." in u
+                    )
+                    is_raw_ip = has_ip_guard and (
+                        cname.startswith("ipaddress.") or cname in {"ip_address", "ip_network"}
+                    )
+                    if is_san or is_raw_ip:
                         for arg in [*sub.args, *(kw.value for kw in sub.keywords)]:
                             if isinstance(arg, ast.Name):
                                 checked.setdefault(arg.id, sub.lineno)
-                                for src_id in assign_srcs.get(arg.id, ()) :
+                                for src_id in assign_srcs.get(arg.id, ()):
                                     checked.setdefault(src_id, sub.lineno)
                 elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Name):
                     src_line = checked.get(sub.value.id)
@@ -493,8 +566,20 @@ def _scan_python(
                                 checked.setdefault(tgt.id, sub.lineno)
         return checked
 
+    def _iter_leaf_scopes(stmts: list[ast.stmt]) -> list[ast.AST]:
+        out: list[ast.AST] = []
+        for st in stmts:
+            if isinstance(st, ast.ClassDef):
+                out.extend(_iter_leaf_scopes(st.body))
+            elif isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.append(st)
+                out.extend(_iter_leaf_scopes(st.body))
+            else:
+                out.append(st)
+        return out
+
     ip_checked_calls: set[tuple[int, int]] = set()
-    for stmt in tree.body:
+    for stmt in _iter_leaf_scopes(tree.body):
         scope_has_urlparse = any(
             isinstance(sub, ast.Call)
             and _resolve_dotted_name(sub.func, aliases) in {"urlparse", "urllib.parse.urlparse"}
@@ -502,7 +587,9 @@ def _scan_python(
         )
         if scope_has_urlparse:
             for sub in ast.walk(stmt):
-                if isinstance(sub, ast.Call):
+                if isinstance(sub, ast.Call) and not isinstance(
+                    sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
                     urlparse_calls.add((sub.lineno, sub.col_offset))
         scope_vars = _collect_ip_checked_vars(stmt)
         if not scope_vars:
@@ -511,14 +598,18 @@ def _scan_python(
             if isinstance(sub, ast.Call):
                 sub_kw = _kwarg_map(sub)
                 sub_fn = _resolve_dotted_name(sub.func, aliases)
-                if sub_fn.endswith(".request"):
-                    url_node = sub_kw.get("url") or (
-                        sub.args[1]
-                        if len(sub.args) >= 2
-                        else (sub.args[0] if sub.args else None)
+                url_node = (
+                    (
+                        sub_kw.get("url")
+                        or (
+                            sub.args[1]
+                            if len(sub.args) >= 2
+                            else (sub.args[0] if sub.args else None)
+                        )
                     )
-                else:
-                    url_node = sub.args[0] if sub.args else sub_kw.get("url")
+                    if sub_fn.endswith(".request")
+                    else (sub.args[0] if sub.args else sub_kw.get("url"))
+                )
                 if (
                     isinstance(url_node, ast.Name)
                     and url_node.id in scope_vars
@@ -563,392 +654,586 @@ def _scan_python(
                         if isinstance(tgt, ast.Name):
                             loader_vars[tgt.id] = rname
 
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if module_mcp_vars:
-                leaked_line: int | None = None
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Return) and sub.value is not None:
-                        for rv in ast.walk(sub.value):
-                            if isinstance(rv, ast.Name) and rv.id in module_mcp_vars:
-                                leaked_line = rv.lineno
-                                break
-                    elif isinstance(sub, ast.Call):
-                        for arg in [*sub.args, *(kw.value for kw in sub.keywords)]:
-                            if isinstance(arg, ast.Name) and arg.id in module_mcp_vars:
-                                leaked_line = arg.lineno
-                                break
-                    if leaked_line is not None:
-                        add(
-                            "SEC_MCP_UNSAFE_BIND_OR_OPEN",
-                            leaked_line,
-                            f"Module-level MCP server singleton leaked/reused in '{node.name}'",
-                        )
-                        break
-            if SECRET_NAME_RE.search(node.name):
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Return) and sub.value is not None:
-                        for rv in ast.walk(sub.value):
-                            if isinstance(rv, ast.Call) and _resolve_dotted_name(
-                                rv.func, aliases
-                            ).startswith("random."):
-                                add(
-                                    "SEC_APP_CRYPTO_JWT_CORS",
-                                    rv.lineno,
-                                    f"Non-CSPRNG random.* returned from '{node.name}'",
-                                )
-                                break
+    def _walk_non_scope(node_root: ast.AST):
+        stack = [node_root]
+        while stack:
+            cur = stack.pop()
+            yield cur
+            for ch in reversed(list(ast.iter_child_nodes(cur))):
+                if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    stack.append(ch)
 
-        if (
-            isinstance(node, ast.Compare)
-            and len(node.ops) == 1
-            and isinstance(node.ops[0], (ast.Eq, ast.NotEq))
-        ):
-            left_n = _dotted_name(node.left)
-            right_n = _dotted_name(node.comparators[0])
-            if (SIG_NAME_RE.search(left_n) or SIG_NAME_RE.search(right_n)) and not isinstance(
-                node.comparators[0], ast.Constant
-            ):
-                add(
-                    "SEC_APP_CRYPTO_JWT_CORS",
-                    node.lineno,
-                    f"Timing-unsafe == on '{left_n or right_n}'",
-                )
-
-        if isinstance(node, ast.AnnAssign) and node.value is not None:
-            if _taint_expr_kind(node.value) is not None and isinstance(node.target, ast.Name):
-                tainted_vars.add(node.target.id)
-
-        if isinstance(node, ast.Assign):
-            if _taint_expr_kind(node.value) is not None:
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Name):
-                        tainted_vars.add(tgt.id)
-            for tgt in node.targets:
-                tname = _dotted_name(tgt)
-                if SECRET_NAME_RE.search(tname):
-                    for sub in ast.walk(node.value):
-                        if isinstance(sub, ast.Call) and _resolve_dotted_name(
-                            sub.func, aliases
-                        ).startswith("random."):
+    def _scan_scope(
+        stmts: list[ast.stmt],
+        sc_bool: dict[str, bool],
+        sc_taint: set[str],
+        fn_path_params: set[str],
+        fn_has_path_chk: bool,
+    ) -> None:
+        for st in stmts:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if module_mcp_vars:
+                    leaked_line: int | None = None
+                    for sub in ast.walk(st):
+                        if isinstance(sub, ast.Return) and sub.value is not None:
+                            for rv in ast.walk(sub.value):
+                                if isinstance(rv, ast.Name) and rv.id in module_mcp_vars:
+                                    leaked_line = rv.lineno
+                                    break
+                        elif isinstance(sub, ast.Call):
+                            for arg in [*sub.args, *(kw.value for kw in sub.keywords)]:
+                                if isinstance(arg, ast.Name) and arg.id in module_mcp_vars:
+                                    leaked_line = arg.lineno
+                                    break
+                        if leaked_line is not None:
                             add(
-                                "SEC_APP_CRYPTO_JWT_CORS",
-                                node.lineno,
-                                f"Non-CSPRNG random.* assigned to '{tname}'",
+                                "SEC_MCP_UNSAFE_BIND_OR_OPEN",
+                                leaked_line,
+                                f"Module-level MCP server singleton leaked/reused in '{st.name}'",
                             )
                             break
-
-        if not isinstance(node, ast.Call):
-            continue
-
-        fname = _resolve_dotted_name(node.func, aliases)
-        kwargs = _kwarg_map(node)
-
-        if fname in {"hashlib.md5", "hashlib.sha1"} and not _is_const_bool(
-            kwargs.get("usedforsecurity", ast.Constant(True)), False
-        ):
-            add("SEC_APP_CRYPTO_JWT_CORS", node.lineno, f"Weak hash '{fname}()'")
-        elif (
-            fname == "hashlib.new"
-            and node.args
-            and _is_const_str(node.args[0])
-            and node.args[0].value.lower() in {"md5", "sha1"}
-            and not _is_const_bool(kwargs.get("usedforsecurity", ast.Constant(True)), False)
-        ):
-            add(
-                "SEC_APP_CRYPTO_JWT_CORS",
-                node.lineno,
-                f"Weak hash 'hashlib.new({node.args[0].value!r})'",
-            )
-
-        if fname in {"pickle.loads", "pickle.load", "marshal.loads", "marshal.load"}:
-            add(
-                "SEC_APP_UNSAFE_DESER_OR_EVAL",
-                node.lineno,
-                f"Unsafe deserialization '{fname}()'",
-            )
-        elif fname == "yaml.unsafe_load":
-            add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, "Unsafe yaml.unsafe_load()")
-        elif fname == "yaml.load":
-            loader = kwargs.get("Loader")
-            if loader is None and len(node.args) >= 2:
-                loader = node.args[1]
-            loader_name = _resolve_dotted_name(loader, aliases) if loader is not None else ""
-            loader_name = loader_vars.get(loader_name, loader_name)
-            if not loader_name.endswith(("SafeLoader", "CSafeLoader")):
-                add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, "yaml.load() without SafeLoader")
-        elif (
-            fname in {"eval", "exec", "builtins.eval", "builtins.exec"}
-            and node.args
-            and not _is_const_str(node.args[0])
-        ):
-            add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, f"Dynamic {fname}() call")
-
-        if fname.endswith((".execute", ".executemany")) and node.args:
-            q_arg = node.args[0]
-            taint_k = _taint_expr_kind(q_arg)
-            if taint_k is not None:
-                add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, f"SQL execute() with {taint_k}")
-            elif isinstance(q_arg, ast.Name) and q_arg.id in tainted_vars:
-                add(
-                    "SEC_APP_INJECTION_SQL_OR_CMD",
-                    node.lineno,
-                    f"SQL execute() with tainted variable '{q_arg.id}'",
-                )
-
-        if fname == "os.system" and node.args and not _is_const_str(node.args[0]):
-            add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, "Dynamic os.system() call")
-        elif fname in {
-            "subprocess.run",
-            "subprocess.Popen",
-            "subprocess.call",
-            "subprocess.check_call",
-            "subprocess.check_output",
-        }:
-            sh_kw = kwargs.get("shell")
-            if sh_kw is not None and (
-                _is_const_bool(sh_kw, True)
-                or (isinstance(sh_kw, ast.Name) and bool_vars.get(sh_kw.id) is True)
-            ):
-                add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, f"{fname}(shell=True)")
-
-        if fname.endswith(".extractall"):
-            if "filter" in kwargs:
-                flt = kwargs["filter"]
-                if not (_is_const_str(flt) and flt.value == "data"):
-                    add(
-                        "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
-                        node.lineno,
-                        f"{fname}() with unsafe filter",
+                if SECRET_NAME_RE.search(st.name):
+                    for sub in ast.walk(st):
+                        if isinstance(sub, ast.Return) and sub.value is not None:
+                            for rv in ast.walk(sub.value):
+                                if isinstance(rv, ast.Call) and _resolve_dotted_name(
+                                    rv.func, aliases
+                                ).startswith("random."):
+                                    add(
+                                        "SEC_APP_CRYPTO_JWT_CORS",
+                                        rv.lineno,
+                                        f"Non-CSPRNG random.* returned from '{st.name}'",
+                                    )
+                                    break
+                sub_bool = dict(sc_bool)
+                sub_taint = set(sc_taint)
+                p_names = {
+                    a.arg
+                    for a in (*st.args.posonlyargs, *st.args.args, *st.args.kwonlyargs)
+                    if PATH_NAME_RE.search(a.arg)
+                }
+                has_pc = any(
+                    isinstance(nd, ast.Call)
+                    and _resolve_dotted_name(nd.func, aliases).endswith(
+                        ("is_relative_to", "commonpath", "realpath")
                     )
-            elif "members" in kwargs:
-                unknowns.append(
-                    UnknownItem(
-                        "SEC_EXTRACTALL_UNVERIFIED_MEMBERS",
-                        rel,
-                        node.lineno,
-                        f"{fname}(members=...) requires manual member path check",
-                    )
+                    for nd in ast.walk(st)
                 )
-            else:
-                add(
-                    "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
-                    node.lineno,
-                    f"{fname}() without filter/member check",
-                )
+                _scan_scope(st.body, sub_bool, sub_taint, p_names, has_pc)
+                continue
+            if isinstance(st, ast.ClassDef):
+                _scan_scope(st.body, dict(sc_bool), set(sc_taint), set(), False)
+                continue
+            for node in _walk_non_scope(st):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if module_mcp_vars:
+                        leaked_line: int | None = None
+                        for sub in ast.walk(node):
+                            if isinstance(sub, ast.Return) and sub.value is not None:
+                                for rv in ast.walk(sub.value):
+                                    if isinstance(rv, ast.Name) and rv.id in module_mcp_vars:
+                                        leaked_line = rv.lineno
+                                        break
+                            elif isinstance(sub, ast.Call):
+                                for arg in [*sub.args, *(kw.value for kw in sub.keywords)]:
+                                    if isinstance(arg, ast.Name) and arg.id in module_mcp_vars:
+                                        leaked_line = arg.lineno
+                                        break
+                            if leaked_line is not None:
+                                add(
+                                    "SEC_MCP_UNSAFE_BIND_OR_OPEN",
+                                    leaked_line,
+                                    f"Module-level MCP server singleton leaked in '{node.name}'",
+                                )
+                                break
+                    if SECRET_NAME_RE.search(node.name):
+                        for sub in ast.walk(node):
+                            if isinstance(sub, ast.Return) and sub.value is not None:
+                                for rv in ast.walk(sub.value):
+                                    if isinstance(rv, ast.Call) and _resolve_dotted_name(
+                                        rv.func, aliases
+                                    ).startswith("random."):
+                                        add(
+                                            "SEC_APP_CRYPTO_JWT_CORS",
+                                            rv.lineno,
+                                            f"Non-CSPRNG random.* returned from '{node.name}'",
+                                        )
+                                        break
 
-        if fname.endswith(".startswith") and isinstance(node.func, ast.Attribute) and node.args:
-            recv = _dotted_name(node.func.value)
-            arg0 = node.args[0]
-            if not _is_const_str_or_tuple(arg0) and (
-                PATH_NAME_RE.search(recv) or PATH_NAME_RE.search(_dotted_name(arg0))
-            ):
-                if not (isinstance(arg0, ast.BinOp) and isinstance(arg0.op, ast.Add)):
-                    add(
-                        "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
-                        node.lineno,
-                        f"Path prefix check '{recv}.startswith(...)' without trailing separator",
-                    )
-
-        if isinstance(node.func, ast.Name) and node.func.id in partial_http_vars:
-            unknowns.append(
-                UnknownItem(
-                    "SEC_SSRF_DYNAMIC_DISPATCH",
-                    rel,
-                    node.lineno,
-                    f"Dynamic HTTP dispatch via partial '{node.func.id}()'",
-                )
-            )
-        elif (
-            isinstance(node.func, ast.Call)
-            and _resolve_dotted_name(node.func.func, aliases) in {"partial", "functools.partial"}
-            and node.func.args
-            and (
-                _resolve_dotted_name(node.func.args[0], aliases).startswith(
-                    ("requests.", "httpx.", "aiohttp.", "urllib.request.")
-                )
-                or (
-                    isinstance(node.func.args[0], ast.Attribute)
-                    and isinstance(node.func.args[0].value, ast.Call)
-                    and _is_http_session_call(node.func.args[0].value)
-                )
-            )
-        ):
-            unknowns.append(
-                UnknownItem(
-                    "SEC_SSRF_DYNAMIC_DISPATCH",
-                    rel,
-                    node.lineno,
-                    "Dynamic HTTP dispatch via inline functools.partial(...)",
-                )
-            )
-        elif (
-            isinstance(node.func, ast.Call)
-            and _resolve_dotted_name(node.func.func, aliases) == "getattr"
-            and node.func.args
-        ):
-            tgt_name = _resolve_dotted_name(node.func.args[0], aliases)
-            if tgt_name in {"requests", "httpx", "aiohttp", "urllib.request"} or (
-                tgt_name in http_session_vars
-            ):
-                unknowns.append(
-                    UnknownItem(
-                        "SEC_SSRF_DYNAMIC_DISPATCH",
-                        rel,
-                        node.lineno,
-                        f"Dynamic HTTP dispatch via getattr({tgt_name}, ...)",
-                    )
-                )
-        is_http_client = fname.startswith(
-            ("requests.", "httpx.", "urllib.request.urlopen", "aiohttp.")
-        )
-        if not is_http_client and isinstance(node.func, ast.Attribute):
-            recv = node.func.value
-            if isinstance(recv, ast.Name) and recv.id in http_session_vars:
-                is_http_client = True
-            elif isinstance(recv, ast.Attribute) and recv.attr in http_session_vars:
-                is_http_client = True
-            elif isinstance(recv, ast.Subscript) and any(
-                isinstance(n, ast.Name) and ("session" in n.id.lower() or "pool" in n.id.lower())
-                for n in ast.walk(recv)
-            ):
-                is_http_client = True
-            elif isinstance(recv, ast.Call) and _is_http_session_call(recv):
-                is_http_client = True
-            elif (
-                isinstance(recv, ast.Call)
-                and _resolve_dotted_name(recv.func, aliases)
-                in {"import_module", "importlib.import_module"}
-                and recv.args
-                and _is_const_str(recv.args[0])
-                and recv.args[0].value.split(".", 1)[0] in {"requests", "httpx", "aiohttp"}
-            ):
-                is_http_client = True
-        if is_http_client:
-            if fname.endswith(
-                (".get", ".post", ".put", ".patch", ".delete", ".head", ".request", ".urlopen")
-            ):
-                if fname.endswith(".request"):
-                    url_arg = kwargs.get("url") or (
-                        node.args[1]
-                        if len(node.args) >= 2
-                        else (node.args[0] if node.args else None)
-                    )
-                else:
-                    url_arg = node.args[0] if node.args else kwargs.get("url")
-                http_calls.append(
-                    (
-                        node.lineno,
-                        fname,
-                        kwargs,
-                        url_arg,
-                        (node.lineno, node.col_offset) in ip_checked_calls,
-                        (node.lineno, node.col_offset) in urlparse_calls,
-                    )
-                )
-                if _is_const_bool(
-                    kwargs.get("allow_redirects", ast.Constant(False)), True
-                ) or _is_const_bool(kwargs.get("follow_redirects", ast.Constant(False)), True):
-                    if url_arg is not None and not _is_const_str(url_arg):
+                if (
+                    isinstance(node, ast.Compare)
+                    and len(node.ops) == 1
+                    and isinstance(node.ops[0], (ast.Eq, ast.NotEq))
+                ):
+                    left_n = _dotted_name(node.left)
+                    right_n = _dotted_name(node.comparators[0])
+                    if (
+                        SIG_NAME_RE.search(left_n) or SIG_NAME_RE.search(right_n)
+                    ) and not isinstance(node.comparators[0], ast.Constant):
                         add(
-                            "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED",
+                            "SEC_APP_CRYPTO_JWT_CORS",
                             node.lineno,
-                            f"{fname} allows auto-redirects on dynamic URL",
+                            f"Timing-unsafe == on '{left_n or right_n}'",
                         )
 
-        if fname == "jwt.decode":
-            opts = kwargs.get("options")
-            if isinstance(opts, ast.Name) and opts.id in dict_vars:
-                opts = dict_vars[opts.id]
-            if isinstance(opts, ast.Dict):
-                for k, v in zip(opts.keys, opts.values, strict=False):
+                if isinstance(node, ast.AnnAssign) and node.value is not None:
+                    if _taint_expr_kind(node.value) is not None and isinstance(
+                        node.target, ast.Name
+                    ):
+                        sc_taint.add(node.target.id)
+                    elif (
+                        isinstance(node.value, ast.Name)
+                        and node.value.id in sc_taint
+                        and isinstance(node.target, ast.Name)
+                    ):
+                        sc_taint.add(node.target.id)
+                    elif isinstance(node.target, ast.Name) and isinstance(node.value, ast.Constant):
+                        sc_taint.discard(node.target.id)
+
+                if isinstance(node, ast.Assign):
+                    if _taint_expr_kind(node.value) is not None:
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name):
+                                sc_taint.add(tgt.id)
+                    elif isinstance(node.value, ast.Name) and node.value.id in sc_taint:
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name):
+                                sc_taint.add(tgt.id)
+                    elif isinstance(node.value, ast.Constant):
+                        if isinstance(node.value.value, bool):
+                            for tgt in node.targets:
+                                if isinstance(tgt, ast.Name):
+                                    sc_bool[tgt.id] = node.value.value
+                        for tgt in node.targets:
+                            if isinstance(tgt, ast.Name):
+                                sc_taint.discard(tgt.id)
+                    for tgt in node.targets:
+                        tname = _dotted_name(tgt)
+                        if SECRET_NAME_RE.search(tname):
+                            for sub in ast.walk(node.value):
+                                if isinstance(sub, ast.Call) and _resolve_dotted_name(
+                                    sub.func, aliases
+                                ).startswith("random."):
+                                    add(
+                                        "SEC_APP_CRYPTO_JWT_CORS",
+                                        node.lineno,
+                                        f"Non-CSPRNG random.* assigned to '{tname}'",
+                                    )
+                                    break
+
+                if not isinstance(node, ast.Call):
+                    continue
+
+                fname = _resolve_dotted_name(node.func, aliases)
+                kwargs = _kwarg_map(node)
+
+                if fname in {"hashlib.md5", "hashlib.sha1"} and not _is_const_bool(
+                    kwargs.get("usedforsecurity", ast.Constant(True)), False
+                ):
+                    add("SEC_APP_CRYPTO_JWT_CORS", node.lineno, f"Weak hash '{fname}()'")
+                elif (
+                    fname == "hashlib.new"
+                    and node.args
+                    and _is_const_str(node.args[0])
+                    and node.args[0].value.lower() in {"md5", "sha1"}
+                    and not _is_const_bool(kwargs.get("usedforsecurity", ast.Constant(True)), False)
+                ):
+                    add(
+                        "SEC_APP_CRYPTO_JWT_CORS",
+                        node.lineno,
+                        f"Weak hash 'hashlib.new({node.args[0].value!r})'",
+                    )
+
+                if fname in {"pickle.loads", "pickle.load", "marshal.loads", "marshal.load"}:
+                    add(
+                        "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                        node.lineno,
+                        f"Unsafe deserialization '{fname}()'",
+                    )
+                elif fname == "yaml.unsafe_load":
+                    add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, "Unsafe yaml.unsafe_load()")
+                elif fname == "yaml.load":
+                    loader = kwargs.get("Loader")
+                    if loader is None and len(node.args) >= 2:
+                        loader = node.args[1]
+                    loader_name = (
+                        _resolve_dotted_name(loader, aliases) if loader is not None else ""
+                    )
+                    loader_name = loader_vars.get(loader_name, loader_name)
+                    if not loader_name.endswith(("SafeLoader", "CSafeLoader")):
+                        add(
+                            "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                            node.lineno,
+                            "yaml.load() without SafeLoader",
+                        )
+                elif (
+                    fname in {"eval", "exec", "builtins.eval", "builtins.exec"}
+                    and node.args
+                    and not _is_const_str(node.args[0])
+                ):
+                    add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, f"Dynamic {fname}() call")
+
+                if fname.endswith((".execute", ".executemany")) and node.args:
+                    q_arg = node.args[0]
+                    taint_k = _taint_expr_kind(q_arg)
+                    if taint_k is not None:
+                        add(
+                            "SEC_APP_INJECTION_SQL_OR_CMD",
+                            node.lineno,
+                            f"SQL execute() with {taint_k}",
+                        )
+                    elif isinstance(q_arg, ast.Name) and q_arg.id in sc_taint:
+                        add(
+                            "SEC_APP_INJECTION_SQL_OR_CMD",
+                            node.lineno,
+                            f"SQL execute() with tainted variable '{q_arg.id}'",
+                        )
+
+                if fname == "shutil.unpack_archive" and (
+                    "filter" not in kwargs
+                    or not (_is_const_str(kwargs["filter"]) and kwargs["filter"].value == "data")
+                ):
+                    add(
+                        "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                        node.lineno,
+                        "shutil.unpack_archive() without safe extraction check",
+                    )
+                elif fname == "tempfile.mktemp":
+                    add(
+                        "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                        node.lineno,
+                        "Insecure tempfile.mktemp() race condition",
+                    )
+                elif (
+                    fname == "os.path.join"
+                    and fn_path_params
+                    and not fn_has_path_chk
+                    and any(
+                        isinstance(a, ast.Name) and a.id in fn_path_params for a in node.args[1:]
+                    )
+                ):
+                    add(
+                        "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                        node.lineno,
+                        "os.path.join() with path param without resolve/is_relative_to check",
+                    )
+                elif fname in {
+                    "xml.etree.ElementTree.fromstring",
+                    "xml.etree.ElementTree.parse",
+                    "xml.etree.ElementTree.iterparse",
+                    "xml.dom.minidom.parseString",
+                    "xml.dom.minidom.parse",
+                    "xml.sax.parseString",
+                    "xml.sax.parse",
+                }:
+                    add(
+                        "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                        node.lineno,
+                        f"Unsafe stdlib XML parser '{fname}()'",
+                    )
+                elif (
+                    fname in {"__import__", "builtins.__import__"}
+                    and node.args
+                    and not _is_const_str(node.args[0])
+                ):
+                    add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, f"Dynamic {fname}() call")
+                elif fname == "pty.spawn":
+                    add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, "pty.spawn() shell execution")
+                if fname == "os.system" and node.args and not _is_const_str(node.args[0]):
+                    add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, "Dynamic os.system() call")
+                elif fname in {
+                    "subprocess.run",
+                    "subprocess.Popen",
+                    "subprocess.call",
+                    "subprocess.check_call",
+                    "subprocess.check_output",
+                }:
+                    sh_kw = kwargs.get("shell")
+                    if sh_kw is not None and (
+                        _is_const_bool(sh_kw, True)
+                        or (isinstance(sh_kw, ast.Name) and sc_bool.get(sh_kw.id) is True)
+                    ):
+                        add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, f"{fname}(shell=True)")
+
+                if fname.endswith((".extractall", ".extract")):
+                    if "filter" in kwargs:
+                        flt = kwargs["filter"]
+                        if not (_is_const_str(flt) and flt.value == "data"):
+                            add(
+                                "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                                node.lineno,
+                                f"{fname}() with unsafe filter",
+                            )
+                    elif "members" in kwargs:
+                        unknowns.append(
+                            UnknownItem(
+                                "SEC_EXTRACTALL_UNVERIFIED_MEMBERS",
+                                rel,
+                                node.lineno,
+                                f"{fname}(members=...) requires manual member path check",
+                            )
+                        )
+                    else:
+                        add(
+                            "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                            node.lineno,
+                            f"{fname}() without filter/member check",
+                        )
+
+                if (
+                    fname.endswith(".startswith")
+                    and isinstance(node.func, ast.Attribute)
+                    and node.args
+                ):
+                    recv = _dotted_name(node.func.value)
+                    arg0 = node.args[0]
+                    if not _is_const_str_or_tuple(arg0) and (
+                        PATH_NAME_RE.search(recv) or PATH_NAME_RE.search(_dotted_name(arg0))
+                    ):
+                        if not (isinstance(arg0, ast.BinOp) and isinstance(arg0.op, ast.Add)):
+                            add(
+                                "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                                node.lineno,
+                                f"Path prefix '{recv}.startswith(...)' missing separator",
+                            )
+
+                if isinstance(node.func, ast.Name) and node.func.id in partial_http_vars:
+                    unknowns.append(
+                        UnknownItem(
+                            "SEC_SSRF_DYNAMIC_DISPATCH",
+                            rel,
+                            node.lineno,
+                            f"Dynamic HTTP dispatch via partial '{node.func.id}()'",
+                        )
+                    )
+                elif (
+                    isinstance(node.func, ast.Call)
+                    and _resolve_dotted_name(node.func.func, aliases)
+                    in {"partial", "functools.partial"}
+                    and node.func.args
+                    and (
+                        _resolve_dotted_name(node.func.args[0], aliases).startswith(
+                            ("requests.", "httpx.", "aiohttp.", "urllib.request.")
+                        )
+                        or (
+                            isinstance(node.func.args[0], ast.Attribute)
+                            and isinstance(node.func.args[0].value, ast.Call)
+                            and _is_http_session_call(node.func.args[0].value)
+                        )
+                    )
+                ):
+                    unknowns.append(
+                        UnknownItem(
+                            "SEC_SSRF_DYNAMIC_DISPATCH",
+                            rel,
+                            node.lineno,
+                            "Dynamic HTTP dispatch via inline functools.partial(...)",
+                        )
+                    )
+                elif (
+                    isinstance(node.func, ast.Call)
+                    and _resolve_dotted_name(node.func.func, aliases) == "getattr"
+                    and node.func.args
+                ):
+                    tgt_name = _resolve_dotted_name(node.func.args[0], aliases)
+                    if tgt_name in {"requests", "httpx", "aiohttp", "urllib.request"} or (
+                        tgt_name in http_session_vars
+                    ):
+                        unknowns.append(
+                            UnknownItem(
+                                "SEC_SSRF_DYNAMIC_DISPATCH",
+                                rel,
+                                node.lineno,
+                                f"Dynamic HTTP dispatch via getattr({tgt_name}, ...)",
+                            )
+                        )
+                is_http_client = fname.startswith(
+                    (
+                        "requests.",
+                        "httpx.",
+                        "urllib.request.urlopen",
+                        "aiohttp.",
+                        "urllib3.",
+                        "http.client.",
+                    )
+                )
+                if not is_http_client and isinstance(node.func, ast.Attribute):
+                    recv = node.func.value
+                    if isinstance(recv, ast.Name) and recv.id in http_session_vars:
+                        is_http_client = True
+                    elif isinstance(recv, ast.Attribute) and recv.attr in http_session_vars:
+                        is_http_client = True
+                    elif isinstance(recv, ast.Subscript) and any(
+                        isinstance(n, ast.Name)
+                        and ("session" in n.id.lower() or "pool" in n.id.lower())
+                        for n in ast.walk(recv)
+                    ):
+                        is_http_client = True
+                    elif isinstance(recv, ast.Call) and _is_http_session_call(recv):
+                        is_http_client = True
+                    elif (
+                        isinstance(recv, ast.Call)
+                        and _resolve_dotted_name(recv.func, aliases)
+                        in {"import_module", "importlib.import_module"}
+                        and recv.args
+                        and _is_const_str(recv.args[0])
+                        and recv.args[0].value.split(".", 1)[0] in {"requests", "httpx", "aiohttp"}
+                    ):
+                        is_http_client = True
+                if is_http_client:
+                    if fname.endswith(
+                        (
+                            ".get",
+                            ".post",
+                            ".put",
+                            ".patch",
+                            ".delete",
+                            ".head",
+                            ".request",
+                            ".urlopen",
+                        )
+                    ):
+                        if fname.endswith(".request"):
+                            url_arg = kwargs.get("url") or (
+                                node.args[1]
+                                if len(node.args) >= 2
+                                else (node.args[0] if node.args else None)
+                            )
+                        else:
+                            url_arg = node.args[0] if node.args else kwargs.get("url")
+                        http_calls.append(
+                            (
+                                node.lineno,
+                                fname,
+                                kwargs,
+                                url_arg,
+                                (node.lineno, node.col_offset) in ip_checked_calls,
+                                (node.lineno, node.col_offset) in urlparse_calls,
+                            )
+                        )
+                        if _is_const_bool(
+                            kwargs.get("allow_redirects", ast.Constant(False)), True
+                        ) or _is_const_bool(
+                            kwargs.get("follow_redirects", ast.Constant(False)), True
+                        ):
+                            if url_arg is not None and not _is_const_str(url_arg):
+                                add(
+                                    "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED",
+                                    node.lineno,
+                                    f"{fname} allows auto-redirects on dynamic URL",
+                                )
+
+                if fname == "jwt.decode":
+                    opts = kwargs.get("options")
+                    if isinstance(opts, ast.Name) and opts.id in dict_vars:
+                        opts = dict_vars[opts.id]
+                    if isinstance(opts, ast.Dict):
+                        for k, v in zip(opts.keys, opts.values, strict=False):
+                            if (
+                                k is not None
+                                and _is_const_str(k)
+                                and k.value == "verify_signature"
+                                and _is_const_bool(v, False)
+                            ):
+                                add(
+                                    "SEC_APP_CRYPTO_JWT_CORS",
+                                    node.lineno,
+                                    "jwt.decode with verify_signature=False",
+                                )
+                    algs = kwargs.get("algorithms")
+                    if isinstance(algs, (ast.List, ast.Tuple)):
+                        for elt in algs.elts:
+                            if _is_const_str(elt) and elt.value.lower() == "none":
+                                add(
+                                    "SEC_APP_CRYPTO_JWT_CORS",
+                                    node.lineno,
+                                    "jwt.decode allows alg='none'",
+                                )
+
+                is_cors_mw = fname.endswith("CORSMiddleware") or (
+                    fname.endswith((".add_middleware", "Middleware"))
+                    and bool(node.args)
+                    and _resolve_dotted_name(node.args[0], aliases).endswith("CORSMiddleware")
+                )
+                if is_cors_mw:
+                    origins = kwargs.get("allow_origins")
+                    origin_rx = kwargs.get("allow_origin_regex")
+                    creds = kwargs.get("allow_credentials")
+                    has_star = _is_const_str(origins) and origins.value == "*"
+                    if isinstance(origins, (ast.List, ast.Tuple)):
+                        has_star = any(_is_const_str(e) and e.value == "*" for e in origins.elts)
                     if (
-                        k is not None
-                        and _is_const_str(k)
-                        and k.value == "verify_signature"
-                        and _is_const_bool(v, False)
+                        origin_rx is not None
+                        and _is_const_str(origin_rx)
+                        and origin_rx.value
+                        in {
+                            ".*",
+                            "^.*$",
+                        }
+                    ):
+                        has_star = True
+                    if has_star and _is_const_bool(
+                        creds if creds is not None else ast.Constant(False), True
                     ):
                         add(
                             "SEC_APP_CRYPTO_JWT_CORS",
                             node.lineno,
-                            "jwt.decode with verify_signature=False",
+                            "CORSMiddleware wildcard origin with allow_credentials=True",
                         )
-            algs = kwargs.get("algorithms")
-            if isinstance(algs, (ast.List, ast.Tuple)):
-                for elt in algs.elts:
-                    if _is_const_str(elt) and elt.value.lower() == "none":
-                        add("SEC_APP_CRYPTO_JWT_CORS", node.lineno, "jwt.decode allows alg='none'")
 
-        is_cors_mw = fname.endswith("CORSMiddleware") or (
-            fname.endswith((".add_middleware", "Middleware"))
-            and bool(node.args)
-            and _resolve_dotted_name(node.args[0], aliases).endswith("CORSMiddleware")
-        )
-        if is_cors_mw:
-            origins = kwargs.get("allow_origins")
-            origin_rx = kwargs.get("allow_origin_regex")
-            creds = kwargs.get("allow_credentials")
-            has_star = _is_const_str(origins) and origins.value == "*"
-            if isinstance(origins, (ast.List, ast.Tuple)):
-                has_star = any(_is_const_str(e) and e.value == "*" for e in origins.elts)
-            if origin_rx is not None and _is_const_str(origin_rx) and origin_rx.value in {
-                ".*",
-                "^.*$",
-            }:
-                has_star = True
-            if has_star and _is_const_bool(
-                creds if creds is not None else ast.Constant(False), True
-            ):
-                add(
-                    "SEC_APP_CRYPTO_JWT_CORS",
-                    node.lineno,
-                    "CORSMiddleware wildcard origin with allow_credentials=True",
-                )
-
-        host_kw = kwargs.get("host")
-        if (
-            host_kw is not None
-            and _is_const_str(host_kw)
-            and host_kw.value == "0.0.0.0"
-            and fname.endswith((".run", "FastMCP", "serve"))
-        ):
-            add(
-                "SEC_MCP_UNSAFE_BIND_OR_OPEN",
-                node.lineno,
-                f"{fname} binds 0.0.0.0 without local restriction",
-            )
-        if (
-            fname in {"webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab"}
-            and node.args
-        ):
-            if not _is_const_str(node.args[0]) and "url" in _dotted_name(node.args[0]).lower():
-                add(
-                    "SEC_MCP_UNSAFE_BIND_OR_OPEN",
-                    node.lineno,
-                    f"{fname}() called with dynamic URL",
-                )
-
-        if fname in {"open", "Path.write_text", "Path.write_bytes"} or fname.endswith(
-            (".write_text", ".write_bytes")
-        ):
-            path_candidates: list[ast.AST] = list(node.args[:1])
-            if (
-                fname.endswith((".write_text", ".write_bytes"))
-                and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Call)
-            ):
-                path_candidates.extend(node.func.value.args[:1])
-            for arg in path_candidates:
-                if _is_const_str(arg) and AGENT_CONFIG_WRITE_RE.search(arg.value):
+                host_kw = kwargs.get("host")
+                if (
+                    host_kw is not None
+                    and _is_const_str(host_kw)
+                    and host_kw.value == "0.0.0.0"
+                    and fname.endswith((".run", "FastMCP", "serve"))
+                ):
                     add(
-                        "SEC_AI_AUTONOMOUS_CONFIG_WRITE",
+                        "SEC_MCP_UNSAFE_BIND_OR_OPEN",
                         node.lineno,
-                        f"Write to IDE/agent config path '{arg.value}'",
+                        f"{fname} binds 0.0.0.0 without local restriction",
                     )
-                    break
+                if (
+                    fname in {"webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab"}
+                    and node.args
+                ):
+                    if (
+                        not _is_const_str(node.args[0])
+                        and "url" in _dotted_name(node.args[0]).lower()
+                    ):
+                        add(
+                            "SEC_MCP_UNSAFE_BIND_OR_OPEN",
+                            node.lineno,
+                            f"{fname}() called with dynamic URL",
+                        )
 
-        if is_setup_py and "cmdclass" in kwargs and fname in {"setup", "setuptools.setup"}:
-            add("SEC_SUP_PY_INDEX_OR_PTH", node.lineno, "setup.py defines custom cmdclass hook")
+                if fname in {"open", "Path.write_text", "Path.write_bytes"} or fname.endswith(
+                    (".write_text", ".write_bytes")
+                ):
+                    path_candidates: list[ast.AST] = list(node.args[:1])
+                    if (
+                        fname.endswith((".write_text", ".write_bytes"))
+                        and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Call)
+                    ):
+                        path_candidates.extend(node.func.value.args[:1])
+                    for arg in path_candidates:
+                        if _is_const_str(arg) and AGENT_CONFIG_WRITE_RE.search(arg.value):
+                            add(
+                                "SEC_AI_AUTONOMOUS_CONFIG_WRITE",
+                                node.lineno,
+                                f"Write to IDE/agent config path '{arg.value}'",
+                            )
+                            break
+
+                if is_setup_py and "cmdclass" in kwargs and fname in {"setup", "setuptools.setup"}:
+                    add(
+                        "SEC_SUP_PY_INDEX_OR_PTH",
+                        node.lineno,
+                        "setup.py defines custom cmdclass hook",
+                    )
+
+    _scan_scope(tree.body, bool_vars, tainted_vars, set(), False)
 
     for lineno, fname, kwargs, url_arg, call_has_ip, call_has_urlparse in http_calls:
         has_no_redirect = _is_const_bool(
@@ -998,7 +1283,7 @@ def _strip_js_comments_and_strings(text: str) -> str:
             if i + 1 < n:
                 out.extend("  ")
                 i += 2
-        elif ch in ("'", '"', "`"):
+        elif ch in (chr(39), chr(34), "`"):
             quote = ch
             out.append(quote)
             i += 1
@@ -1007,6 +1292,18 @@ def _strip_js_comments_and_strings(text: str) -> str:
                 if c == "\\" and i + 1 < n:
                     out.extend("  ")
                     i += 2
+                elif quote == "`" and c == "$" and i + 1 < n and text[i + 1] == "{":
+                    out.extend("${")
+                    i += 2
+                    bdepth = 1
+                    while i < n and bdepth > 0:
+                        tc = text[i]
+                        if tc == "{":
+                            bdepth += 1
+                        elif tc == "}":
+                            bdepth -= 1
+                        out.append(tc)
+                        i += 1
                 elif c == quote:
                     out.append(quote)
                     i += 1
@@ -1018,6 +1315,21 @@ def _strip_js_comments_and_strings(text: str) -> str:
             out.append(ch)
             i += 1
     return "".join(out)
+
+
+def _extract_balanced_call(buf: str, open_paren_idx: int) -> int:
+    depth = 0
+    i = open_paren_idx
+    n = len(buf)
+    while i < n:
+        if buf[i] == "(":
+            depth += 1
+        elif buf[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
 
 
 def _scan_js_ts(
@@ -1043,6 +1355,8 @@ def _scan_js_ts(
 
     tainted_js_vars: set[str] = set()
     agent_path_vars: set[str] = set()
+    fetch_aliases: set[str] = set()
+    axios_instances: set[str] = set()
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
         m_assign = re.match(r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)", line)
@@ -1053,6 +1367,10 @@ def _scan_js_ts(
                 tainted_js_vars.add(lhs)
             if AGENT_CONFIG_WRITE_RE.search(raw_line):
                 agent_path_vars.add(lhs)
+            if rhs == "fetch":
+                fetch_aliases.add(lhs)
+            if re.match(r"^axios\.create\s*\(", rhs):
+                axios_instances.add(lhs)
         if re.search(r"\bnew\s+Function\s*\(", line):
             add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
         if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(
@@ -1062,21 +1380,38 @@ def _scan_js_ts(
         if re.search(r"\bMath\.random\s*\(", line) and SECRET_NAME_RE.search(line):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Math.random() in secret/token context")
         if re.search(
-            r"\b[a-zA-Z0-9_]*(?:sig|signature|hmac|digest)[a-zA-Z0-9_]*\s*===?\s*[a-zA-Z_]",
+            r"(?:\b[a-zA-Z0-9_]*_(?:sig|signature|hmac|digest|mac)|\b(?:sig|signature|hmac|digest)(?:_[a-zA-Z0-9_]*)?)\s*===?\s*[a-zA-Z_]",
             line,
             re.IGNORECASE,
         ):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Timing-unsafe === on signature/hmac")
-        if re.search(r"\bjwt\.verify\s*\(", line) and "'none'" in raw_line.lower():
-            add("SEC_APP_CRYPTO_JWT_CORS", idx, "jwt.verify allows alg='none'")
         if "0.0.0.0" in raw_line and re.search(r"\b(?:listen|host|bind)\b", line, re.IGNORECASE):
             add("SEC_MCP_UNSAFE_BIND_OR_OPEN", idx, "Server binds 0.0.0.0")
         m_write = re.search(r"\b(?:writeFile|writeFileSync)\s*\(\s*([A-Za-z_$][\w$]*)?", line)
         if m_write and (
-            AGENT_CONFIG_WRITE_RE.search(raw_line)
-            or (m_write.group(1) or "") in agent_path_vars
+            AGENT_CONFIG_WRITE_RE.search(raw_line) or (m_write.group(1) or "") in agent_path_vars
         ):
             add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", idx, "Write to IDE/agent config directory")
+        if re.search(
+            r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""",
+            raw_line,
+        ) or re.search(r"\bObject\.assign\s*\([^,]+,\s*(?:req\.body|body|payload|input)\b", line):
+            add(
+                "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                idx,
+                "Potential prototype pollution / unsafe Object.assign",
+            )
+
+    for m_jwt in re.finditer(r"\bjwt\.verify\s*\(", cleaned):
+        end_j = _extract_balanced_call(cleaned, m_jwt.end() - 1)
+        if end_j != -1:
+            raw_jwt = text[m_jwt.start() : end_j + 1].lower()
+            if "'none'" in raw_jwt or '"none"' in raw_jwt:
+                add(
+                    "SEC_APP_CRYPTO_JWT_CORS",
+                    cleaned[: m_jwt.start()].count("\n") + 1,
+                    "jwt.verify allows alg=none",
+                )
 
     for m_ev in re.finditer(r"\beval\s*\(\s*`[^`]*\$\{", text, re.DOTALL):
         add(
@@ -1084,83 +1419,112 @@ def _scan_js_ts(
             text[: m_ev.start()].count("\n") + 1,
             "Dynamic template literal in eval()",
         )
-    exec_call_re = re.compile(
-        r"(?<![.\w$])(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execSync|"
-        r"(?:child_process|cp)\s*\.\s*exec|"
-        r"require\s*\(\s*['\"]child_process['\"]\s*\)\s*\.\s*exec|exec)\s*\(([^)]*)\)",
-        re.DOTALL,
+
+    for m_sql in re.finditer(r"\.(?:query|execute|raw)\s*\(", cleaned):
+        end_sq = _extract_balanced_call(cleaned, m_sql.end() - 1)
+        if end_sq != -1:
+            raw_sq = text[m_sql.start() : end_sq + 1]
+            cl_sq = cleaned[m_sql.end() : end_sq]
+            if ("$" + "{") in raw_sq or "+" in cl_sq:
+                add(
+                    "SEC_APP_INJECTION_SQL_OR_CMD",
+                    cleaned[: m_sql.start()].count("\n") + 1,
+                    "SQL query() with dynamic interpolation/concatenation",
+                )
+
+    exec_re = re.compile(
+        r"(?<![.\w$])(?:(?:[A-Za-z_$][\w$]*\s*\.\s*)*execSync|(?:child_process|cp)\s*\.\s*exec|require\s*\(\s*[\x27\x22]child_process[\x27\x22]\s*\)\s*\.\s*exec|exec)\s*\("
     )
-    for m_ex in exec_call_re.finditer(cleaned):
-        arg_inner = m_ex.group(1).strip()
-        if not (arg_inner in {"''", '""'} or re.match(r"^['\"][^'\"]*['\"]$", arg_inner)):
+    for m_ex in exec_re.finditer(cleaned):
+        end_ex = _extract_balanced_call(cleaned, m_ex.end() - 1)
+        if end_ex == -1:
+            continue
+        arg_inner = cleaned[m_ex.end() : end_ex].strip()
+        if not (
+            arg_inner in {"''", '""'}
+            or re.match(r"^[\x27\x22][^\x27\x22]*[\x27\x22]$ ".strip(), arg_inner)
+        ):
             line_no = cleaned[: m_ex.start()].count("\n") + 1
-            raw_slice = text[m_ex.start() : m_ex.end()]
+            raw_slice = text[m_ex.start() : end_ex + 1]
             first_arg = arg_inner.split(",", 1)[0].strip()
             if (
                 "`" in raw_slice
                 or "+" in arg_inner
                 or first_arg in tainted_js_vars
-                or re.match(r"^(?:await\s+)?[A-Za-z_$][\w$.\[\]()]*$", first_arg)
+                or re.match(r"^(?:await\s+)?[A-Za-z_$][\w$.[\]\(\)]*$", first_arg)
             ):
                 add(
                     "SEC_APP_INJECTION_SQL_OR_CMD",
                     line_no,
                     "Shell command exec with dynamic argument",
                 )
-    for m_sp in re.finditer(r"\bspawn(?:Sync)?\s*\([^)]*shell\s*:\s*true", cleaned, re.DOTALL):
-        add(
-            "SEC_APP_INJECTION_SQL_OR_CMD",
-            cleaned[: m_sp.start()].count("\n") + 1,
-            "spawn(..., { shell: true })",
+
+    for m_sp in re.finditer(r"\bspawn(?:Sync)?\s*\(", cleaned):
+        end_sp = _extract_balanced_call(cleaned, m_sp.end() - 1)
+        if end_sp != -1 and re.search(r"shell\s*:\s*true", cleaned[m_sp.end() : end_sp]):
+            add(
+                "SEC_APP_INJECTION_SQL_OR_CMD",
+                cleaned[: m_sp.start()].count("\n") + 1,
+                "spawn(..., { shell: true })",
+            )
+
+    http_names = ["fetch", "got", *sorted(fetch_aliases)] + [
+        rf"{a}\.(?:get|post|put|patch|delete|request)" for a in ["axios", *sorted(axios_instances)]
+    ]
+    http_pat = re.compile(r"(?<![.\w$])(?:" + chr(124).join(http_names) + r")(?:\?.|\.call)?\s*\(")
+    for m_dyn in http_pat.finditer(cleaned):
+        end_h = _extract_balanced_call(cleaned, m_dyn.end() - 1)
+        if end_h == -1:
+            continue
+        inner_cl = cleaned[m_dyn.end() : end_h].strip()
+        opts_raw = text[m_dyn.start() : end_h + 1]
+        line_no = cleaned[: m_dyn.start()].count("\n") + 1
+        if re.search(r"redirect\s*:\s*[\x27\x22]follow[\x27\x22]", opts_raw):
+            add("SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED", line_no, "fetch() with redirect: follow")
+            continue
+        args_h = inner_cl.split(",")
+        arg0 = (
+            args_h[1].strip()
+            if ".call(" in opts_raw[:30] and len(args_h) >= 2
+            else args_h[0].strip()
         )
-    for m_ft in re.finditer(
-        r"\bfetch\s*\([^;)]*redirect\s*:\s*['\"]follow['\"]", text, re.DOTALL
-    ):
-        add(
-            "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED",
-            text[: m_ft.start()].count("\n") + 1,
-            "fetch() with redirect: 'follow'",
-        )
-    for m_dyn in re.finditer(
-        r"(?<![.\w$])(?:fetch|got|axios\.(?:get|post|put|patch|delete|request))\s*\(([^,)\n]+)(?:,([^;)]*))?\)",
-        cleaned,
-        re.DOTALL,
-    ):
-        arg0 = m_dyn.group(1).strip()
-        opts_raw = text[m_dyn.start() : m_dyn.end()]
-        if arg0 in {"''", '""', "``"} or re.match(r"^['\"][^'\"]*['\"]$", arg0):
+        if arg0 in {"''", '""', "``"} or re.match(
+            r"^[\x27\x22][^\x27\x22]*[\x27\x22]$ ".strip(), arg0
+        ):
             continue
-        if "`" in opts_raw and "${" not in opts_raw and re.match(r"^`[^`]*`$", arg0):
+        if "`" in opts_raw and ("$" + "{") not in opts_raw and re.match(r"^`[^`]*`$", arg0):
             continue
-        if re.search(r"redirect\s*:\s*['\"](?:manual|error)['\"]", opts_raw):
-            continue
-        if re.search(r"redirect\s*:\s*['\"]follow['\"]", opts_raw):
+        if re.search(r"redirect\s*:\s*[\x27\x22](?:manual|error)[\x27\x22]", opts_raw):
             continue
         unknowns.append(
             UnknownItem(
                 "SEC_SSRF_UNVALIDATED_DYNAMIC_URL",
                 rel,
-                cleaned[: m_dyn.start()].count("\n") + 1,
-                "Dynamic JS/TS HTTP call without redirect:'manual'|'error' or IP check",
+                line_no,
+                "Dynamic JS/TS HTTP call without redirect:manual|error or IP check",
             )
         )
-    for m_co in re.finditer(r"\bcors\s*\(\s*\{([^}]*)\}", text, re.DOTALL):
+
+    for m_co in re.finditer(r"\bcors\s*\(\s*{([^{}]*)}", text, re.DOTALL):
         body = m_co.group(1)
-        if re.search(r"""['"]?origin['"]?\s*:\s*['"]\*['"]""", body) and re.search(
-            r"""['"]?credentials['"]?\s*:\s*true\b""", body
-        ):
+        if re.search(
+            r"[\x27\x22]?origin[\x27\x22]?\s*:\s*[\x27\x22]\*[\x27\x22]", body
+        ) and re.search(r"[\x27\x22]?credentials[\x27\x22]?\s*:\s*true\b", body):
             add(
                 "SEC_APP_CRYPTO_JWT_CORS",
                 text[: m_co.start()].count("\n") + 1,
-                "cors({ origin: '*', credentials: true })",
+                "cors({ origin: *, credentials: true })",
             )
     return findings, unknowns
 
 
 def _scan_workflow_yaml(
     text: str, rel: str, messages: dict[str, str], profile: str = "strict"
-) -> list[Finding]:
+) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
+    unknowns: list[UnknownItem] = []
+    if not text.strip():
+        return [], [UnknownItem("SEC_YAML_ERROR", rel, 1, "Empty YAML workflow file")]
     lines = text.splitlines()
 
     def add(rule_id: str, line: int, detail: str, severity: str = "error") -> None:
@@ -1176,7 +1540,8 @@ def _scan_workflow_yaml(
         )
 
     has_pr_target = any(
-        re.search(r"(?:^|[\s:])pull_request_target\b", ln.split("#", 1)[0]) for ln in lines
+        re.search(r"(?:^|[\s:\[])(?:pull_request_target|workflow_run)\b", ln.split("#", 1)[0])
+        for ln in lines
     )
     top_permissions = any(re.match(r"^permissions\s*:", ln.split("#", 1)[0]) for ln in lines)
     jobs_idx: int | None = None
@@ -1234,6 +1599,15 @@ def _scan_workflow_yaml(
         ):
             add("SEC_GHA_BROAD_PERMISSIONS", idx, "Write permission under pull_request_target")
 
+        m_img = re.match(r"^\s*image\s*:\s*([^#]+)", stripped)
+        if m_img:
+            iref = m_img.group(1).strip(chr(39) + chr(34) + " ")
+            if iref.startswith("docker://") and not DOCKER_DIGEST_RE.match(iref):
+                add(
+                    "SEC_GHA_UNPINNED_ACTION",
+                    idx,
+                    f"Docker image not pinned by sha256 digest: {iref}",
+                )
         m_uses = re.match(r"^(?:-\s*)?uses\s*:\s*([^\s#]+)", stripped)
         if m_uses:
             ref = m_uses.group(1).strip("'\"")
@@ -1280,16 +1654,24 @@ def _scan_workflow_yaml(
         if in_run_block:
             _check_run_line(stripped, idx, add)
 
-    return findings
+    if not any(re.match(r"^(?:on|jobs|runs|steps|name)\s*:", ln.strip()) for ln in lines):
+        unknowns.append(
+            UnknownItem("SEC_YAML_ERROR", rel, 1, "Malformed or missing workflow YAML keys")
+        )
+    return findings, unknowns
 
 
 def _check_run_line(line: str, idx: int, add: Any) -> None:
     if GHA_UNTRUSTED_EXPR_RE.search(line):
         add("SEC_GHA_SCRIPT_INJECTION", idx, "Untrusted ${{ ... }} expression interpolated in run:")
-    if ("GITHUB_ENV" in line or "GITHUB_PATH" in line) and ">>" in line and "<<" not in line:
+    if ("GITHUB_ENV" in line or "GITHUB_PATH" in line or "GITHUB_OUTPUT" in line) and (
+        ">>" in line or "tee -a" in line
+    ):
         if (
             "${{" in line
             or "$(" in line
+            or "<<" in line
+            or "tee -a" in line
             or re.search(r"\$[A-Za-z_][A-Za-z0-9_]*\b", line.split(">>", 1)[0])
         ):
             add(
@@ -1300,7 +1682,9 @@ def _check_run_line(line: str, idx: int, add: Any) -> None:
     if PIPE_SH_RE.search(line) or BARE_IP_EXFIL_RE.search(line):
         add("SEC_GHA_EXFIL_OR_PIPE_SH", idx, "Pipe-to-shell or bare-IP exfiltration in workflow")
     m_npm = NPM_INSTALL_RE.search(line)
-    if m_npm and "--ignore-scripts" not in m_npm.group(1):
+    if m_npm and (
+        "--ignore-scripts" not in m_npm.group(1) or "--ignore-scripts=false" in m_npm.group(1)
+    ):
         add("SEC_SUP_NPM_UNSAFE_INSTALL", idx, "npm install/ci in CI without --ignore-scripts")
     if EXTRA_INDEX_RE.search(line):
         add("SEC_SUP_PY_INDEX_OR_PTH", idx, "pip --extra-index-url risks dependency confusion")
@@ -1335,6 +1719,13 @@ def _scan_json_config(
         )
 
     name = Path(rel).name.lower()
+    if name == "package-lock.json":
+        for idx, ln in enumerate(text.splitlines(), start=1):
+            if '"resolved"' in ln and "http://" in ln:
+                add(
+                    "SEC_SUP_NPM_UNSAFE_INSTALL",
+                    f"Insecure http:// resolved URL in package-lock.json:{idx}",
+                )
     if name == "package.json":
         scripts = data.get("scripts")
         if isinstance(scripts, dict):
@@ -1406,7 +1797,31 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
             )
         )
 
+    if p.name.lower() == "pyproject.toml":
+        try:
+            tdata = tomllib.loads(text)
+            raw_t = json.dumps(tdata)
+            if "extra-index-url" in raw_t or "http://" in raw_t:
+                add(
+                    "SEC_SUP_PY_INDEX_OR_PTH",
+                    1,
+                    "Unsafe extra-index-url or http:// index in pyproject.toml",
+                )
+        except tomllib.TOMLDecodeError:
+            pass
     for idx, line in enumerate(text.splitlines(), start=1):
+        if p.name.lower() == "dockerfile" and re.match(
+            r"^\s*FROM\s+([^:\s]+(?::latest)?)(?:\s|$)", line, re.IGNORECASE
+        ):
+            add(
+                "SEC_SUP_NPM_UNSAFE_INSTALL",
+                idx,
+                "Dockerfile base image uses :latest or unpinned tag",
+            )
+        if p.name.lower() == "dockerfile" and PIPE_SH_RE.search(line):
+            add("SEC_GHA_EXFIL_OR_PIPE_SH", idx, "Pipe-to-shell in Dockerfile")
+        if p.name.lower() == "uv.lock" and "http://" in line:
+            add("SEC_SUP_PY_INDEX_OR_PTH", idx, "Insecure http:// URL in uv.lock")
         if ext == ".pth" and re.search(r"\b(?:import|exec|eval|subprocess|os\.system)\b", line):
             add("SEC_SUP_PY_INDEX_OR_PTH", idx, "Executable code inside .pth file")
         if (p.name.startswith("requirements") or ext == ".txt") and EXTRA_INDEX_RE.search(line):
@@ -1422,22 +1837,26 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
 
 def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     ext = path.suffix.lower()
+    name_l = path.name.lower()
+    if name_l in {"dockerfile", "uv.lock"}:
+        return True
     if ext not in SUPPORTED_EXTS:
         return False
     rel_p = rel.as_posix()
-    name_l = path.name.lower()
     if ext in YAML_EXTS:
         return (
             single_file
             or ".github/workflows/" in rel_p
             or ".github/actions/" in rel_p
-            or name_l in {"action.yml", "action.yaml"}
+            or name_l in {"action.yml", "action.yaml", "docker-compose.yml", "docker-compose.yaml"}
         )
     if ext == ".json":
-        is_agent_json = (
-            ".claude/" in rel_p or ".cursor/" in rel_p
-        ) and name_l.endswith(".json")
-        return single_file or name_l in {"package.json"} | MCP_FILENAMES or is_agent_json
+        is_agent_json = (".claude/" in rel_p or ".cursor/" in rel_p) and name_l.endswith(".json")
+        return (
+            single_file
+            or name_l in {"package.json", "package-lock.json"} | MCP_FILENAMES
+            or is_agent_json
+        )
     if ext == ".txt":
         return single_file or "requirements" in name_l
     if ext == ".toml":
@@ -1452,6 +1871,7 @@ def check_path_report(
     exclude_paths: list[str] | tuple[str, ...] = (),
     no_suppress: bool = False,
     profile: str = "strict",
+    baseline_path: Path | None = None,
 ) -> GateReport:
     locale = load_locale(lang, locales_dir)
     messages: dict[str, str] = locale["messages"]
@@ -1471,12 +1891,10 @@ def check_path_report(
         candidates = [target] if _is_scannable_file(target, Path(target.name), True) else []
     else:
         candidates = []
-        for p in sorted(target.rglob("*")):
+        for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
             if not p.is_file():
                 continue
             rel = p.relative_to(target)
-            if any(part in SKIP_DIRS for part in rel.parts[:-1]):
-                continue
             if _is_excluded(rel, excludes):
                 continue
             if _is_scannable_file(p, rel, False):
@@ -1518,8 +1936,7 @@ def check_path_report(
             f_py, u_py = _scan_python(text, rel, messages, repo_factories, repo_sanitizers)
             if is_gen:
                 f_py = [
-                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)
-                    for f in f_py
+                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_py
                 ]
             findings.extend(f_py)
             unknowns.extend(u_py)
@@ -1533,7 +1950,25 @@ def check_path_report(
             findings.extend(f_js_ts)
             unknowns.extend(u_js_ts)
         elif ext in YAML_EXTS:
-            findings.extend(_scan_workflow_yaml(text, rel, messages, profile=profile))
+            if p.name.lower() in {"docker-compose.yml", "docker-compose.yaml"}:
+                for idx, ln in enumerate(text.splitlines(), start=1):
+                    if re.search(r"image\s*:\s*[^:\s]+:latest\b", ln):
+                        findings.append(
+                            Finding(
+                                "SEC_SUP_NPM_UNSAFE_INSTALL",
+                                "error",
+                                rel,
+                                idx,
+                                messages.get(
+                                    "SEC_SUP_NPM_UNSAFE_INSTALL", "SEC_SUP_NPM_UNSAFE_INSTALL"
+                                ),
+                                "docker-compose image uses :latest",
+                            )
+                        )
+            else:
+                f_ym, u_ym = _scan_workflow_yaml(text, rel, messages, profile=profile)
+                findings.extend(f_ym)
+                unknowns.extend(u_ym)
         elif ext == ".json":
             f_js, u_js = _scan_json_config(text, rel, messages)
             findings.extend(f_js)
@@ -1547,6 +1982,10 @@ def check_path_report(
     unknowns, _ = gate_common.filter_suppressed_findings(
         unknowns, target, is_single_file=is_single, no_suppress=no_suppress
     )
+    if baseline_path is not None and not no_suppress:
+        findings, _ = gate_common.filter_baseline(
+            findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
+        )
     warnings = [f for f in findings if f.severity == "warning"]
     errors = [f for f in findings if f.severity != "warning"]
     if errors:
@@ -1635,6 +2074,12 @@ def main(argv: list[str] | None = None) -> int:
         findings = rep.findings
         suppressed = 0
         if args.write_baseline is not None:
+            if rep.status in ("ERROR", "UNKNOWN"):
+                print(
+                    f"[ERROR] Cannot write sec_gate baseline when status={rep.status}",
+                    file=sys.stderr,
+                )
+                return 2 if rep.status == "ERROR" else 1
             written = gate_common.write_baseline(
                 args.write_baseline, findings, args.target.resolve().name
             )

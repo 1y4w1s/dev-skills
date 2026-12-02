@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import operator
 import re
 import sys
@@ -69,6 +70,9 @@ REFLOW_PROPS = {
 REDUCED_MOTION_RE = re.compile(r"prefers-reduced-motion\s*:\s*reduce", re.IGNORECASE)
 CSS_DURATION_RE = re.compile(r"(?<![a-z0-9_.-])(\d+(?:\.\d+)?|\.\d+)(m?s)\b", re.IGNORECASE)
 TW_DURATION_ARB_RE = re.compile(r"^duration-\[([^\]]+)\]$", re.IGNORECASE)
+OFF_SCALE_TW_VAR_RE = re.compile(
+    r"^-?(?:m|mt|mr|mb|ml|mx|my|p|pt|pr|pb|pl|px|py|gap|gap-x|gap-y|space-x|space-y)-\((--[^)]+)\)$"
+)
 OFF_SCALE_TW_BASE_RE = re.compile(
     r"^-?(?:m|mt|mr|mb|ml|mx|my|p|pt|pr|pb|pl|px|py|"
     r"gap|gap-x|gap-y|space-x|space-y)-\[([^\]]+)\]$"
@@ -374,8 +378,9 @@ def _eval_const_expr(raw: str, unit_mode: str) -> float | None:
         return None
     try:
         tree = ast.parse(expr, mode="eval")
-        return _eval_ast_num(tree)
-    except (SyntaxError, ValueError, ZeroDivisionError):
+        res = _eval_ast_num(tree)
+        return res if math.isfinite(res) else None
+    except (SyntaxError, ValueError, ZeroDivisionError, OverflowError):
         return None
 
 
@@ -524,9 +529,19 @@ def _parse_css_transition_part(part_lower: str) -> tuple[str, float | None]:
     return prop_name, dur_ms
 
 
-def _tw_has_zero_duration(tokens: list[str]) -> bool:
+def _unescape_css(text: str) -> str:
+    if "\\" not in text:
+        return text
+    out = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", lambda m: chr(int(m.group(1), 16)), text)
+    return re.sub(r"\\([^\n])", r"\1", out)
+
+def _tw_has_zero_duration(
+    tokens: list[str], target_variants: tuple[str, ...] = ()
+) -> bool:
     for tok in tokens:
-        _variants, base_tok = _split_tw_variants(tok)
+        variants, base_tok = _split_tw_variants(tok)
+        if variants and tuple(variants) != target_variants:
+            continue
         if base_tok == "duration-0":
             return True
         m = TW_DURATION_ARB_RE.match(base_tok)
@@ -550,6 +565,23 @@ def _check_css_text(
     wrapped = wrapped_classes or set()
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
+    cleaned_for_import = strip_css_comments(css_text)
+    for m_imp in re.finditer(
+        r"@import\s+(?:url\s*\()?[\x27\x22]?(https?://|//)",
+        cleaned_for_import,
+        re.IGNORECASE,
+    ):
+        imp_ln = base_line + cleaned_for_import[: m_imp.start()].count("\n")
+        unknowns.append(
+            UiFinding(
+                "UI_EXTERNAL_CSS_IMPORT",
+                "unknown",
+                rel_file,
+                imp_ln,
+                messages.get("UI_REFLOW_ANIMATION", "External CSS @import"),
+                m_imp.group(0)[:60],
+            )
+        )
 
     for block in blocks:
         selector = block.selector
@@ -557,8 +589,28 @@ def _check_css_text(
         raw_durs = decl_map.get("transition-duration", "")
         dur_list = [d.strip() for d in _split_top_level_commas(raw_durs) if d.strip()]
 
-        for line_no, prop, val in block.decls:
+        is_keyframes = bool(
+            re.search(r"@(?:-[a-z]+-)?keyframes\b", block.at_context, re.IGNORECASE)
+        )
+        for line_no, prop_raw, val_raw in block.decls:
+            prop = _unescape_css(prop_raw).lower()
+            val = _unescape_css(val_raw)
             val_lower = val.lower()
+            if (
+                is_keyframes
+                and prop in REFLOW_PROPS
+                and not REDUCED_MOTION_RE.search(block.at_context)
+            ):
+                findings.append(
+                    UiFinding(
+                        "UI_REFLOW_ANIMATION",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_REFLOW_ANIMATION"],
+                        f"@keyframes {selector} -> {prop}: {val}",
+                    )
+                )
 
             if prop == "transition-property":
                 props = [p.strip() for p in _split_top_level_commas(val_lower) if p.strip()]
@@ -767,9 +819,8 @@ def _check_class_tokens(
     parsed = [_split_tw_variants(t) for t in tokens]
     base_tokens = {base for _, base in parsed}
     has_nowrap_guard = ancestor_has_overflow_guard or bool(base_tokens & OVERFLOW_GUARD_TW)
-    el_zero_duration = _tw_has_zero_duration(tokens)
-
     for tok, (_variants, base_tok) in zip(tokens, parsed, strict=True):
+        el_zero_duration = _tw_has_zero_duration(tokens, tuple(_variants))
         if base_tok in ("transition-all", "transition-[all]"):
             if not el_zero_duration:
                 findings.append(
@@ -835,6 +886,19 @@ def _check_class_tokens(
                                 tok,
                             )
                         )
+                continue
+            vm = OFF_SCALE_TW_VAR_RE.match(base_tok)
+            if vm:
+                unknowns.append(
+                    UiFinding(
+                        "UI_OFF_SCALE_SPACING",
+                        "unknown",
+                        rel_file,
+                        line_no,
+                        messages["UI_OFF_SCALE_SPACING"],
+                        tok,
+                    )
+                )
                 continue
             m = OFF_SCALE_TW_BASE_RE.match(base_tok)
             if m:
@@ -989,10 +1053,11 @@ def _check_interaction_attrs(
     line_no: int,
     messages: dict[str, str],
     has_spread: bool = False,
-) -> list[UiFinding]:
+) -> tuple[list[UiFinding], list[UiFinding]]:
     out: list[UiFinding] = []
+    unk: list[UiFinding] = []
     keys = set(attrs.keys())
-    if tag in ("div", "span") and not has_spread and "v-bind" not in keys:
+    if tag in ("div", "span"):
         has_click = any(k in CLICK_HANDLER_ATTRS or k.startswith("@click.") for k in keys)
         has_key = any(
             k in KEYBOARD_HANDLER_ATTRS
@@ -1000,16 +1065,28 @@ def _check_interaction_attrs(
             for k in keys
         )
         if has_click and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS) and has_key):
-            out.append(
-                UiFinding(
-                    "UI_DIV_CLICK_NO_SEMANTICS",
-                    "error",
-                    rel_file,
-                    line_no,
-                    messages["UI_DIV_CLICK_NO_SEMANTICS"],
-                    f"<{tag} click>",
+            if has_spread or "v-bind" in keys:
+                unk.append(
+                    UiFinding(
+                        "UI_DIV_CLICK_NO_SEMANTICS",
+                        "unknown",
+                        rel_file,
+                        line_no,
+                        messages["UI_DIV_CLICK_NO_SEMANTICS"],
+                        f"<{tag} click {{...spread}}>",
+                    )
                 )
-            )
+            else:
+                out.append(
+                    UiFinding(
+                        "UI_DIV_CLICK_NO_SEMANTICS",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages["UI_DIV_CLICK_NO_SEMANTICS"],
+                        f"<{tag} click>",
+                    )
+                )
     if tag == "button" and "autofocus" in keys:
         hint_blob = " ".join(
             str(attrs.get(k) or "")
@@ -1090,7 +1167,7 @@ def _check_interaction_attrs(
                         "<meta name=viewport disables zoom>",
                     )
                 )
-    return out
+    return out, unk
 
 
 def _check_template_html(
@@ -1115,7 +1192,9 @@ def _check_template_html(
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
     for tag, attrs, line_no, ancestor_guarded in collector.elements:
-        findings.extend(_check_interaction_attrs(tag, attrs, rel_file, line_no, messages))
+        fi, ui = _check_interaction_attrs(tag, attrs, rel_file, line_no, messages)
+        findings.extend(fi)
+        unknowns.extend(ui)
         if tag == "img" and not (set(attrs.keys()) & EXPLICIT_ALT_ATTR_NAMES):
             if "v-bind" in attrs:
                 unknowns.append(
@@ -1221,6 +1300,32 @@ def _strip_js_comments(text: str) -> str:
     return "".join(out)
 
 
+def _extract_expr_strings(expr_text: str) -> str:
+    tokens: list[str] = []
+    for m in re.finditer(r"([\x27\x22`])((?:\\.|(?!\1).)*?)\1", expr_text, re.DOTALL):
+        body = m.group(2)
+        if "${" in body:
+            body = re.sub(r"\$\{[^}]*\}", " ", body)
+        tokens.extend(body.split())
+    return " ".join(tokens)
+
+
+def _jsx_style_obj_to_css(expr_text: str) -> str:
+    inner = expr_text.strip()
+    if not (inner.startswith("{{") and inner.endswith("}}")):
+        return ""
+    body = inner[2:-2]
+    decls: list[str] = []
+    for m in re.finditer(
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:([\x27\x22])([^\x27\x22]*)\2|(-?\d+(?:\.\d+)?))",
+        body,
+    ):
+        kebab = re.sub(r"([A-Z])", lambda x: "-" + x.group(1).lower(), m.group(1))
+        val = m.group(3) if m.group(3) is not None else m.group(4)
+        decls.append(f"{kebab}: {val};")
+    return f".__inline__ {{ {' '.join(decls)} }}" if decls else ""
+
+
 def _extract_jsx_tags(
     jsx_text: str,
 ) -> list[tuple[str, dict[str, str | None], int, bool, bool, bool]]:
@@ -1247,7 +1352,7 @@ def _extract_jsx_tags(
                 in_str = None
             i += 1
             continue
-        if ch in ("'", '"', "`"):
+        if ch in ("'", "\"", "`"):
             in_str = ch
             i += 1
             continue
@@ -1271,10 +1376,17 @@ def _extract_jsx_tags(
             while j < n and (cleaned[j].isalnum() or cleaned[j] in ("_", "-", ".", ":")):
                 j += 1
             tag_name = cleaned[i + 1 : j]
+            if j < n and cleaned[j] == ",":
+                i = j + 1
+                continue
             attrs: dict[str, str | None] = {}
             brace_depth = 0
+            expr_str: str | None = None
             self_closing = False
             has_spread = False
+            is_ts_generic = False
+            capture_attr: str | None = None
+            capture_start = -1
             k = j
             while k < n:
                 c = cleaned[k]
@@ -1282,56 +1394,94 @@ def _extract_jsx_tags(
                     line += 1
                     k += 1
                     continue
-                if c == "{":
-                    if brace_depth == 0:
-                        probe = cleaned[k + 1 :].lstrip()
-                        if probe.startswith("..."):
-                            has_spread = True
-                    brace_depth += 1
-                    k += 1
-                    continue
-                if c == "}":
-                    brace_depth = max(0, brace_depth - 1)
-                    k += 1
-                    continue
-                if brace_depth == 0:
-                    if c == ">":
-                        k += 1
-                        break
-                    if c == "/" and k + 1 < n and cleaned[k + 1] == ">":
-                        self_closing = True
-                        k += 2
-                        break
-                    if c.isalpha() or c in ("_", "-"):
-                        a_start = k
-                        while k < n and (cleaned[k].isalnum() or cleaned[k] in ("_", "-", ":")):
-                            k += 1
-                        attr_name = cleaned[a_start:k].lower()
-                        while k < n and cleaned[k] in " \t":
-                            k += 1
-                        if k < n and cleaned[k] == "=":
-                            k += 1
-                            while k < n and cleaned[k] in " \t":
-                                k += 1
-                            if k < n and cleaned[k] in ("'", '"'):
-                                q = cleaned[k]
-                                k += 1
-                                v_start = k
-                                while k < n and cleaned[k] != q:
-                                    if cleaned[k] == "\n":
-                                        line += 1
-                                    k += 1
-                                attrs[attr_name] = cleaned[v_start:k]
-                                k += 1
-                                continue
-                            if k < n and cleaned[k] == "{":
-                                attrs[attr_name] = "{expr}"
-                                continue
-                        else:
-                            attrs[attr_name] = ""
+                if brace_depth > 0:
+                    if expr_str is not None:
+                        if c == "\\" and k + 1 < n:
+                            if cleaned[k + 1] == "\n":
+                                line += 1
+                            k += 2
                             continue
+                        if c == expr_str:
+                            expr_str = None
+                        k += 1
+                        continue
+                    if c in ("'", "\"", "`"):
+                        expr_str = c
+                        k += 1
+                        continue
+                    if c == "{":
+                        brace_depth += 1
+                        k += 1
+                        continue
+                    if c == "}":
+                        brace_depth -= 1
+                        if brace_depth == 0 and capture_attr is not None:
+                            expr_body = cleaned[capture_start : k + 1]
+                            if capture_attr in ("classname", "class"):
+                                extracted = _extract_expr_strings(expr_body)
+                                attrs[capture_attr] = extracted if extracted else "{expr}"
+                            elif capture_attr == "style":
+                                attrs["style_obj"] = expr_body
+                            capture_attr = None
+                        k += 1
+                        continue
+                    k += 1
+                    continue
+                if c == "{":
+                    probe = cleaned[k + 1 :].lstrip()
+                    if probe.startswith("..."):
+                        has_spread = True
+                    brace_depth = 1
+                    k += 1
+                    continue
+                if c == ">":
+                    k += 1
+                    break
+                if c == "/" and k + 1 < n and cleaned[k + 1] == ">":
+                    self_closing = True
+                    k += 2
+                    break
+                if c.isalpha() or c in ("_", "-"):
+                    a_start = k
+                    while k < n and (cleaned[k].isalnum() or cleaned[k] in ("_", "-", ":")):
+                        k += 1
+                    attr_name = cleaned[a_start:k].lower()
+                    while k < n and cleaned[k] in " 	":
+                        k += 1
+                    if k < n and cleaned[k] == "=":
+                        k += 1
+                        while k < n and cleaned[k] in " 	":
+                            k += 1
+                        if k < n and cleaned[k] in ("'", "\""):
+                            qv = cleaned[k]
+                            k += 1
+                            v_start = k
+                            while k < n and cleaned[k] != qv:
+                                if cleaned[k] == "\n":
+                                    line += 1
+                                k += 1
+                            attrs[attr_name] = cleaned[v_start:k]
+                            k += 1
+                            continue
+                        if k < n and cleaned[k] == "{":
+                            attrs[attr_name] = "{expr}"
+                            capture_attr = (
+                                attr_name
+                                if attr_name in ("classname", "class", "style")
+                                else None
+                            )
+                            capture_start = k
+                            brace_depth = 1
+                            k += 1
+                            continue
+                    else:
+                        if attr_name == "extends":
+                            is_ts_generic = True
+                        attrs[attr_name] = ""
+                        continue
                 k += 1
-            tags.append((tag_name.lower(), attrs, tag_line, False, self_closing, has_spread))
+            if not is_ts_generic:
+                tags.append((tag_name.lower(), attrs, tag_line, False, self_closing, has_spread))
             i = k
             continue
         i += 1
@@ -1356,9 +1506,11 @@ def _check_jsx_file(
                     break
             continue
         ancestor_guarded = any(g for _, g in stack)
-        findings.extend(
-            _check_interaction_attrs(tag, attrs, rel_file, line_no, messages, has_spread=has_spread)
+        fi, ui = _check_interaction_attrs(
+            tag, attrs, rel_file, line_no, messages, has_spread=has_spread
         )
+        findings.extend(fi)
+        unknowns.extend(ui)
         if tag == "img" and "alt" not in attrs:
             if has_spread:
                 unknowns.append(
@@ -1394,11 +1546,44 @@ def _check_jsx_file(
             )
             findings.extend(f_tok)
             unknowns.extend(u_tok)
+        style_obj = attrs.get("style_obj")
+        if style_obj:
+            css_snip = _jsx_style_obj_to_css(style_obj)
+            if css_snip:
+                f_css, u_css = _check_css_text(
+                    css_snip,
+                    rel_file,
+                    line_no,
+                    messages,
+                    wrapped_classes={"__inline__"} if ancestor_guarded else set(),
+                )
+                findings.extend(f_css)
+                unknowns.extend(u_css)
         base_toks = {t.split(":")[-1].strip("!") for t in tokens}
         is_wrapper = bool(base_toks & (OVERFLOW_GUARD_TW | wrappers))
         if not self_closing and tag not in VOID_TAGS:
             stack.append((tag, is_wrapper))
     return findings, unknowns
+
+
+def _extract_vue_templates(text: str) -> list[tuple[int, str]]:
+    out: list[tuple[int, str]] = []
+    tag_re = re.compile(r"<(/?)template\b[^>]*>", re.IGNORECASE)
+    depth = 0
+    start_body = 0
+    base_line = 1
+    for m in tag_re.finditer(text):
+        is_close = bool(m.group(1))
+        if not is_close:
+            if depth == 0:
+                start_body = m.end()
+                base_line = text[:start_body].count("\n") + 1
+            depth += 1
+        elif depth > 0:
+            depth -= 1
+            if depth == 0:
+                out.append((base_line, text[start_body : m.start()]))
+    return out
 
 
 def _check_vue_file(
@@ -1418,9 +1603,7 @@ def _check_vue_file(
         local_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(body, base_line))
 
     class_wrap_states: dict[str, list[bool]] = {}
-    for m in re.finditer(r"<template\b[^>]*>(.*?)</template>", text, re.DOTALL | re.IGNORECASE):
-        base_line = text[: m.start(1)].count("\n") + 1
-        tpl = m.group(1)
+    for base_line, tpl in _extract_vue_templates(text):
         col = _TemplateCollector(base_line=base_line, scroll_wrapper_classes=local_wrappers)
         col.feed(tpl)
         for cls, states in col.class_wrap_states.items():
@@ -1474,13 +1657,9 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
             for cls, states in col.class_wrap_states.items():
                 class_wrap_states.setdefault(cls, []).extend(states)
         elif suffix == ".vue":
-            for m in re.finditer(
-                r"<template\b[^>]*>(.*?)</template>",
-                text,
-                re.DOTALL | re.IGNORECASE,
-            ):
+            for _bl, tpl in _extract_vue_templates(text):
                 col = _TemplateCollector(base_line=1, scroll_wrapper_classes=scroll_wrappers)
-                col.feed(m.group(1))
+                col.feed(tpl)
                 for cls, states in col.class_wrap_states.items():
                     class_wrap_states.setdefault(cls, []).extend(states)
         elif suffix in (".tsx", ".jsx"):
@@ -1809,10 +1988,9 @@ def _check_doctrine_file(file_path: Path, rel_file: str) -> list[UiFinding]:
         return out
     if suffix == ".vue":
         out = []
-        for m in re.finditer(r"<template\b[^>]*>(.*?)</template>", text, re.DOTALL | re.IGNORECASE):
-            base_line = text[: m.start(1)].count("\n") + 1
+        for base_line, tpl in _extract_vue_templates(text):
             scanner = _DoctrineHtmlScanner(rel_file, base_line)
-            scanner.feed(m.group(1))
+            scanner.feed(tpl)
             out.extend(scanner.warnings)
         for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
             base_line = text[: m.start(1)].count("\n") + 1
@@ -1867,10 +2045,9 @@ def check_path_report(
     else:
         ui_files = [
             p
-            for p in sorted(target.rglob("*"))
+            for p in gate_common.walk_files_pruned(target, SKIP_DIRS)
             if p.is_file()
             and p.suffix.lower() in UI_EXTENSIONS
-            and not any(part in SKIP_DIRS for part in p.relative_to(target).parts)
             and not _is_ui_excluded(p.relative_to(target).as_posix(), excludes)
         ]
         if not ui_files:
@@ -2036,7 +2213,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
     if args.write_baseline is not None:
-        if report.status == "UNKNOWN" and args.strict_unknown:
+        if report.status == "ERROR":
+            for u in report.unknowns:
+                print(f"[ERROR] {u.rule_id} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+            return 2
+        if report.status == "UNKNOWN":
             for u in report.unknowns:
                 print(f"[UNKNOWN] {u.rule_id} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
             return 1

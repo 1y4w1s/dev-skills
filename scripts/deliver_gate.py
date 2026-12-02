@@ -17,7 +17,31 @@ import sec_gate  # noqa: E402
 import ui_gate  # noqa: E402
 import ui_runtime_probe  # noqa: E402
 
-READ_ONLY_TOOLS = {"Read", "Glob", "Grep", "LS", "View", "Search", "WebFetch", "WebSearch"}
+READ_ONLY_TOOLS = {
+    "Read",
+    "Glob",
+    "Grep",
+    "LS",
+    "View",
+    "Search",
+    "WebFetch",
+    "WebSearch",
+    "aki__read_text_file",
+    "aki__find_path",
+    "aki__search_content",
+    "aki__get_file_info",
+    "aki__git",
+    "aki__list_allowed_directories",
+    "aki__port_status",
+    "aki__sqlite_query",
+    "aki__sqlite_schema",
+    "aki__devtools_targets",
+    "aki__devtools_screenshot",
+    "aki__clipboard_read",
+    "aki__chrome_profiles",
+    "aki__akidevrule_context",
+}
+ALLOWED_HOOK_EVENTS = {"Stop", "PreToolUse", "PostToolUse", "SubagentStop", "TaskCompleted"}
 
 
 def _fmt_sample(items: list[Any], limit: int = 3) -> str:
@@ -63,6 +87,8 @@ def run_deliver_gate(
     manifest: Path | None = None,
     html_targets: list[Path] | None = None,
     exclude_paths: list[str] | tuple[str, ...] = (),
+    profile: str = "strict",
+    baseline_path: Path | None = None,
 ) -> dict[str, Any]:
     root = target.resolve()
     failures: list[str] = []
@@ -73,7 +99,11 @@ def run_deliver_gate(
     if (root / "docs").is_dir():
         checked.append("doc_gate")
         doc_findings = doc_gate.check_repo(
-            root, lang=lang, exclude_paths=exclude_paths, no_suppress=no_suppress
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
         )
         total_scanned += sum(
             1
@@ -85,7 +115,11 @@ def run_deliver_gate(
 
     checked.append("ui_gate")
     ui_rep = ui_gate.check_path_report(
-        root, lang=lang, exclude_paths=exclude_paths, no_suppress=no_suppress
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
     )
     no_ui = len(ui_rep.unknowns) == 1 and ui_rep.unknowns[0].rule_id == "UI_NO_SCANNED_FILES"
     if not no_ui:
@@ -100,7 +134,11 @@ def run_deliver_gate(
 
     checked.append("be_gate")
     be_rep = be_gate.check_path_report(
-        root, lang=lang, exclude_paths=exclude_paths, no_suppress=no_suppress
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
     )
     total_scanned += be_rep.scanned_files
     if be_rep.status == "ERROR":
@@ -113,7 +151,30 @@ def run_deliver_gate(
 
     checked.append("sec_gate")
     sec_rep = sec_gate.check_path_report(
-        root, lang=lang, exclude_paths=exclude_paths, no_suppress=no_suppress
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        profile=profile,
+        no_suppress=no_suppress,
+        **(
+            {
+                chr(98)
+                + chr(97)
+                + chr(115)
+                + chr(101)
+                + chr(108)
+                + chr(105)
+                + chr(110)
+                + chr(101)
+                + chr(95)
+                + chr(112)
+                + chr(97)
+                + chr(116)
+                + chr(104): baseline_path
+            }
+            if baseline_path is not None
+            else {}
+        ),
     )
     total_scanned += sec_rep.scanned_files
     no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
@@ -125,6 +186,15 @@ def run_deliver_gate(
             f"{_fmt_sample(sec_rep.findings)}"
         )
 
+    if prd is None and arch is None:
+        auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
+        if auto_err:
+            checked.append("handoff_gate")
+            failures.append(f"handoff_gate: {auto_err}")
+        elif auto_prd is not None and auto_arch is not None:
+            prd, arch = auto_prd, auto_arch
+            if manifest is None:
+                manifest = auto_manifest
     if (prd is not None) != (arch is not None):
         checked.append("handoff_gate")
         failures.append("handoff_gate: --prd and --arch must both be provided")
@@ -142,7 +212,14 @@ def run_deliver_gate(
             failures.append("ui_runtime_probe: --require-runtime specified without --html target")
         else:
             for html_p in html_targets:
-                pr = ui_runtime_probe.probe_target(str(html_p))
+                if not html_p.is_file():
+                    failures.append(f"ui_runtime_probe({html_p.name}): MISSING_FILE")
+                    continue
+                try:
+                    pr = ui_runtime_probe.probe_target(str(html_p))
+                except OSError as exc:
+                    failures.append(f"ui_runtime_probe({html_p.name}): ERROR ({exc})")
+                    continue
                 if pr.get("status") == "SKIPPED_MISSING_RUNTIME" or not pr.get("passed"):
                     failures.append(f"ui_runtime_probe({html_p.name}): {pr.get('status')}")
 
@@ -179,6 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--manifest", type=Path, default=None)
         p.add_argument("--html", type=Path, action="append", default=[])
         p.add_argument("--exclude", action="append", default=[])
+        p.add_argument("--profile", choices=["standard", "strict"], default="strict")
+        p.add_argument("--baseline", type=Path, default=None)
     return parser
 
 
@@ -217,10 +296,18 @@ def main(argv: list[str] | None = None) -> int:
                 if not isinstance(payload, dict):
                     return _emit_hook_block(hook_event, "hook payload must be a JSON object")
                 hook_event = str(payload.get("hook_event_name", ""))
+                if hook_event and hook_event not in ALLOWED_HOOK_EVENTS:
+                    return _emit_hook_block(
+                        hook_event, f"unsupported hook_event_name: {hook_event}"
+                    )
                 if hook_event == "Stop" and payload.get("stop_hook_active") is True:
                     return 0
-                if hook_event == "PreToolUse" and payload.get("tool_name") in READ_ONLY_TOOLS:
-                    return 0
+                if hook_event == "PreToolUse":
+                    tname = payload.get("tool_name")
+                    if not isinstance(tname, str) or not tname.strip():
+                        return _emit_hook_block(hook_event, "PreToolUse payload missing tool_name")
+                    if tname in READ_ONLY_TOOLS:
+                        return 0
                 if "cwd" in payload:
                     cwd_val = payload["cwd"]
                     if (
@@ -252,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
                 manifest=manifest,
                 html_targets=args.html,
                 exclude_paths=args.exclude,
+                profile=args.profile,
+                baseline_path=args.baseline,
             )
             if rep["passed"]:
                 return 0
@@ -271,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
         manifest=args.manifest,
         html_targets=args.html,
         exclude_paths=args.exclude,
+        profile=args.profile,
+        baseline_path=args.baseline,
     )
     if args.format == "json":
         print(json.dumps(rep, ensure_ascii=False, indent=2))

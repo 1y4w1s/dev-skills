@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import random
 import re
@@ -197,12 +198,26 @@ def _strip_comments_for_markers(text: str, ext: str = "") -> str:
     if ext_l == ".py":
         cleaned = re.sub(r"'''[^']*'''|\"\"\"[^\"]*\"\"\"|'[^'\n]*'|\"[^\"\n]*\"", " ", cleaned)
     out_lines: list[str] = []
-    strip_hash = ext_l not in {".html", ".htm", ".css", ".vue", ".jsx", ".tsx"}
+    strip_hash = ext_l not in {".html", ".htm", ".css", ".vue", ".jsx", ".tsx", ".md", ".markdown"}
     for line in cleaned.splitlines():
         s = re.sub(r"(^|\s)//.*$", "", line)
         if strip_hash:
             s = re.sub(r"(^|\s)#.*$", "", s)
         out_lines.append(s)
+    return "\n".join(out_lines)
+
+
+def _strip_comments_only(text: str, ext: str = "") -> str:
+    cleaned = re.sub(r"<!--.*?-->", " ", text, flags=re.DOTALL)
+    cleaned = re.sub(r"/\*.*?\*/", " ", cleaned, flags=re.DOTALL)
+    ext_l = ext.lower()
+    strip_hash = ext_l not in {".html", ".htm", ".css", ".vue", ".jsx", ".tsx", ".md", ".markdown"}
+    out_lines: list[str] = []
+    for line in cleaned.splitlines():
+        ln = re.sub(r"(^|\s)//.*$", "", line)
+        if strip_hash:
+            ln = re.sub(r"(^|\s)#.*$", "", ln)
+        out_lines.append(ln)
     return "\n".join(out_lines)
 
 
@@ -227,7 +242,7 @@ def grade_arm(
         fixtures[task["target_file"]]
     ):
         if "sec_gate" in checks.get("gates", []):
-            noop_rep = sec_gate.check_path_report(target, lang="en")
+            noop_rep = sec_gate.check_path_report(target, lang="en", no_suppress=True)
             if not noop_rep.findings:
                 return {
                     "passed": False,
@@ -243,12 +258,37 @@ def grade_arm(
         }
     reasons: list[str] = []
     warnings: list[str] = []
+    ext_l = target.suffix.lower()
+    if ext_l == ".py":
+        try:
+            py_tree = ast.parse(text, filename=str(target))
+        except SyntaxError as exc:
+            reasons.append(f"python_syntax_error: {exc.msg}")
+        else:
+            if not any(
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                for n in py_tree.body
+            ):
+                reasons.append("stub_rejected: python file missing def/class")
+    elif ext_l == ".json":
+        try:
+            parsed_json = json.loads(text)
+        except json.JSONDecodeError as exc:
+            reasons.append(f"json_syntax_error: {exc.msg}")
+        else:
+            if target.name == "mcp.json" and not parsed_json.get("mcpServers"):
+                reasons.append("stub_rejected: mcpServers must not be empty")
+    elif ext_l in {".md", ".markdown"}:
+        non_empty = [ln for ln in text.splitlines() if ln.strip()]
+        if len(non_empty) < 3 or len(text.strip()) < 40:
+            reasons.append("stub_rejected: markdown document too short")
     marker_text = _strip_comments_for_markers(text, target.suffix)
     for marker in checks.get("required_markers", []):
         if marker.lower() not in marker_text.lower():
             reasons.append(f"missing marker: {marker}")
+    forbid_text = _strip_comments_only(text, target.suffix)
     for pattern in checks.get("forbidden_regex", []):
-        if re.search(pattern, text, re.IGNORECASE | re.MULTILINE):
+        if re.search(pattern, forbid_text, re.IGNORECASE | re.MULTILINE):
             reasons.append(f"matched forbidden pattern: {pattern}")
     gates = checks.get("gates", [])
     probe_viewports: list[dict[str, Any]] = []
@@ -268,7 +308,7 @@ def grade_arm(
                 reasons.append(f"ui_runtime_probe={probe_status}")
     for gate_name in gates:
         if gate_name == "ui_gate":
-            rep = ui_gate.check_path_report(target, lang="en")
+            rep = ui_gate.check_path_report(target, lang="en", no_suppress=True)
             blocking = list(rep.findings)
             if probe_viewports:
                 kept: list[Any] = []
@@ -291,7 +331,7 @@ def grade_arm(
                     f"ui_gate={rep.status} ({len(blocking)} findings, {len(rep.unknowns)} unknowns)"
                 )
         elif gate_name == "be_gate":
-            rep = be_gate.check_path_report(target, lang="en")
+            rep = be_gate.check_path_report(target, lang="en", no_suppress=True)
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"be_gate={rep.status} "
@@ -392,6 +432,7 @@ def grade_submission(
             "strict_unknown": strict_unknown,
             "require_runtime": require_runtime,
             "used_answer_key": used_answer_key,
+            "bare_incomplete_count": sum(1 for r in results if r["bare"]["status"] == "INCOMPLETE"),
         },
         "results": results,
     }

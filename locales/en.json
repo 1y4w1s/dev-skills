@@ -62,6 +62,7 @@
     "SEC_APP_UNSAFE_DESER_OR_EVAL": "Avoid pickle/marshal, yaml.load() without SafeLoader, and dynamic eval()/exec()/new Function()",
     "SEC_APP_INJECTION_SQL_OR_CMD": "Use parameterized SQL queries and argument-list process calls; avoid f-string/concat SQL and shell=True/os.system/exec",
     "SEC_APP_CRYPTO_JWT_CORS": "Use CSPRNG secrets, constant-time compare_digest, verified JWT signatures (no alg=none), and never combine CORS * with credentials",
-    "SEC_DECODE_ERROR": "Security scan target file is not valid UTF-8 and could not be decoded"
+    "SEC_DECODE_ERROR": "Security scan target file is not valid UTF-8 and could not be decoded",
+    "BE_N_PLUS_ONE_LOOP_IO": "Avoid outbound HTTP calls inside loops (N+1 I/O); batch or fetch concurrently outside the loop"
   }
 }

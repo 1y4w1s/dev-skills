@@ -176,14 +176,41 @@ class TestHandoffGate(unittest.TestCase):
 
             bad_manifest = base / "bad_manifest.json"
             bad_manifest.write_text("{bad\n", encoding="utf-8")
-            rep_bad_manifest = handoff_gate.check_handoff(
-                prd, arch, [impl_miss], bad_manifest
-            )
+            rep_bad_manifest = handoff_gate.check_handoff(prd, arch, [impl_miss], bad_manifest)
             self.assertEqual(rep_bad_manifest["status"], "FAIL")
             self.assertIn(
                 "HANDOFF_MANIFEST_INVALID",
                 {f["rule_id"] for f in rep_bad_manifest["findings"]},
             )
+
+    def test_canonical_oq_without_status_utf16_and_prd_bnd_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            impl = base / "client.py"
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n- PRD-01 Auth\n"
+                + chr(10)
+                + "| OQ-ID | Question | Default | Owner |\n"
+                + "|---|---|---|---|\n"
+                + "| OQ-01 | Timeout? | 5s | PM |\n",
+                encoding="utf-8",
+            )
+            arch.write_text("# Arch\n- CAP-01 -> Auth\n", encoding="utf-8")
+            impl.write_text(
+                "import requests\nrequests.get('https://x.test', timeout=5)\n", encoding="utf-8"
+            )
+            rep = handoff_gate.check_handoff(prd, arch, [impl])
+            codes = {f["rule_id"] for f in rep["findings"]}
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertIn("HANDOFF_OPEN_BLOCKER", codes)
+            self.assertIn("HANDOFF_UNMAPPED_PRD", codes)
+            self.assertIn("HANDOFF_NO_BNDS_DECLARED", codes)
+            prd.write_bytes(bytes([255, 254, 35, 0]))
+            rep_err = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_err["status"], "ERROR")
+            self.assertEqual(rep_err["findings"][0]["rule_id"], "HANDOFF_READ_ERROR")
 
 
 if __name__ == "__main__":

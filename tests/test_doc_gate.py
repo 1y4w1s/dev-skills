@@ -533,6 +533,68 @@ class TestDocGate(unittest.TestCase):
             ]
             self.assertEqual(arch_findings, [])
 
+    def test_ref_links_char_budget_unclosed_quote_arch_profile_and_baseline_fail_closed(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            docs = base / "docs"
+            docs.mkdir()
+            (base / "src.py").write_text("x = 1\n", encoding="utf-8")
+            (docs / "INDEX.md").write_text("- [G][gref]\n[gref]: guide.md\n", encoding="utf-8")
+            (docs / "guide.md").write_text(
+                "---\ndoc_type: guide\nstatus: active\nsource_files: [src.py]\n---\n# Guide\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(doc_gate.check_repo(base, lang="en"), [])
+            self.assertTrue(
+                any(
+                    f.rule_id == "INDEX_TOO_LONG"
+                    for f in doc_gate.check_repo(base, lang="en", max_index_chars=10)
+                )
+            )
+            self.assertTrue(
+                any(
+                    f.rule_id == "DOC_PROFILE_MISSING"
+                    for f in doc_gate.check_repo(base, lang="en", profile="architecture")
+                )
+            )
+            (docs / "badq.md").write_text(
+                "---\ndoc_type: "
+                + chr(39)
+                + "guide\nstatus: active\nsource_files: [src.py]\n---\n# BadQ\n",
+                encoding="utf-8",
+            )
+            (docs / "INDEX.md").write_text("- [G](guide.md)\n- [B](badq.md)\n", encoding="utf-8")
+            self.assertTrue(
+                any(
+                    f.rule_id == "FRONTMATTER_MISSING" and "unclosed quote" in f.detail
+                    for f in doc_gate.check_repo(base, lang="en")
+                )
+            )
+            (docs / "badq.md").unlink()
+            (docs / "gbk.md").write_bytes("# 中文".encode("gbk"))
+            self.assertEqual(
+                doc_gate.main(["check", str(base), "--write-baseline", str(base / "bl.json")]), 2
+            )
+            ledger_dir = base / "ledger_dir"
+            ledger_dir.mkdir()
+            rep_json = base / "rep.json"
+            rep_json.write_text("{'findings': []}".replace(chr(39), chr(34)), encoding="utf-8")
+            self.assertEqual(
+                doc_gate.main(
+                    [
+                        "record-failure",
+                        str(base),
+                        "--input",
+                        str(rep_json),
+                        "--ledger",
+                        "ledger_dir",
+                    ]
+                ),
+                2,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

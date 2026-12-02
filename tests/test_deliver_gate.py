@@ -217,6 +217,37 @@ class TestDeliverGate(unittest.TestCase):
             ):
                 self.assertEqual(deliver_gate.main(["hook"]), 2)
 
+    def test_auto_discover_check_missing_html_and_aki_ro_tools(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text(
+                "import requests\nrequests.get('https://x.test', timeout=5)\n", encoding="utf-8"
+            )
+            (root / "docs" / "plans").mkdir(parents=True)
+            (root / "docs" / "architecture").mkdir(parents=True)
+            (root / "docs" / "plans" / "a-prd.md").write_text("# A\n- CAP-01 X\n", encoding="utf-8")
+            (root / "docs" / "plans" / "b-prd.md").write_text("# B\n- CAP-02 Y\n", encoding="utf-8")
+            (root / "docs" / "architecture" / "overview.md").write_text(
+                "# Arch\n- CAP-01 X\n", encoding="utf-8"
+            )
+            rep = deliver_gate.run_deliver_gate(
+                root, require_runtime=True, html_targets=[root / "missing.html"]
+            )
+            self.assertFalse(rep["passed"])
+            joined = " ".join(rep["failures"])
+            self.assertIn("ambiguous PRDs", joined)
+            self.assertIn("MISSING_FILE", joined)
+            aki_ro = {
+                "cwd": str(root),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "aki__read_text_file",
+            }
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(aki_ro))):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+            bad_ev = {"cwd": str(root), "hook_event_name": "BogusEvent"}
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(bad_ev))):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

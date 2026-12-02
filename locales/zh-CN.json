@@ -67,6 +67,7 @@
     "SEC_APP_UNSAFE_DESER_OR_EVAL": "禁止对不可信输入调用 pickle/marshal/非 SafeLoader yaml.load/动态 eval/exec/new Function",
     "SEC_APP_INJECTION_SQL_OR_CMD": "禁止 SQL 字符串拼接/f-string 注入或 subprocess(shell=True)/os.system/child_process.exec 动态执行",
     "SEC_APP_CRYPTO_JWT_CORS": "禁止在密钥上下文使用非 CSPRNG random、用 == 比较签名、关闭 JWT 验签/允许 alg=none 或配置 CORS * + credentials",
-    "SEC_DECODE_ERROR": "安全扫描目标文件不是有效的 UTF-8 编码，无法解析"
+    "SEC_DECODE_ERROR": "安全扫描目标文件不是有效的 UTF-8 编码，无法解析",
+    "BE_N_PLUS_ONE_LOOP_IO": "禁止在循环内直接发起外部 HTTP 请求（N+1 I/O），请改为批量接口或循环外并发预取"
   }
 }
