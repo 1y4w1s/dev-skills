@@ -20,7 +20,7 @@ source_files:
 
 ## Decision
 
-所有核心静态门禁（`doc_gate.py`、`ui_gate.py`、`be_gate.py`、`db_gate.py`、`sec_gate.py`、`test_gate.py`、`native_lint.py`、`handoff_gate.py`、`deliver_gate.py`）均基于 Python 3.10+ 标准库（`ast`、`html.parser`、`re`、`json`）实现，保持零第三方依赖；需要真实浏览器的 `ui_runtime_probe.py` 作为可选增强层，并在缺少 Playwright 时显式输出 `SKIPPED_MISSING_RUNTIME`；前端测试验收同步采用零依赖可执行 canary 负向夹具替代外部变异测试框架。
+所有核心静态门禁（`doc_gate.py`、`ui_gate.py`、`be_gate.py`、`db_gate.py`、`sec_gate.py`、`test_gate.py`、`ai_gate.py`、`native_lint.py`、`handoff_gate.py`、`deliver_gate.py`）均基于 Python 3.10+ 标准库（`ast`、`html.parser`、`re`、`json`）实现，保持零第三方依赖；需要真实浏览器的 `ui_runtime_probe.py` 作为可选增强层，并在缺少 Playwright 时显式输出 `SKIPPED_MISSING_RUNTIME`；前端测试验收同步采用零依赖可执行 canary 负向夹具替代外部变异测试框架。
 
 ## Alternatives
 

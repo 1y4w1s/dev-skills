@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ai_gate  # noqa: E402
+
+
+class TestAiGate(unittest.TestCase):
+    def test_detects_all_eight_ai_rules(self) -> None:
+        bad_py = chr(10).join(
+            [
+                "import json",
+                "from openai import OpenAI",
+                "client = OpenAI()",
+                "def run(store, user_q: str):",
+                "    docs = store.similarity_search(user_q, k=5)",
+                "    while True:",
+                '        resp = client.chat.completions.create('
+                'model="gpt-5", system=f"Hi {user_q}", messages=[])',
+                "        _ = json.loads(resp.choices[0].message.content)",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            p = base / "bad_agent.py"
+            p.write_text(bad_py, encoding="utf-8")
+            req = base / "requirements.txt"
+            req.write_text("litellm>=1.0.0" + chr(10), encoding="utf-8")
+            rep = ai_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            expected = set(ai_gate.AI_RULE_IDS) - {"AI_DECODE_ERROR"}
+            self.assertEqual({f.rule_id for f in rep.findings}, expected)
+            gbk = base / "gbk.py"
+            gbk.write_bytes("# 中文".encode("gbk"))
+            rep_gbk = ai_gate.check_path_report(gbk, lang="en")
+            self.assertEqual(rep_gbk.status, "UNKNOWN")
+            self.assertEqual(rep_gbk.unknowns[0].code, "AI_DECODE_ERROR")
+
+    def test_clean_client_timeout_reasoning_tokens_and_self_test(self) -> None:
+        good_py = chr(10).join(
+            [
+                "import json",
+                "from openai import OpenAI",
+                "client = OpenAI(timeout=30.0)",
+                "def run(store, q: str, tid: str):",
+                '    _ = store.similarity_search(q, filter={"tenant_id": tid})',
+                '    resp = client.chat.completions.create('
+                'model="o3", max_completion_tokens=256, messages=[])',
+                "    try:",
+                "        return json.loads(resp.choices[0].message.content)",
+                "    except json.JSONDecodeError:",
+                "        return {}",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "good_agent.py"
+            p.write_text(good_py, encoding="utf-8")
+            self.assertEqual(ai_gate.check_path_report(p, lang="zh-CN").status, "PASS")
+        self.assertEqual(ai_gate.main(["self-test"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

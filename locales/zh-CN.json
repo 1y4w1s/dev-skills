@@ -84,6 +84,14 @@
     "TEST_SLEEP_WAIT": "禁止在测试中使用 time.sleep()/asyncio.sleep()/page.waitForTimeout()，请改用信号或自动重试断言",
     "TEST_CONDITIONAL_ASSERT": "禁止在 except/catch 块内直接断言，请改用 pytest.raises() 或 expect.assertions()",
     "TEST_REAL_ENV_LEAK": "测试禁止直接读写宿主机真实 HOME（~/）或未 Mock 的外部 HTTP 地址",
-    "TEST_DECODE_ERROR": "测试文件不是有效 UTF-8 或存在 Python 语法错误"
+    "TEST_DECODE_ERROR": "测试文件不是有效 UTF-8 或存在 Python 语法错误",
+    "AI_CALL_MISSING_TIMEOUT": "LLM SDK 客户端或调用缺少显式 timeout= 超时限制",
+    "AI_CALL_MISSING_MAX_TOKENS": "LLM create() 调用缺少 max_tokens / max_completion_tokens / max_output_tokens 上限",
+    "AI_UNBOUNDED_AGENT_LOOP": "禁止无 break/return 退出条件的 while True LLM 无限循环",
+    "AI_RAW_JSON_LOADS_LLM": "禁止对 LLM 输出直接调用裸 json.loads()/JSON.parse()，请使用结构化输出或 try/except + Pydantic 校验",
+    "AI_PROMPT_FSTRING_INJECTION": "禁止通过 f-string/字符串拼接将外部变量直接注入 system= 或 PromptTemplate",
+    "AI_VECTOR_MISSING_FILTER": "多租户向量检索调用缺少 filter=/query_filter=/where=/namespace= 前置权限过滤",
+    "AI_UNPINNED_AI_SDK_DEP": "AI SDK 依赖禁止无上限 >= 声明，请固定版本或设置上界 (<)",
+    "AI_DECODE_ERROR": "AI/RAG 目标文件不是有效 UTF-8 或存在 Python 语法错误"
   }
 }

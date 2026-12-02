@@ -16,6 +16,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
@@ -35,11 +36,13 @@ ACTIVE_DOMAINS = {
     "security",
     "storage",
     "testing",
+    "ai",
     "docs-orchestrator",
 }
 VALID_GATES = {
     "db_gate",
     "test_gate",
+    "ai_gate",
     "ui_gate",
     "be_gate",
     "sec_gate",
@@ -362,6 +365,13 @@ def grade_arm(
             if rep.findings or (strict_unknown and rep.unknowns):
                 reasons.append(
                     f"test_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
+                )
+        elif gate_name == "ai_gate":
+            rep = ai_gate.check_path_report(target, lang="en", no_suppress=True)
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"ai_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
         elif gate_name == "sec_gate":

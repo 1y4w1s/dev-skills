@@ -9,7 +9,7 @@ description: Master automatic router for dev-skills. Classifies engineering task
 1. Classify the request by **domain** and **act** (design, implement, harden, test, document, release).
 2. Load only 1–2 `active` skills per phase (sequentially: `prd -> ux-design -> arch -> frontend/backend -> testing -> docs`).
 3. Read-only lookups load no domain skill.
-4. **Planned-Domain Guard**: Never invoke `planned` domains (`#7 ai`, `#10 release`); emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |`.
+4. **Planned-Domain Guard**: Never invoke `planned` domains (`#10 release`); emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |`.
 5. **Cross-Domain Precedence & Escalation (Single Source of Truth)**:
    - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design; `frontend` owns execution/gates.
    - **Product & Arch (`prd` + `arch`)**: `Data Integrity & Security > Scope & Non-Goals > Architecture`. `prd` owns scope/RBAC/`CAP-xx`/`PRD-xx`; `arch` owns ADRs/C4/single-writer/NFRs/`BND-xx` (escalate via `OQ-xx`).
@@ -17,7 +17,7 @@ description: Master automatic router for dev-skills. Classifies engineering task
    - **Testing (`testing`)**: `Business Invariants & Anti-Cheating > Real Fidelity > Determinism > Speed` (trace `PRD-xx`/`BND-xx` & upgrade parity).
    - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
 
-## Domain Routing Table (11 Lifecycle Domains — 9 Active, 2 Planned)
+## Domain Routing Table (11 Lifecycle Domains — 10 Active, 1 Planned)
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
@@ -27,7 +27,7 @@ description: Master automatic router for dev-skills. Classifies engineering task
 | 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
 | 5 | Backend & Concurrency (`backend`) | `active` | APIs, RFC 9457, BOPLA/BOLA, locks, idempotency, webhooks, queues, retries, SSRF, `be_gate.py` | `skills/backend/SKILL.md` |
 | 6 | Database & Storage (`storage`) | `active` | SQL, Postgres, SQLite, schema, indexes, connection pool, PITR, migrations, `db_gate.py` | `skills/storage/SKILL.md` |
-| 7 | AI / RAG Engineering (`ai`) | `planned` | chunking, retrieval, context budget, tool-call guardrails, evals | — |
+| 7 | AI / RAG Engineering (`ai`) | `active` | chunking, retrieval, context budget, tool-call guardrails, evals, `ai_gate.py` | `skills/ai/SKILL.md` |
 | 8 | Security & AppSec (`security`) | `active` | security, AppSec, OWASP, crypto, key, rotation, JWT, HMAC, CORS, SSRF, path traversal, deserialization, GitHub Actions, SHA pin, supply chain, MCP, prompt injection, `sec_gate.py` | `skills/security/SKILL.md` |
 | 9 | QA & Testing (`testing`) | `active` | unit/integration tests, fault injection, regression gates, mutation testing, Testcontainers, contract tests, `test_gate.py` | `skills/testing/SKILL.md` |
 | 10 | DevOps & Release (`release`) | `planned` | CI/CD, cross-platform builds, SemVer, CHANGELOG, rollback | — |

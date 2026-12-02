@@ -1,0 +1,27 @@
+---
+name: ai
+description: AI, RAG, and Agent engineering skill covering skip-RAG thresholds, hybrid retrieval and late chunking, pre-retrieval ACL filtering, blue-green embedding versioning, compaction safety, bounded agent loops, RAGAS/DeepEval CI gates, ai_gate.py, and L3C-AI-01..06.
+---
+
+# AI & RAG Engineering Skill (`ai`)
+
+## Ownership & Cross-Domain Boundaries
+- **Owns**: Prompt/context engineering, retrieval/chunking, embedding versioning, agent loop/budget/ACI bounds, RAG/agent evals, `scripts/ai_gate.py`, and `L3C-AI-01..06`.
+- **Cross-Domain Split**: `prd` owns legal disclaimers/HITL UX; `arch` owns service boundaries; `storage` owns DB provisioning & off-account backups; `security` (`sec_gate.py`) owns generic SQLi/SSRF/secrets/MCP; `testing` owns CI test harnesses.
+- **Precedence**: `Policy-from-Reasoning Separation & ACL Isolation > Bounded Loops & Budgets > Grounded Faithfulness > Latency`.
+
+## Mandatory Architecture Decision Gate
+- **Skip RAG (< 200k tokens)**: Put the corpus in-prompt with prompt caching unless heterogeneous per-user ACLs, rapid mutation, or high-QPS unit economics require retrieval.
+- **Workflows Before Agents**: Exhaust Prompt Chaining, Routing, Parallelization, and Evaluator-Optimizer workflows before introducing autonomous LLM loops.
+
+## Progressive Reference Loading (Load ONLY What This Task Needs)
+| Task Facet | Load Reference |
+|---|---|
+| Hybrid search, chunking, pre-retrieval ACL & embedding versioning | `skills/ai/references/rag-retrieval-and-versioning.md` |
+| Context compaction safety, bounded loops, ACI & credentials | `skills/ai/references/agents-context-and-guardrails.md` |
+| Golden 20-50 evals, RAGAS/DeepEval, pass@k vs pass^k & Promptfoo | `skills/ai/references/evals-and-ci-gates.md` |
+| Static checks, ai_gate.py traps & L3C-AI-01..06 | `skills/ai/references/static-gates-and-review.md` |
+
+## Deterministic Gate & Independent Review
+- Run `python scripts/ai_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
+- Complete independent `L3C-AI-01..06` review (`Writer != Reviewer`) and disclose runtime eval variance or unverified retrieval parity explicitly.

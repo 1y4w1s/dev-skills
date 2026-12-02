@@ -107,7 +107,7 @@
     },
     {
       "query": "evaluate RAG chunking retrieval and context budget evals",
-      "expected": "planned:ai",
+      "expected": "ai",
       "not_expected": [
         "frontend",
         "ux-design"
@@ -163,7 +163,7 @@
     },
     {
       "query": "build API endpoint for RAG chunking retrieval and context budget evals",
-      "expected": "planned:ai",
+      "expected": "ai",
       "not_expected": [
         "backend",
         "frontend"
@@ -198,6 +198,14 @@
     {
       "query": "mutation testing Testcontainers contract tests and test_gate.py",
       "expected": "testing",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "pre-retrieval tenant ACL filter blue-green embedding and ai_gate.py",
+      "expected": "ai",
       "not_expected": [
         "frontend",
         "ux-design"

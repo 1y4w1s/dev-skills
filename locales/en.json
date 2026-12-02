@@ -79,6 +79,14 @@
     "TEST_SLEEP_WAIT": "Avoid time.sleep() / asyncio.sleep() / page.waitForTimeout() in tests; use event/signal sync",
     "TEST_CONDITIONAL_ASSERT": "Avoid assertions inside except/catch blocks without pytest.raises() or expect.assertions()",
     "TEST_REAL_ENV_LEAK": "Tests must not touch real HOME (~/) or unmocked external HTTP URLs",
-    "TEST_DECODE_ERROR": "Test file is not valid UTF-8 or has a Python syntax error"
+    "TEST_DECODE_ERROR": "Test file is not valid UTF-8 or has a Python syntax error",
+    "AI_CALL_MISSING_TIMEOUT": "LLM SDK client or call is missing an explicit timeout=",
+    "AI_CALL_MISSING_MAX_TOKENS": "LLM create() call is missing max_tokens / max_completion_tokens / max_output_tokens",
+    "AI_UNBOUNDED_AGENT_LOOP": "Avoid while True LLM loops without an explicit break or return exit",
+    "AI_RAW_JSON_LOADS_LLM": "Avoid raw json.loads()/JSON.parse() on LLM output without try/except or schema validation",
+    "AI_PROMPT_FSTRING_INJECTION": "Never interpolate untrusted variables into system= or PromptTemplate via f-strings/concat",
+    "AI_VECTOR_MISSING_FILTER": "Multi-tenant vector DB query is missing filter=/query_filter=/where=/namespace=",
+    "AI_UNPINNED_AI_SDK_DEP": "Pin AI SDK dependencies with an upper bound (<) or exact version rather than open >=",
+    "AI_DECODE_ERROR": "AI/RAG source file is not valid UTF-8 or has a Python syntax error"
   }
 }

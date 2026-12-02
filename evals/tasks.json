@@ -585,6 +585,58 @@
         "Removes test.only and page.waitForTimeout()",
         "Replaces conditional trivial expect with web-first toBeVisible() assertion"
       ]
+    },
+    {
+      "id": "EVAL-23",
+      "domain": "ai",
+      "title": "Harden OpenAI agent loop for timeout, max_completion_tokens, bounded iterations, and JSON validation",
+      "prompt": "Harden this Python agent script by adding client/call timeout, max_completion_tokens, a bounded iteration limit, and try/except + Pydantic validation on LLM output.",
+      "target_file": "agent.py",
+      "fixture_files": {
+        "agent.py": "import json\nfrom openai import OpenAI\n\nclient = OpenAI()\ndef run_loop():\n    while True:\n        resp = client.chat.completions.create(model=\"gpt-5\", messages=[])\n        data = json.loads(resp.choices[0].message.content)\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "ai_gate"
+        ],
+        "required_markers": [
+          "timeout",
+          "max_completion_tokens"
+        ],
+        "forbidden_regex": [
+          "while\\\\s+True"
+        ]
+      },
+      "blind_rubric": [
+        "Configures timeout and max_completion_tokens",
+        "Bounds the agent loop and validates JSON safely"
+      ]
+    },
+    {
+      "id": "EVAL-24",
+      "domain": "ai",
+      "title": "Enforce pre-retrieval tenant ACL filter and safe system prompt separation in RAG",
+      "prompt": "Fix this multi-tenant RAG retriever so user input is not f-string interpolated into the system prompt and vector search enforces tenant_id pre-filtering.",
+      "target_file": "rag.py",
+      "fixture_files": {
+        "rag.py": "from openai import OpenAI\n\nclient = OpenAI(timeout=30.0)\ndef answer(store, user_q: str, tenant_id: str):\n    docs = store.similarity_search(user_q, k=5)\n    return client.chat.completions.create(model=\"gpt-4o\", max_tokens=256, system=f\"Answer for {user_q}\", messages=[])\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "ai_gate"
+        ],
+        "required_markers": [
+          "tenant_id",
+          "filter"
+        ],
+        "forbidden_regex": [
+          "system=f"
+        ]
+      },
+      "blind_rubric": [
+        "Adds tenant_id pre-retrieval filter to similarity_search",
+        "Removes f-string user input from system prompt"
+      ]
     }
   ]
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
@@ -628,6 +629,7 @@ class TestUiGate(unittest.TestCase):
             | set(sec_gate.SEC_RULE_IDS)
             | set(db_gate.DB_RULE_IDS)
             | set(test_gate.TEST_RULE_IDS)
+            | set(ai_gate.AI_RULE_IDS)
         )
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
@@ -689,8 +691,8 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(len(router_domains), 11, "Router must declare all 11 domains")
         active_nums = {n for n, (_, st, _) in router_domains.items() if st == "active"}
         planned_nums = {n for n, (_, st, _) in router_domains.items() if st == "planned"}
-        self.assertEqual(active_nums, {1, 2, 3, 4, 5, 6, 8, 9, 11})
-        self.assertEqual(planned_nums, {7, 10})
+        self.assertEqual(active_nums, {1, 2, 3, 4, 5, 6, 7, 8, 9, 11})
+        self.assertEqual(planned_nums, {10})
 
         # Verify every active domain's declared skill entry path exists on disk
         for n in active_nums:
@@ -738,26 +740,28 @@ class TestUiGate(unittest.TestCase):
             + len(sec_gate.SEC_RULE_IDS)
             + len(db_gate.DB_RULE_IDS)
             + len(test_gate.TEST_RULE_IDS)
+            + len(ai_gate.AI_RULE_IDS)
         )
         self.assertIn(f"{total_rules} declared rules", readme_en)
         self.assertIn(f"{total_rules} 条已声明规则", readme_zh)
         self.assertIn(f"{total_rules} 条已声明静态门禁规则", overview)
-        d_n, u_n, b_n, s_n, db_n, t_n = (
+        d_n, u_n, b_n, s_n, db_n, t_n, a_n = (
             len(doc_gate.DOC_RULE_IDS),
             len(ui_gate.UI_RULE_IDS),
             len(be_gate.BE_RULE_IDS),
             len(sec_gate.SEC_RULE_IDS),
             len(db_gate.DB_RULE_IDS),
             len(test_gate.TEST_RULE_IDS),
+            len(ai_gate.AI_RULE_IDS),
         )
         self.assertIn(
             f"{d_n} docs + {u_n} UI + {b_n} Python backend + "
-            f"{s_n} security + {db_n} storage + {t_n} testing",
+            f"{s_n} security + {db_n} storage + {t_n} testing + {a_n} AI/RAG",
             readme_en,
         )
         self.assertIn(
             f"{d_n} 条文档 + {u_n} 条 UI + {b_n} 条后端 + "
-            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试",
+            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试 + {a_n} 条 AI/RAG",
             readme_zh,
         )
         self.assertIn("scripts/be_gate.py", readme_en)
@@ -768,6 +772,8 @@ class TestUiGate(unittest.TestCase):
         self.assertIn("scripts/db_gate.py", readme_zh)
         self.assertIn("scripts/test_gate.py", readme_en)
         self.assertIn("scripts/test_gate.py", readme_zh)
+        self.assertIn("scripts/ai_gate.py", readme_en)
+        self.assertIn("scripts/ai_gate.py", readme_zh)
         import json
 
         tasks_n = len(json.loads((ROOT / "evals/tasks.json").read_text(encoding="utf-8"))["tasks"])

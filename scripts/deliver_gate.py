@@ -10,6 +10,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
@@ -227,6 +228,24 @@ def run_deliver_gate(
         failures.append(
             f"test_gate: {len(test_rep.findings)} finding(s), {len(test_rep.unknowns)} unknown(s)"
             f"{_fmt_sample(test_rep.findings)}"
+        )
+
+    checked.append("ai_gate")
+    ai_rep = ai_gate.check_path_report(
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
+    )
+    total_scanned += ai_rep.scanned_files
+    no_ai = len(ai_rep.unknowns) == 1 and ai_rep.unknowns[0].code == "AI_NO_SCANNED_FILES"
+    if ai_rep.status == "ERROR":
+        failures.append("ai_gate: ERROR")
+    elif not no_ai and (ai_rep.findings or (strict_unknown and ai_rep.unknowns)):
+        failures.append(
+            f"ai_gate: {len(ai_rep.findings)} finding(s), {len(ai_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(ai_rep.findings)}"
         )
 
     if prd is None and arch is None:
