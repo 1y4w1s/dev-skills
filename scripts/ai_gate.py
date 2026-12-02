@@ -11,6 +11,8 @@ from typing import Any
 
 import gate_common
 
+NL = chr(10)
+
 AI_RULE_IDS = (
     "AI_CALL_MISSING_TIMEOUT",
     "AI_CALL_MISSING_MAX_TOKENS",
@@ -132,7 +134,7 @@ def _is_empty_filter(val: ast.AST | None) -> bool:
 def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
     try:
-        tree = ast.parse(raw, filename=rel_str)
+        tree = gate_common.parse_python_ast(raw, filename=rel_str)
     except SyntaxError as exc:
         return [
             Finding(
@@ -156,9 +158,19 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
                 for tgt in node.targets:
                     if isinstance(tgt, ast.Name):
                         timeout_clients.add(tgt.id)
+
+    def _handles_json_err(h: ast.ExceptHandler) -> bool:
+        if h.type is None:
+            return True
+        txt = ast.unparse(h.type)
+        return any(
+            k in txt
+            for k in ("Exception", "BaseException", "ValueError", "JSONDecodeError", "TypeError")
+        )
+
     try_lines: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Try):
+        if isinstance(node, ast.Try) and any(_handles_json_err(h) for h in node.handlers):
             for b in node.body:
                 for sub in ast.walk(b):
                     if hasattr(sub, "lineno"):
@@ -226,6 +238,33 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
                             "dynamic system= prompt",
                         )
                     )
+                msg_val = _kw_val(node, {"messages"})
+                if isinstance(msg_val, ast.List):
+                    for elt in msg_val.elts:
+                        if isinstance(elt, ast.Dict):
+                            kv = {
+                                ast.unparse(k).strip(chr(34) + chr(39)): v
+                                for k, v in zip(elt.keys, elt.values, strict=False)
+                                if k is not None
+                            }
+                            role_v = kv.get("role")
+                            cont_v = kv.get("content")
+                            if (
+                                isinstance(role_v, ast.Constant)
+                                and role_v.value == "system"
+                                and cont_v is not None
+                                and _is_dynamic_prompt(cont_v)
+                            ):
+                                findings.append(
+                                    Finding(
+                                        "AI_PROMPT_FSTRING_INJECTION",
+                                        "error",
+                                        rel_str,
+                                        node.lineno,
+                                        msgs["AI_PROMPT_FSTRING_INJECTION"],
+                                        "dynamic system role message",
+                                    )
+                                )
             if (
                 cname.endswith(("PromptTemplate.from_template", "ChatPromptTemplate.from_messages"))
                 and node.args
@@ -257,19 +296,18 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
             if cname.endswith(
                 (".similarity_search", ".query_points", "collection.query", "index.query")
             ):
-                if "single_tenant" not in raw and "public_corpus" not in raw:
-                    fval = _kw_val(node, {"filter", "query_filter", "where", "namespace"})
-                    if _is_empty_filter(fval):
-                        findings.append(
-                            Finding(
-                                "AI_VECTOR_MISSING_FILTER",
-                                "error",
-                                rel_str,
-                                node.lineno,
-                                msgs["AI_VECTOR_MISSING_FILTER"],
-                                cname,
-                            )
+                fval = _kw_val(node, {"filter", "query_filter", "where", "namespace"})
+                if _is_empty_filter(fval):
+                    findings.append(
+                        Finding(
+                            "AI_VECTOR_MISSING_FILTER",
+                            "error",
+                            rel_str,
+                            node.lineno,
+                            msgs["AI_VECTOR_MISSING_FILTER"],
+                            cname,
                         )
+                    )
     return findings
 
 
@@ -278,34 +316,34 @@ def _scan_js(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     findings: list[Finding] = []
     if not LLM_HINT_RE.search(raw):
         return findings
-    for idx, line in enumerate(raw.splitlines(), 1):
-        if re.search(r"\b(?:completions|messages)\.create\s*\(", line) and not re.search(
-            r"max_tokens|max_completion_tokens|max_output_tokens", raw
-        ):
-            findings.append(
-                Finding(
-                    "AI_CALL_MISSING_MAX_TOKENS",
-                    "error",
-                    rel_str,
-                    idx,
-                    msgs["AI_CALL_MISSING_MAX_TOKENS"],
-                    "JS/TS LLM create() missing max tokens",
+    lines = raw.splitlines()
+    for idx, line in enumerate(lines, 1):
+        if re.search(r"\b(?:completions|messages)\.create\s*\(", line):
+            win = NL.join(lines[idx - 1 : min(len(lines), idx + 8)])
+            if not re.search(r"max_tokens|max_completion_tokens|max_output_tokens", win):
+                findings.append(
+                    Finding(
+                        "AI_CALL_MISSING_MAX_TOKENS",
+                        "error",
+                        rel_str,
+                        idx,
+                        msgs["AI_CALL_MISSING_MAX_TOKENS"],
+                        "JS/TS LLM create() missing max tokens",
+                    )
                 )
-            )
-        if (
-            re.search(r"\bJSON\.parse\s*\([^)]*(?:choices|content|completion|llm)", line, re.I)
-            and "try" not in raw
-        ):
-            findings.append(
-                Finding(
-                    "AI_RAW_JSON_LOADS_LLM",
-                    "error",
-                    rel_str,
-                    idx,
-                    msgs["AI_RAW_JSON_LOADS_LLM"],
-                    "JSON.parse on LLM output",
+        if re.search(r"\bJSON\.parse\s*\([^)]*(?:choices|content|completion|llm)", line, re.I):
+            pre_win = NL.join(lines[max(0, idx - 6) : idx])
+            if not re.search(r"\btry\s*\{", pre_win):
+                findings.append(
+                    Finding(
+                        "AI_RAW_JSON_LOADS_LLM",
+                        "error",
+                        rel_str,
+                        idx,
+                        msgs["AI_RAW_JSON_LOADS_LLM"],
+                        "JSON.parse on LLM output",
+                    )
                 )
-            )
     return findings
 
 
@@ -474,7 +512,7 @@ def run_self_test(lang: str = "zh-CN") -> int:
             + "\n"
             + "client = OpenAI(timeout=30.0)"
             + "\n"
-            + 'client.chat.completions.create('
+            + "client.chat.completions.create("
             + 'model="gpt-5", messages=[], max_completion_tokens=512)'
             + "\n",
             encoding="utf-8",

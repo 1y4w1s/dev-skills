@@ -21,7 +21,7 @@ class TestAiGate(unittest.TestCase):
                 "def run(store, user_q: str):",
                 "    docs = store.similarity_search(user_q, k=5)",
                 "    while True:",
-                '        resp = client.chat.completions.create('
+                "        resp = client.chat.completions.create("
                 'model="gpt-5", system=f"Hi {user_q}", messages=[])',
                 "        _ = json.loads(resp.choices[0].message.content)",
             ]
@@ -50,7 +50,7 @@ class TestAiGate(unittest.TestCase):
                 "client = OpenAI(timeout=30.0)",
                 "def run(store, q: str, tid: str):",
                 '    _ = store.similarity_search(q, filter={"tenant_id": tid})',
-                '    resp = client.chat.completions.create('
+                "    resp = client.chat.completions.create("
                 'model="o3", max_completion_tokens=256, messages=[])',
                 "    try:",
                 "        return json.loads(resp.choices[0].message.content)",
@@ -63,6 +63,86 @@ class TestAiGate(unittest.TestCase):
             p.write_text(good_py, encoding="utf-8")
             self.assertEqual(ai_gate.check_path_report(p, lang="zh-CN").status, "PASS")
         self.assertEqual(ai_gate.main(["self-test"]), 0)
+
+    def test_adversarial_bypasses_and_system_role_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            py = base / "evade.py"
+            py.write_text(
+                chr(10).join(
+                    [
+                        "import json",
+                        "from openai import OpenAI",
+                        "# single_tenant",
+                        "client = OpenAI(timeout=10.0)",
+                        "def run(store, user_q: str):",
+                        "    _ = store.similarity_search(user_q)",
+                        "    resp = client.chat.completions.create(",
+                        "        model=" + chr(34) + "gpt-5" + chr(34) + ",",
+                        "        max_completion_tokens=128,",
+                        "        messages=[{"
+                        + chr(34)
+                        + "role"
+                        + chr(34)
+                        + ": "
+                        + chr(34)
+                        + "system"
+                        + chr(34)
+                        + ", "
+                        + chr(34)
+                        + "content"
+                        + chr(34)
+                        + ": f"
+                        + chr(34)
+                        + "{user_q}"
+                        + chr(34)
+                        + "}],",
+                        "    )",
+                        "    try:",
+                        "        return json.loads(resp.choices[0].message.content)",
+                        "    finally:",
+                        "        pass",
+                    ]
+                )
+                + chr(10),
+                encoding="utf-8",
+            )
+            rep_py = ai_gate.check_path_report(py, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in rep_py.findings},
+                {
+                    "AI_VECTOR_MISSING_FILTER",
+                    "AI_PROMPT_FSTRING_INJECTION",
+                    "AI_RAW_JSON_LOADS_LLM",
+                },
+            )
+            js = base / "evade.ts"
+            js.write_text(
+                chr(10).join(
+                    [
+                        "import OpenAI from " + chr(34) + "openai" + chr(34) + ";",
+                        "const retry = 1;",
+                        "await client.chat.completions.create({ model: "
+                        + chr(34)
+                        + "gpt-5"
+                        + chr(34)
+                        + ", max_tokens: 100 });",
+                        "await client.chat.completions.create({ model: "
+                        + chr(34)
+                        + "gpt-5"
+                        + chr(34)
+                        + " });",
+                        "const out = JSON.parse(llm_resp);",
+                    ]
+                )
+                + chr(10),
+                encoding="utf-8",
+            )
+            rep_js = ai_gate.check_path_report(js, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in rep_js.findings},
+                {"AI_CALL_MISSING_MAX_TOKENS", "AI_RAW_JSON_LOADS_LLM"},
+            )
 
 
 if __name__ == "__main__":

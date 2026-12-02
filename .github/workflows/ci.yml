@@ -41,6 +41,11 @@ jobs:
         run: |
           python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown --no-suppress
           python scripts/be_gate.py check scripts --lang en --strict-unknown --no-suppress
+      - name: Dogfood testing, AI, and release gates (en)
+        run: |
+          python scripts/test_gate.py check tests --lang en --strict-unknown --no-suppress
+          python scripts/ai_gate.py check . --exclude tests --lang en --strict-unknown --no-suppress
+          python scripts/rel_gate.py check . --exclude tests --exclude evals --lang en --strict-unknown --no-suppress
       - name: Dogfood security gate (zh-CN & en)
         run: |
           python scripts/sec_gate.py check . --exclude tests --lang zh-CN --strict-unknown --no-suppress
@@ -52,6 +57,10 @@ jobs:
           python scripts/be_gate.py self-test
           python scripts/sec_gate.py self-test
           python scripts/handoff_gate.py self-test
+          python scripts/db_gate.py self-test
+          python scripts/test_gate.py self-test
+          python scripts/ai_gate.py self-test
+          python scripts/rel_gate.py self-test
       - name: Validate eval suite and native linter aggregator
         run: |
           python evals/run_eval.py validate
@@ -62,6 +71,7 @@ jobs:
           python -c "import subprocess, sys; p = subprocess.run([sys.executable, 'scripts/deliver_gate.py', 'check', '.']); assert p.returncode == 1, p.returncode"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'docs').mkdir(); (d / 'docs' / 'INDEX.md').write_text('# Index\n- [PRD](prd.md)\n', encoding='utf-8'); (d / 'docs' / 'prd.md').write_text('# PRD\nThin\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/doc_gate.py', 'check', str(d), '--profile', 'prd'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1 and 'DOC_PROFILE_MISSING' in (p.stdout + p.stderr), (p.returncode, p.stdout, p.stderr)"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); wf = d / '.github' / 'workflows'; wf.mkdir(parents=True); (wf / 'bad.yml').write_text('on: [push]\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n', encoding='utf-8'); (d / 'bad.py').write_text('from pickle import loads\nloads(b\"x\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(d), '--lang', 'en', '--strict-unknown'], capture_output=True, text=True, encoding='utf-8', errors='replace'); out = p.stdout + p.stderr; assert p.returncode == 1 and 'SEC_GHA_UNPINNED_ACTION' in out and 'SEC_APP_UNSAFE_DESER_OR_EVAL' in out, (p.returncode, out)"
+          python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'bad.sql').write_text('DROP TABLE u;', encoding='utf-8'); (d / 'test_bad.py').write_text('def test_x():\n    assert True\n', encoding='utf-8'); (d / 'agent.py').write_text('from openai import OpenAI\nOpenAI().chat.completions.create(model=\x22gpt-5\x22, messages=[])\n', encoding='utf-8'); (d / 'Dockerfile').write_text('FROM python:latest\nCMD python app.py\n', encoding='utf-8'); checks = [('db_gate.py', 'DB_DESTRUCTIVE_DDL'), ('test_gate.py', 'TEST_TRIVIAL_ASSERT'), ('ai_gate.py', 'AI_CALL_MISSING_TIMEOUT'), ('rel_gate.py', 'REL_DOCKER_LATEST_OR_UNTAGGED')]; [None for g, r in checks for p in [subprocess.run([sys.executable, f'scripts/{g}', 'check', str(d), '--lang', 'en'], capture_output=True, text=True, encoding='utf-8', errors='replace')] if not (p.returncode == 1 and r in (p.stdout + p.stderr)) and (_ for _ in ()).throw(AssertionError((g, p.returncode, p.stdout, p.stderr)))]"
       - name: Smoke-test eval grader CLI (strict UNKNOWN & exit code)
         run: python evals/run_eval.py smoke
       - name: Verify UI runtime probe explicit SKIPPED when browser absent

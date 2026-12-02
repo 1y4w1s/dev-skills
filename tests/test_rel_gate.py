@@ -10,68 +10,66 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import rel_gate  # noqa: E402
 
-NL = chr(10)
-
 
 class TestRelGate(unittest.TestCase):
     def test_detects_all_eight_release_rules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "Dockerfile").write_text(
-                "FROM python:latest" + NL + "CMD python app.py" + NL,
+                "FROM python:latest" + chr(10) + "CMD python app.py" + chr(10),
                 encoding="utf-8",
             )
             (base / "docker-compose.yml").write_text(
-                "services:" + NL + "  app:" + NL + "    image: nginx:latest" + NL,
+                "services:" + chr(10) + "  app:" + chr(10) + "    image: nginx:latest" + chr(10),
                 encoding="utf-8",
             )
             (base / "deploy.yaml").write_text(
                 "apiVersion: apps/v1"
-                + NL
+                + chr(10)
                 + "kind: Deployment"
-                + NL
+                + chr(10)
                 + "spec:"
-                + NL
+                + chr(10)
                 + "  template:"
-                + NL
+                + chr(10)
                 + "    spec:"
-                + NL
+                + chr(10)
                 + "      containers:"
-                + NL
+                + chr(10)
                 + "        - name: app"
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             wf = base / ".github" / "workflows"
             wf.mkdir(parents=True)
             (wf / "release.yml").write_text(
                 "on:"
-                + NL
+                + chr(10)
                 + "  release:"
-                + NL
+                + chr(10)
                 + "    types: [published]"
-                + NL
+                + chr(10)
                 + "jobs:"
-                + NL
+                + chr(10)
                 + "  rel:"
-                + NL
+                + chr(10)
                 + "    steps:"
-                + NL
+                + chr(10)
                 + "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
-                + NL
+                + chr(10)
                 + "      - run: cosign sign img"
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             (base / "CHANGELOG.md").write_text(
                 "# Changelog"
-                + NL
+                + chr(10)
                 + "## [v1.0.0] - 2026-12-01"
-                + NL
+                + chr(10)
                 + "### Random"
-                + NL
+                + chr(10)
                 + "- x"
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             (base / "probe.py").write_text(
@@ -80,9 +78,9 @@ class TestRelGate(unittest.TestCase):
                 + "/readyz"
                 + chr(39)
                 + ")"
-                + NL
+                + chr(10)
                 + "def readyz():"
-                + NL
+                + chr(10)
                 + "    return {"
                 + chr(39)
                 + "status"
@@ -92,7 +90,7 @@ class TestRelGate(unittest.TestCase):
                 + "ok"
                 + chr(39)
                 + "}"
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             rep = rel_gate.check_path_report(base, lang="en")
@@ -109,7 +107,7 @@ class TestRelGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "Dockerfile").write_text(
-                NL.join(
+                chr(10).join(
                     [
                         "FROM python:3.12-slim AS builder",
                         "FROM scratch",
@@ -117,11 +115,11 @@ class TestRelGate(unittest.TestCase):
                         "CMD [" + chr(39) + "/app" + chr(39) + "]",
                     ]
                 )
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             (base / "deploy.yaml").write_text(
-                NL.join(
+                chr(10).join(
                     [
                         "kind: Deployment",
                         "spec:",
@@ -134,15 +132,22 @@ class TestRelGate(unittest.TestCase):
                         "              path: /readyz",
                     ]
                 )
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             (base / "CHANGELOG.md").write_text(
-                "# Changelog" + NL + "## [Unreleased]" + NL + "### Added" + NL + "- feat" + NL,
+                "# Changelog"
+                + chr(10)
+                + "## [Unreleased]"
+                + chr(10)
+                + "### Added"
+                + chr(10)
+                + "- feat"
+                + chr(10),
                 encoding="utf-8",
             )
             (base / "probe.py").write_text(
-                NL.join(
+                chr(10).join(
                     [
                         "@app.get(" + chr(39) + "/healthz" + chr(39) + ")",
                         "def healthz():",
@@ -169,12 +174,61 @@ class TestRelGate(unittest.TestCase):
                         + "}",
                     ]
                 )
-                + NL,
+                + chr(10),
                 encoding="utf-8",
             )
             rep = rel_gate.check_path_report(base, lang="zh-CN")
             self.assertEqual(rep.status, "PASS", msg=rep)
         self.assertEqual(rel_gate.main(["self-test"]), 0)
+
+    def test_multicontainer_k8s_and_per_step_gha_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "multi.yaml").write_text(
+                chr(10).join(
+                    [
+                        "kind: Deployment",
+                        "spec:",
+                        "  template:",
+                        "    spec:",
+                        "      containers:",
+                        "        - name: sidecar",
+                        "          readinessProbe:",
+                        "            httpGet:",
+                        "              path: /readyz",
+                        "        - name: app",
+                        "          image: myorg/app:1.0.0",
+                    ]
+                )
+                + chr(10),
+                encoding="utf-8",
+            )
+            wf = base / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "rel.yml").write_text(
+                chr(10).join(
+                    [
+                        "on:",
+                        "  tags: [" + chr(34) + "*" + chr(34) + "]",
+                        "jobs:",
+                        "  a:",
+                        "    steps:",
+                        "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+                        "        with:",
+                        "          fetch-depth: 0",
+                        "  b:",
+                        "    steps:",
+                        "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
+                    ]
+                )
+                + chr(10),
+                encoding="utf-8",
+            )
+            rep = rel_gate.check_path_report(base, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in rep.findings},
+                {"REL_K8S_MISSING_READINESS", "REL_GHA_SHALLOW_OR_MISSING_TOKEN"},
+            )
 
 
 if __name__ == "__main__":

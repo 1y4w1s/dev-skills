@@ -122,6 +122,25 @@ class TestTestGate(unittest.TestCase):
                 {f.rule_id for f in r_js.findings}, {"TEST_SLEEP_WAIT", "TEST_NO_ASSERTION"}
             )
 
+    def test_js_https_url_not_stripped_as_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "api.test.ts"
+            p.write_text(
+                "it("
+                + chr(39)
+                + "hits prod"
+                + chr(39)
+                + ", async () => { expect(await fetch("
+                + chr(34)
+                + "https://api.prod.com/v1"
+                + chr(34)
+                + ")).toBeTruthy(); });"
+                + chr(10),
+                encoding="utf-8",
+            )
+            rep = test_gate.check_path_report(p, lang="en")
+            self.assertEqual([f.rule_id for f in rep.findings], ["TEST_REAL_ENV_LEAK"])
+
 
 if __name__ == "__main__":
     unittest.main()

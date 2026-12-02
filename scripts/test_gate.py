@@ -116,7 +116,7 @@ def _is_assertion_call(name: str) -> bool:
 def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
     try:
-        tree = ast.parse(raw, filename=rel_str)
+        tree = gate_common.parse_python_ast(raw, filename=rel_str)
     except SyntaxError as exc:
         return [
             Finding(
@@ -340,8 +340,42 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
 
 
 def _strip_js_comments(text: str) -> str:
-    out = re.sub(r"/\*[\s\S]*?\*/", lambda m: "\n" * m.group(0).count("\n"), text)
-    return re.sub(r"//[^\n]*", "", out)
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = ""
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == chr(92) and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = ""
+            i += 1
+            continue
+        if ch in (chr(39), chr(34), chr(96)):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != chr(10):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
+                if text[i] == chr(10):
+                    out.append(chr(10))
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
@@ -439,6 +473,36 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     "JS/TS test block has no expect/assert",
                 )
             )
+    if not re.search(r"\b(?:vi\.mock|jest\.mock|nock|msw|page\.route)\b", raw):
+        for idx, line in enumerate(raw.splitlines(), 1):
+            m_u = re.search(
+                r"\bfetch\s*\(\s*["
+                + chr(39)
+                + chr(34)
+                + r"`](https?://[^"
+                + chr(39)
+                + chr(34)
+                + r"`\s]+)["
+                + chr(39)
+                + chr(34)
+                + r"`]",
+                line,
+            )
+            if m_u and not re.match(
+                r"^https?://(?:localhost|127\.0\.0\.1|\[::1\]|example\.(?:com|org))\b",
+                m_u.group(1),
+                re.I,
+            ):
+                findings.append(
+                    Finding(
+                        "TEST_REAL_ENV_LEAK",
+                        "error",
+                        rel_str,
+                        idx,
+                        msgs["TEST_REAL_ENV_LEAK"],
+                        m_u.group(1)[:60],
+                    )
+                )
     return findings
 
 

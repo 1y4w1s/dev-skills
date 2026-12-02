@@ -221,18 +221,37 @@ def _scan_k8s(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
         m_kind = re.search(
             r"^\s*kind\s*:\s*(Deployment|StatefulSet|DaemonSet|Rollout)\b", doc, re.M
         )
-        if m_kind and "containers:" in doc and "readinessProbe:" not in doc:
-            kind_ln = start_ln + doc[: m_kind.start()].count(NL)
-            findings.append(
-                Finding(
-                    "REL_K8S_MISSING_READINESS",
-                    "error",
-                    rel_str,
-                    kind_ln,
-                    msgs["REL_K8S_MISSING_READINESS"],
-                    m_kind.group(1),
+        if m_kind and "containers:" in doc:
+            c_idx = doc.find("containers:")
+            c_part = doc[c_idx:]
+            blocks = re.split(r"(?m)^\s*-\s+name\s*:", c_part)[1:]
+            if blocks:
+                for b_idx, blk in enumerate(blocks):
+                    if "readinessProbe:" not in blk:
+                        kind_ln = start_ln + doc[: m_kind.start()].count(NL)
+                        findings.append(
+                            Finding(
+                                "REL_K8S_MISSING_READINESS",
+                                "error",
+                                rel_str,
+                                kind_ln,
+                                msgs["REL_K8S_MISSING_READINESS"],
+                                f"{m_kind.group(1)} container#{b_idx + 1}",
+                            )
+                        )
+                        break
+            elif "readinessProbe:" not in doc:
+                kind_ln = start_ln + doc[: m_kind.start()].count(NL)
+                findings.append(
+                    Finding(
+                        "REL_K8S_MISSING_READINESS",
+                        "error",
+                        rel_str,
+                        kind_ln,
+                        msgs["REL_K8S_MISSING_READINESS"],
+                        m_kind.group(1),
+                    )
                 )
-            )
     return findings
 
 
@@ -247,10 +266,12 @@ def _scan_gha(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     )
     if not is_release_wf:
         return findings
-    if re.search(r"uses:\s*actions/checkout@", raw):
-        if not re.search(r"fetch-depth\s*:\s*['\x22]?0['\x22]?", raw):
-            m = re.search(r"uses:\s*actions/checkout@", raw)
-            ln = 1 + raw[: m.start()].count(NL) if m else 1
+    for m_co in re.finditer(r"uses:\s*actions/checkout@[^\n]+", raw):
+        tail = raw[m_co.end() :]
+        m_next = re.search(r"(?m)^\s*-\s+(?:uses|run|name)\s*:", tail)
+        step_blk = tail[: m_next.start()] if m_next else tail
+        if not re.search(r"fetch-depth\s*:\s*[\x27\x22]?0[\x27\x22]?", step_blk):
+            ln = 1 + raw[: m_co.start()].count(NL)
             findings.append(
                 Finding(
                     "REL_GHA_SHALLOW_OR_MISSING_TOKEN",
@@ -262,7 +283,9 @@ def _scan_gha(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
                 )
             )
     m_pub = re.search(r"(?:cosign\s+sign|gh\s+release\s+create)", raw)
-    if m_pub and "id-token: write" not in raw and "contents: write" not in raw:
+    if m_pub and not re.search(
+        r"permissions\s*:[\s\S]{0,200}?(?:id-token|contents)\s*:\s*write", raw
+    ):
         ln = 1 + raw[: m_pub.start()].count(NL)
         findings.append(
             Finding(
@@ -337,7 +360,7 @@ def _is_ready_decorator(dec: ast.AST) -> bool:
 
 def _scan_py(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     try:
-        tree = ast.parse(raw, filename=rel_str)
+        tree = gate_common.parse_python_ast(raw, filename=rel_str)
     except SyntaxError as exc:
         return [
             Finding(
