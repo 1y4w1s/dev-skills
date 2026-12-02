@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None  # type: ignore[assignment]
 
 SEC_RULE_IDS = (
     "SEC_GHA_UNPINNED_ACTION",
@@ -1799,17 +1803,24 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
         )
 
     if p.name.lower() == "pyproject.toml":
-        try:
-            tdata = tomllib.loads(text)
-            raw_t = json.dumps(tdata)
-            if "extra-index-url" in raw_t or "http://" in raw_t:
-                add(
-                    "SEC_SUP_PY_INDEX_OR_PTH",
-                    1,
-                    "Unsafe extra-index-url or http:// index in pyproject.toml",
-                )
-        except tomllib.TOMLDecodeError:
-            pass
+        if tomllib is not None:
+            try:
+                tdata = tomllib.loads(text)
+                raw_t = json.dumps(tdata)
+                if "extra-index-url" in raw_t or "http://" in raw_t:
+                    add(
+                        "SEC_SUP_PY_INDEX_OR_PTH",
+                        1,
+                        "Unsafe extra-index-url or http:// index in pyproject.toml",
+                    )
+            except tomllib.TOMLDecodeError:
+                pass
+        elif "extra-index-url" in text or "http://" in text:
+            add(
+                "SEC_SUP_PY_INDEX_OR_PTH",
+                1,
+                "Unsafe extra-index-url or http:// index in pyproject.toml",
+            )
     for idx, line in enumerate(text.splitlines(), start=1):
         if p.name.lower() == "dockerfile" and re.match(
             r"^\s*FROM\s+([^:\s]+(?::latest)?)(?:\s|$)", line, re.IGNORECASE

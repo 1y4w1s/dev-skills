@@ -29,17 +29,17 @@ Bypass for read-only lookups or isolated new files; run **before** domain skills
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
-| 1 | Product & PRD (`prd`) | `active` | new project, `grill-me` / requirement interview, feature scope, Non-Goals, RBAC policy, `CAP-xx`, `PRD-xx` behavior matrix | `skills/prd/SKILL.md` |
-| 2 | UI / UX Design (`ux`) | `active` | Surface Mode, visual hierarchy, OKLCH/contrast, CJK typography, real visual assets, anti-AI-slop | `skills/ux-design/SKILL.md` |
-| 3 | System Architecture (`arch`) | `active` | tech-stack ADR, NFR/SLO baseline, C4 boundaries, single-writer ownership, `BND-xx`, migrations, DR/rollback | `skills/arch/SKILL.md` |
-| 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.jsx`/`.vue`/`.spec.ts`/`.test.ts`, 6-state flows, motion, Playwright E2E, frontend XSS/CSP/CSRF, LCP/CLS/INP, i18n/RTL, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
-| 5 | Backend & Concurrency (`backend`) | `active` | APIs, RFC 9457, BOPLA/BOLA, locks, idempotency, webhooks, queues, retries, SSRF, `be_gate.py` | `skills/backend/SKILL.md` |
-| 6 | Database & Storage (`storage`) | `active` | SQL, Postgres, SQLite, schema, indexes, connection pool, PITR, migrations, `db_gate.py` | `skills/storage/SKILL.md` |
+| 1 | Product & PRD (`prd`) | `active` | new project, `grill-me`, scope, Non-Goals, RBAC, `CAP-xx`, `PRD-xx` | `skills/prd/SKILL.md` |
+| 2 | UI / UX Design (`ux`) | `active` | Surface Mode, hierarchy, OKLCH/contrast, CJK typography, anti-AI-slop | `skills/ux-design/SKILL.md` |
+| 3 | System Architecture (`arch`) | `active` | ADR, NFR/SLO, C4 boundaries, single-writer, `BND-xx`, DR/rollback | `skills/arch/SKILL.md` |
+| 4 | Frontend / Desktop (`frontend`) | `active` | `.html`/`.css`/`.tsx`/`.vue`/`.spec.ts`, 6-state, motion, Playwright, XSS/CSP, `ui_gate.py`, `ui_runtime_probe.py` | `skills/frontend/SKILL.md` |
+| 5 | Backend & Concurrency (`backend`) | `active` | APIs, RFC 9457, BOPLA/BOLA, locks, idempotency, webhooks, queues, SSRF, `be_gate.py` | `skills/backend/SKILL.md` |
+| 6 | Database & Storage (`storage`) | `active` | SQL, Postgres, SQLite, schema, indexes, pool, PITR, migrations, `db_gate.py` | `skills/storage/SKILL.md` |
 | 7 | AI / RAG Engineering (`ai`) | `active` | chunking, retrieval, context budget, tool-call guardrails, evals, `ai_gate.py` | `skills/ai/SKILL.md` |
-| 8 | Security & AppSec (`security`) | `active` | security, AppSec, OWASP, crypto, key, rotation, JWT, HMAC, CORS, SSRF, path traversal, deserialization, GitHub Actions, SHA pin, supply chain, MCP, prompt injection, `sec_gate.py` | `skills/security/SKILL.md` |
-| 9 | QA & Testing (`testing`) | `active` | unit/integration tests, fault injection, regression gates, mutation testing, Testcontainers, contract tests, `test_gate.py` | `skills/testing/SKILL.md` |
+| 8 | Security & AppSec (`security`) | `active` | security, AppSec, OWASP, crypto, key, rotation, JWT, HMAC, CORS, SSRF, traversal, GHA SHA pin, supply chain, MCP, `sec_gate.py` | `skills/security/SKILL.md` |
+| 9 | QA & Testing (`testing`) | `active` | unit/integration tests, fault injection, regression gates, mutation, Testcontainers, contract, `test_gate.py` | `skills/testing/SKILL.md` |
 | 10 | DevOps & Release (`release`) | `active` | CI/CD, SemVer, CHANGELOG, SLSA, Sigstore, canary, Argo Rollouts, readinessProbe, rollback, `rel_gate.py` | `skills/release/SKILL.md` |
-| 11 | Docs & Knowledge Ops (`docs`) | `active` | `docs/**`, `README`, `SKILL.md`, doc drift, failure ledger, `doc_gate.py` | See `docs-*` Sub-Routing below |
+| 11 | Docs & Knowledge Ops (`docs`) | `active` | `docs/**`, `README`, `SKILL.md`, doc drift, failure ledger, `doc_gate.py` | See `docs-*` below |
 
 ## `docs-*` Sub-Routing (Pick Exactly One Entry)
 | Need | Skill Entry |

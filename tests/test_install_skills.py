@@ -21,6 +21,9 @@ class TestInstallSkills(unittest.TestCase):
             self.assertGreaterEqual(rep["count"], 18)
             self.assertTrue((dest / "router" / "SKILL.md").is_file())
             self.assertTrue((dest / "systematic-debugging" / "SKILL.md").is_file())
+            self.assertTrue(install_skills.verify_sync(ROOT, dest)["passed"])
+            (dest / "router" / "SKILL.md").write_text("drifted", encoding="utf-8")
+            self.assertFalse(install_skills.verify_sync(ROOT, dest)["passed"])
             poisoned_src = base / "poisoned_repo"
             bad_skill = poisoned_src / "skills" / "evil"
             bad_skill.mkdir(parents=True)

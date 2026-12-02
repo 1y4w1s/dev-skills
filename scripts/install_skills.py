@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shutil
 import sys
 from pathlib import Path
@@ -72,6 +73,41 @@ def sync_skills(
     }
 
 
+def _tree_hashes(root_dir: Path) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    if not root_dir.is_dir():
+        return hashes
+    for fp in sorted(root_dir.rglob("*")):
+        if not fp.is_file():
+            continue
+        if "__pycache__" in fp.parts or fp.suffix == ".pyc":
+            continue
+        rel = fp.relative_to(root_dir).as_posix()
+        hashes[rel] = hashlib.sha256(fp.read_bytes()).hexdigest()
+    return hashes
+
+
+def verify_sync(source_root: Path, dest_dir: Path) -> dict[str, Any]:
+    skills_dir = source_root / "skills"
+    src_skills = {
+        p.name: _tree_hashes(p)
+        for p in skills_dir.iterdir()
+        if p.is_dir() and (p / "SKILL.md").is_file()
+    }
+    drifted: list[str] = []
+    for name, src_map in sorted(src_skills.items()):
+        dst_map = _tree_hashes(dest_dir / name)
+        if dst_map != src_map:
+            drifted.append(name)
+    return {
+        "status": "PASS" if not drifted else "DRIFTED",
+        "passed": len(drifted) == 0,
+        "dest": str(dest_dir),
+        "checked": len(src_skills),
+        "drifted": drifted,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="install_skills",
@@ -82,12 +118,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source", type=Path, default=SCRIPTS_DIR.parent)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--skip-audit", action="store_true")
+    p.add_argument("--check", action="store_true")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     dest = args.dest if args.dest is not None else resolve_host_dest(args.host)
+    if args.check:
+        chk = verify_sync(args.source, dest)
+        if not chk["passed"]:
+            print(f"[FAIL] DRIFTED ({len(chk['drifted'])}): {', '.join(chk['drifted'])}")
+            return 1
+        print(f"[PASS] synced ({chk['checked']} skill(s)) -> {chk['dest']}")
+        return 0
     rep = sync_skills(args.source, dest, dry_run=args.dry_run, skip_audit=args.skip_audit)
     if not rep["passed"]:
         print(f"[FAIL] {rep['status']} ({rep.get('findings', 0)} finding(s))")

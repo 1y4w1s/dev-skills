@@ -512,59 +512,71 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_null.status, "FAIL")
             self.assertEqual(len(rep_null.findings), 9)
 
-
-
     def test_wave2b_be_gate_hardening(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            up = root / 'UPPER.PY'
+            up = root / "UPPER.PY"
             up.write_text(
-                'import os' + chr(10) + 'os.system(' + repr('ls') + ')',
-                encoding='utf-8',
+                "import os" + chr(10) + "os.system(" + repr("ls") + ")",
+                encoding="utf-8",
             )
-            self.assertEqual(be_gate.check_path_report(up, lang='en').status, 'FAIL')
-            py_cases = root / 'py_cases.py'
-            py_cases.write_text(chr(10).join([
-                'import builtins, contextlib, os, subprocess, requests',
-                'with contextlib.suppress(Exception):',
-                '    pass',
-                'try:',
-                '    x = 1',
-                'except builtins.Exception:',
-                '    pass',
-                'subprocess.getoutput(' + repr('ls') + ')',
-                'match os.getenv(' + repr('TESTING') + '):',
-                '    case ' + repr('1') + ': pass',
-                'for u in [' + repr('https://a.test') + ']:',
-                '    requests.get(u, timeout=5)',
-            ]), encoding='utf-8')
-            rep_py = be_gate.check_path_report(py_cases, lang='en')
-            self.assertEqual(rep_py.status, 'FAIL')
+            self.assertEqual(be_gate.check_path_report(up, lang="en").status, "FAIL")
+            py_cases = root / "py_cases.py"
+            py_cases.write_text(
+                chr(10).join(
+                    [
+                        "import builtins, contextlib, os, subprocess, requests",
+                        "with contextlib.suppress(Exception):",
+                        "    pass",
+                        "try:",
+                        "    x = 1",
+                        "except builtins.Exception:",
+                        "    pass",
+                        "subprocess.getoutput(" + repr("ls") + ")",
+                        "match os.getenv(" + repr("TESTING") + "):",
+                        "    case " + repr("1") + ": pass",
+                        "for u in [" + repr("https://a.test") + "]:",
+                        "    requests.get(u, timeout=5)",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            rep_py = be_gate.check_path_report(py_cases, lang="en")
+            self.assertEqual(rep_py.status, "FAIL")
             rules = {f.rule_id for f in rep_py.findings}
-            self.assertIn('BE_BARE_OR_SILENT_EXCEPT', rules)
-            self.assertIn('BE_SUBPROCESS_SHELL_TRUE', rules)
-            self.assertIn('BE_PROD_TEST_MODE_BRANCH', rules)
-            self.assertIn('BE_N_PLUS_ONE_LOOP_IO', rules)
-            js_cases = root / 'js_cases.ts'
-            js_cases.write_text(chr(10).join([
-                'const f = fetch;',
-                'f(' + repr('https://a.test') + ');',
-                'axios.get(' + repr('https://a.test') + ');',
-                'got(' + repr('https://a.test') + ');',
-                'undici.request(' + repr('https://a.test') + ');',
-                'child_process.exec(' + repr('ls') + ');',
-                'const sec = process.env.API_SECRET || ' + repr('dev') + ';',
-                'if (process.env.NODE_ENV === ' + repr('test') + ') {}',
-                'Promise.resolve().catch(() => {});',
-            ]), encoding='utf-8')
-            rep_js = be_gate.check_path_report(js_cases, lang='en')
-            self.assertEqual(rep_js.status, 'FAIL')
+            self.assertIn("BE_BARE_OR_SILENT_EXCEPT", rules)
+            self.assertIn("BE_SUBPROCESS_SHELL_TRUE", rules)
+            self.assertIn("BE_PROD_TEST_MODE_BRANCH", rules)
+            self.assertIn("BE_N_PLUS_ONE_LOOP_IO", rules)
+            js_cases = root / "js_cases.ts"
+            js_cases.write_text(
+                chr(10).join(
+                    [
+                        "const f = fetch;",
+                        "f(" + repr("https://a.test") + ");",
+                        "axios.get(" + repr("https://a.test") + ");",
+                        "got(" + repr("https://a.test") + ");",
+                        "undici.request(" + repr("https://a.test") + ");",
+                        "child_process.exec(" + repr("ls") + ");",
+                        "const sec = process.env.API_SECRET || " + repr("dev") + ";",
+                        "if (process.env.NODE_ENV === " + repr("test") + ") {}",
+                        "Promise.resolve().catch(() => {});",
+                        "async function load(ids: string[]) { for (const id of ids) {",
+                        "await db.query(id); } }",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            rep_js = be_gate.check_path_report(js_cases, lang="en")
+            self.assertEqual(rep_js.status, "FAIL")
             js_rules = {f.rule_id for f in rep_js.findings}
-            self.assertIn('BE_HTTP_MISSING_TIMEOUT', js_rules)
-            self.assertIn('BE_SUBPROCESS_SHELL_TRUE', js_rules)
-            self.assertIn('BE_HARDCODED_SECRET_FALLBACK', js_rules)
-            self.assertIn('BE_PROD_TEST_MODE_BRANCH', js_rules)
-            self.assertIn('BE_BARE_OR_SILENT_EXCEPT', js_rules)
+            self.assertIn("BE_HTTP_MISSING_TIMEOUT", js_rules)
+            self.assertIn("BE_SUBPROCESS_SHELL_TRUE", js_rules)
+            self.assertIn("BE_HARDCODED_SECRET_FALLBACK", js_rules)
+            self.assertIn("BE_PROD_TEST_MODE_BRANCH", js_rules)
+            self.assertIn("BE_BARE_OR_SILENT_EXCEPT", js_rules)
+            self.assertIn("BE_N_PLUS_ONE_LOOP_IO", js_rules)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

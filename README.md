@@ -22,7 +22,7 @@ User Request
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  Lower Verification Funnel (deliver_gate.py)
-   ├─ Tier 0: 8 zero-dep Python AST/lexer gates (82 bilingual rules in locales/)
+   ├─ Tier 0: 8 zero-dep Python AST/lexer gates (82 declared rules in locales/: 12 docs + 13 UI + 7 Python backend + 18 security + 8 storage + 8 testing + 8 AI/RAG + 8 release)
    ├─ Tier 1: l3b_runner.py (semgrep, squawk, zizmor, actionlint, hadolint, tsc, golangci-lint, cargo clippy)
    └─ Tier 2: Playwright DOM probe (4 viewports) · SQLite migration replay · /readyz HTTP probe
 ```
@@ -58,7 +58,7 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 python scripts/native_lint.py check .
 ```
 
-### 3. Validate Evals & Tests
+### 3. Validate Evals & Tests (28 held-out tasks)
 
 ```bash
 python evals/run_eval.py validate
@@ -68,7 +68,10 @@ pytest -q
 
 ---
 
-## Coverage Matrix (2 Upper-Funnel + 11 Lifecycle Domains)
+## Coverage Matrix (2 Upper-Funnel + 11 / 11 Active Lifecycle Domains)
+
+- **Active (11)**: **1. Product & PRD** · **2. UI/UX Design** · **3. System Architecture** · **4. Frontend** · **5. Backend** · **6. Database & Storage** · **7. AI/RAG** · **8. Security** · **9. QA & Testing** · **10. DevOps & Release** · **11. Docs & Knowledge Ops**
+- **Planned (0)**: None
 
 | Layer / Domain | Skill Entry | Deterministic Gate / Probe |
 |---|---|---|
@@ -77,13 +80,13 @@ pytest -q
 | **1. Product & PRD** | `skills/prd/` | `doc_gate.py --profile prd` · `handoff_gate.py` |
 | **2. UI / UX Design** | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | **3. System Architecture** | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
-| **4. Frontend** | `skills/frontend/` | `ui_gate.py` (13 rules) · `ui_runtime_probe.py` (4 viewports) |
-| **5. Backend & Concurrency** | `skills/backend/` | `be_gate.py` (7 Python AST rules + JS/TS checks) |
-| **6. Database & Storage** | `skills/storage/` | `db_gate.py` (8 rules) · `l3b_runner.py` (SQLite replay, `squawk`) |
-| **7. AI / RAG Engineering** | `skills/ai/` | `ai_gate.py` (8 rules) |
-| **8. Security & AppSec** | `skills/security/` | `sec_gate.py` (18 rules incl. Skill injection audit) · `zizmor` · `semgrep` |
-| **9. QA & Testing** | `skills/testing/` | `test_gate.py` (8 anti-cheating rules) |
-| **10. DevOps & Release** | `skills/release/` | `rel_gate.py` (8 rules) · `hadolint` · `actionlint` · `/readyz` probe |
-| **11. Docs & Knowledge Ops** | `skills/docs-*` | `doc_gate.py` (12 rules + `docs/failures.md` ledger) |
+| **4. Frontend** | `skills/frontend/` | `scripts/ui_gate.py` (13 rules) · `scripts/ui_runtime_probe.py` (4 viewports) |
+| **5. Backend & Concurrency** | `skills/backend/` | `scripts/be_gate.py` (7 Python AST rules + JS/TS checks) |
+| **6. Database & Storage** | `skills/storage/` | `scripts/db_gate.py` (8 rules) · `scripts/l3b_runner.py` (SQLite replay, `squawk`) |
+| **7. AI / RAG Engineering** | `skills/ai/` | `scripts/ai_gate.py` (8 rules) |
+| **8. Security & AppSec** | `skills/security/` | `scripts/sec_gate.py` (18 rules incl. Skill injection audit) · `zizmor` · `semgrep` |
+| **9. QA & Testing** | `skills/testing/` | `scripts/test_gate.py` (8 anti-cheating rules) |
+| **10. DevOps & Release** | `skills/release/` | `scripts/rel_gate.py` (8 rules) · `hadolint` · `actionlint` · `/readyz` probe |
+| **11. Docs & Knowledge Ops** | `skills/docs-*` | `scripts/doc_gate.py` (12 rules + `docs/failures.md` ledger) |
 
 See [docs/INDEX.md](docs/INDEX.md) for the full architecture, ADRs, and v0.3 roadmap.

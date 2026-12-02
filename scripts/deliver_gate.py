@@ -379,7 +379,14 @@ def _emit_hook_block(hook_event: str, reason: str) -> int:
     return 2
 
 
-HIGH_BLAST_PATH_MARKERS = ("migrations/", "schemas/", "/api/", ".github/workflows/")
+HIGH_BLAST_PATH_MARKERS = (
+    "migrations/",
+    "alembic/",
+    "prisma/",
+    "schemas/",
+    "/api/",
+    ".github/workflows/",
+)
 HIGH_BLAST_FILENAMES = {"pyproject.toml", "package.json", "tsconfig.json"}
 
 

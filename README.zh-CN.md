@@ -22,7 +22,7 @@
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  下漏斗（deliver_gate.py 统一确定性收口）
-   ├─ Tier 0：8 个零依赖 Python AST/词法门禁（locales/ 82 条双语规则）
+   ├─ Tier 0：8 个零依赖 Python AST/词法门禁（locales/ 共 82 条已声明规则：12 条文档 + 13 条 UI + 7 条后端 + 18 条安全 + 8 条存储 + 8 条测试 + 8 条 AI/RAG + 8 条发布）
    ├─ Tier 1：l3b_runner.py（semgrep / squawk / zizmor / actionlint / hadolint / tsc / golangci-lint / cargo clippy）
    └─ Tier 2：Playwright 4 视口真实 DOM 探针 · SQLite 迁移升级回放 · /readyz HTTP 故障注入
 ```
@@ -58,7 +58,7 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 python scripts/native_lint.py check .
 ```
 
-### 3. 运行评测校验与单测
+### 3. 运行评测校验与单测（28 条独立盲测任务）
 
 ```bash
 python evals/run_eval.py validate
@@ -68,7 +68,10 @@ pytest -q
 
 ---
 
-## 能力覆盖矩阵（2 上漏斗 + 11 生命周期域）
+## 能力覆盖矩阵（2 上漏斗 + 11 / 11 已上线生命周期域）
+
+- **已上线（Active · 11）**：**1. 产品/PRD** · **2. UI/UX 设计** · **3. 系统架构** · **4. 前端工程** · **5. 后端与并发** · **6. 数据与存储** · **7. AI/RAG 工程** · **8. 安全防线** · **9. 测试/测开** · **10. DevOps 与发布** · **11. 文档与知识治理**
+- **规划中（Planned · 0）**：无
 
 | 层级 / 领域 | Skill 入口 | 确定性门禁 / 运行时探针 |
 |---|---|---|
@@ -77,13 +80,13 @@ pytest -q
 | **1. 产品与 PRD** | `skills/prd/` | `doc_gate.py --profile prd` · `handoff_gate.py` |
 | **2. UI / UX 设计** | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | **3. 系统架构** | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
-| **4. 前端工程** | `skills/frontend/` | `ui_gate.py`（13 条）· `ui_runtime_probe.py`（4 视口） |
-| **5. 后端与并发** | `skills/backend/` | `be_gate.py`（7 条 Python AST + JS/TS 检查） |
-| **6. 数据库与存储** | `skills/storage/` | `db_gate.py`（8 条）· `l3b_runner.py`（SQLite 迁移回放 / `squawk`） |
-| **7. AI / RAG 工程** | `skills/ai/` | `ai_gate.py`（8 条） |
-| **8. 安全与 AppSec** | `skills/security/` | `sec_gate.py`（18 条含 Skill 注入审计）· `zizmor` · `semgrep` |
-| **9. QA 与测试** | `skills/testing/` | `test_gate.py`（8 条防作弊静态门禁） |
-| **10. DevOps 与发布** | `skills/release/` | `rel_gate.py`（8 条）· `hadolint` · `actionlint` · `/readyz` 探针 |
-| **11. 文档与知识治理** | `skills/docs-*` | `doc_gate.py`（12 条 + `docs/failures.md` 失败台账） |
+| **4. 前端工程** | `skills/frontend/` | `scripts/ui_gate.py`（13 条）· `scripts/ui_runtime_probe.py`（4 视口） |
+| **5. 后端与并发** | `skills/backend/` | `scripts/be_gate.py`（7 条 Python AST + JS/TS 检查） |
+| **6. 数据库与存储** | `skills/storage/` | `scripts/db_gate.py`（8 条）· `scripts/l3b_runner.py`（SQLite 迁移回放 / `squawk`） |
+| **7. AI / RAG 工程** | `skills/ai/` | `scripts/ai_gate.py`（8 条） |
+| **8. 安全与 AppSec** | `skills/security/` | `scripts/sec_gate.py`（18 条含 Skill 注入审计）· `zizmor` · `semgrep` |
+| **9. QA 与测试** | `skills/testing/` | `scripts/test_gate.py`（8 条防作弊静态门禁） |
+| **10. DevOps 与发布** | `skills/release/` | `scripts/rel_gate.py`（8 条）· `hadolint` · `actionlint` · `/readyz` 探针 |
+| **11. 文档与知识治理** | `skills/docs-*` | `scripts/doc_gate.py`（12 条 + `docs/failures.md` 失败台账） |
 
 完整架构设计、ADR 与 v0.3 路线图见 [docs/INDEX.md](docs/INDEX.md)。

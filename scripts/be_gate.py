@@ -1172,6 +1172,37 @@ def _scan_js_ts_file(
                 "silent .catch() handler",
             )
         )
+    js_loop_re = re.compile(r"\b(?:for|while)\s*\([^)]*\)\s*\{")
+    js_io_re = re.compile(
+        r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
+    )
+    for m_lp in js_loop_re.finditer(cleaned):
+        b_start = m_lp.end() - 1
+        depth = 0
+        b_end = b_start
+        while b_end < len(cleaned):
+            ch = cleaned[b_end]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            b_end += 1
+        loop_body = cleaned[b_start : b_end + 1]
+        m_io = js_io_re.search(loop_body)
+        if m_io:
+            line_no = cleaned[: b_start + m_io.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    "BE_N_PLUS_ONE_LOOP_IO",
+                    "error",
+                    rel_str,
+                    line_no,
+                    messages.get("BE_N_PLUS_ONE_LOOP_IO", "N+1 async I/O call inside loop"),
+                    "sequential await I/O inside JS/TS loop",
+                )
+            )
     for m_sh in re.finditer(
         r"(?:\bexecSync|\b(?:child_process|cp)\.exec)\s*\(|\bspawn(?:Sync)?\s*\([^{;]*shell\s*:\s*true",
         cleaned,
