@@ -1370,7 +1370,7 @@ def _is_rust_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
     if parts & {"tests", "test", "benches", "examples", "__tests__"}:
         return True
     name = rel_path.name.lower()
-    return name.endswith("_test.rs") or name == "tests.rs"
+    return name.endswith("_test.rs") or name in {"tests.rs", "build.rs"}
 
 
 def _mask_rust_cfg_test(cleaned: str) -> str:

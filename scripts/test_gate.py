@@ -500,7 +500,9 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                 )
             )
     for m_it in re.finditer(r"\b(?:it|test)\s*\(", raw):
-        pos = raw.find("{", m_it.end())
+        hdr = raw[m_it.end() : m_it.end() + 240]
+        m_cb = re.search(r"=>\s*\{|\bfunction\b[^{]*\{", hdr)
+        pos = (m_it.end() + m_cb.end() - 1) if m_cb else raw.find("{", m_it.end())
         if pos == -1:
             continue
         depth = 0

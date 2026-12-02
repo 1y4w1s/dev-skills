@@ -10,6 +10,7 @@
 - [反面素材库（Anti-Patterns）](anti-patterns/catalog.md) — 流水账、虚构现状、源码照抄等典型错例与正例对照。
 - [门禁失败教训库（Failure Ledger）](failures.md) — 由 `scripts/doc_gate.py record-failure` 自动去重写入的历史失败记录。
 
+- [外部高星开源仓库实测基准（v0.5）](research/external-benchmark-v05.md) — `fsft`（737 文件 1.43s）、`gin`（0 误报）与 `serde_json` 实测。
 - [5 域全局深度审计复盘（v2 `603866f`）](research/audit-global-5domains.md) — 安全、前端/UX、后端/底座、路由/文档与评测/CI 全量 P0/P1 缺陷与代差清单。
 
 ## 规划与架构决策

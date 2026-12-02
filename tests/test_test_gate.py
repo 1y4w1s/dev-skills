@@ -163,5 +163,19 @@ class TestTestGate(unittest.TestCase):
             self.assertEqual(rep.status, "PASS", rep.findings)
 
 
+    def test_playwright_destructured_param_not_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "admin.spec.ts"
+            p.write_text(
+                'import { expect, test } from "@playwright/test";\n'
+                'test("shows heading", async ({ page }) => {\n'
+                '  await page.goto("/admin");\n'
+                '  await expect(page.getByRole("heading")).toBeVisible();\n'
+                '});\n',
+                encoding="utf-8",
+            )
+            rep = test_gate.check_path_report(p, lang="en")
+            self.assertEqual(rep.status, "PASS", rep.findings)
+
 if __name__ == "__main__":
     unittest.main()

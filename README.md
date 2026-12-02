@@ -4,7 +4,9 @@
 
 **沙漏型 Agent Skills 与零依赖 Python 确定性质量门禁**——用“上漏斗反偷懒工作流（`systematic-debugging` / `change-impact`）+ 11 个垂直工程领域树 + `<0.3s` 宿主 Hook 与多层客观验证”取代纯文字 Prompt 祈祷。
 
-> **实测数据**：在 26 道题（52 臂）外部盲测中，加载本仓库将通过率从 **46.2% 提升至 96.2%**（含真实 Playwright DOM 探针 **92.3%**，隐蔽工程陷阱 **0% -> 100%**）；在 9,550 个文件的存量项目上，`deliver_gate.py hook` 单次增量校验耗时 **0.27s–0.29s**。
+> **外部开源实测（[完整报告](docs/research/external-benchmark-v05.md)）**：`fastapi/full-stack-fastapi-template`（737 文件 **1.43s**，`be_gate`/`contract_gate`/`db_gate` 0 误报）、`gin-gonic/gin`（99 个 Go 文件 **0 误报**）、`serde-rs/json`（72 个 Rust 文件 **0.12s** 跳过 `build.rs`/`#[cfg(test)]`）。
+>
+> **内部盲测数据**：在 26 道题（52 臂）外部盲测中，加载本仓库将通过率从 **46.2% 提升至 96.2%**（含真实 Playwright DOM 探针 **92.3%**，隐蔽工程陷阱 **0% -> 100%**）；在 9,550 个文件的存量项目上，`deliver_gate.py hook` 单次增量校验耗时 **0.27s–0.29s**。
 
 ---
 

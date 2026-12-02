@@ -39,7 +39,12 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(report.status, "FAIL")
             self.assertEqual(
                 {f.rule_id for f in report.findings},
-                set(be_gate.BE_RULE_IDS) - {"BE_FOREACH_ASYNC", "BE_GO_UNHANDLED_ERR_OR_GOROUTINE", "BE_RUST_UNWRAP_IN_PROD"},
+                set(be_gate.BE_RULE_IDS)
+                - {
+                    "BE_FOREACH_ASYNC",
+                    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                    "BE_RUST_UNWRAP_IN_PROD",
+                },
             )
 
     def test_variant_recall_matrix(self) -> None:
@@ -647,6 +652,7 @@ class TestBeGate(unittest.TestCase):
                 "package main\nimport \"net/http\"\nfunc TestX() { http.Get(\"https://x\") }\n",
                 encoding="utf-8",
             )
+            (base / "build.rs").write_text("fn main() { Some(1).unwrap(); }\n", encoding="utf-8")
             (base / "main.rs").write_text(
                 "fn run() {\n"
                 "    let v: Option<i32> = Some(1);\n"

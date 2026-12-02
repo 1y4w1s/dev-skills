@@ -4,7 +4,9 @@
 
 **Hourglass-shaped Agent Skills & zero-dependency Python quality gates** — pairing an anti-laziness upper funnel (`systematic-debugging`, `change-impact`) and 11 modular SDLC domains with deterministic AST/runtime verification and `<0.3s` host hooks.
 
-> **Measured Impact**: On a 26-task (52-arm) blind A/B eval, `with_skill` lifted pass rates from **46.2% -> 96.2%** static (**92.3%** with live Playwright DOM checks; subtle traps **0% -> 100%**). On a 9,550-file brownfield repo, `deliver_gate.py hook` runs in **0.27s–0.29s**.
+> **External OSS Benchmarks ([report](docs/research/external-benchmark-v05.md))**: `fastapi/full-stack-fastapi-template` (737 files in **1.43s**, 0 FPs on `be_gate`/`contract_gate`/`db_gate`), `gin-gonic/gin` (99 Go files, **0 FPs**), `serde-rs/json` (72 Rust files in **0.12s**, skips `build.rs`/`#[cfg(test)]`).
+>
+> **Blind A/B Impact**: On a 26-task (52-arm) blind A/B eval, `with_skill` lifted pass rates from **46.2% -> 96.2%** static (**92.3%** with live Playwright DOM checks; subtle traps **0% -> 100%**). On a 9,550-file brownfield repo, `deliver_gate.py hook` runs in **0.27s–0.29s**.
 
 ---
 
