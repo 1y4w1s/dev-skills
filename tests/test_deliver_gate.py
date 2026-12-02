@@ -248,6 +248,35 @@ class TestDeliverGate(unittest.TestCase):
             with patch.object(sys, "stdin", io.StringIO(json.dumps(bad_ev))):
                 self.assertEqual(deliver_gate.main(["hook"]), 2)
 
+    def test_auto_domain_runtime_triggers_migrations_and_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig = root / "migrations"
+            mig.mkdir()
+            (mig / "001.sql").write_text(
+                "CREATE TABLE t (id INTEGER PRIMARY KEY)" + chr(59) + chr(10), encoding="utf-8"
+            )
+            (mig / "002_bad.sql").write_text(
+                "ALTER TABLE nope ADD COLUMN x INT" + chr(59) + chr(10), encoding="utf-8"
+            )
+            rep_mig = deliver_gate.run_deliver_gate(root)
+            self.assertFalse(rep_mig["passed"])
+            self.assertTrue(any("l3b_migration_replay" in f for f in rep_mig["failures"]))
+            (mig / "002_bad.sql").unlink()
+            (root / "app.html").write_text(
+                "<!doctype html><html lang=en><body><main><h1>Hi</h1></main></body></html>"
+                + chr(10),
+                encoding="utf-8",
+            )
+            with patch.object(
+                deliver_gate.ui_runtime_probe,
+                "probe_target",
+                return_value={"status": "PASS", "passed": True},
+            ) as m_probe:
+                rep_html = deliver_gate.run_deliver_gate(root, require_runtime=True)
+            self.assertTrue(rep_html["passed"], rep_html)
+            self.assertEqual(m_probe.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

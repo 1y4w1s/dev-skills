@@ -14,6 +14,7 @@ import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
+import gate_common  # noqa: E402
 import handoff_gate  # noqa: E402
 import l3b_runner  # noqa: E402
 import rel_gate  # noqa: E402
@@ -284,12 +285,26 @@ def run_deliver_gate(
                 f"handoff_gate: {hf.get('status')} ({len(hf.get('findings', []))} finding(s))"
             )
 
+    if (root / "migrations").is_dir():
+        checked.append("l3b_migration_replay")
+        mig_res = l3b_runner.probe_sqlite_migrations(root)
+        if mig_res.status == "FAIL":
+            failures.append(f"l3b_migration_replay: {mig_res.detail}")
+
     if require_runtime:
         checked.append("ui_runtime_probe")
-        if not html_targets:
+        resolved_htmls = list(html_targets or [])
+        if not resolved_htmls:
+            for cand in gate_common.walk_files_pruned(
+                root, {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
+            ):
+                if cand.is_file() and cand.suffix.lower() in {".html", ".htm"}:
+                    if not sec_gate._is_excluded(cand.relative_to(root), excludes):
+                        resolved_htmls.append(cand)
+        if not resolved_htmls:
             failures.append("ui_runtime_probe: --require-runtime specified without --html target")
         else:
-            for html_p in html_targets:
+            for html_p in resolved_htmls:
                 if not html_p.is_file():
                     failures.append(f"ui_runtime_probe({html_p.name}): MISSING_FILE")
                     continue
