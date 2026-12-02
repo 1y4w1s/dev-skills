@@ -1031,5 +1031,23 @@ class TestUiGate(unittest.TestCase):
             self.assertTrue(any(v["width"] == 320 for v in ui_runtime_probe.VIEWPORT_MATRIX))
 
 
+    def test_modal_presentation_and_stop_propagation_exempt(self) -> None:
+        q = chr(34)
+        tsx = (
+            'export function Modal({ onClose }: { onClose: () => void }) {\n'
+            '  return (\n'
+            '    <div role=' + q + 'presentation' + q + ' onClick={() => onClose()}>\n'
+            '      <div role=' + q + 'dialog' + q + ' onClick={(e) => e.stopPropagation()} />\n'
+            '    </div>\n'
+            '  );\n'
+            '}\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / 'Modal.tsx'
+            fp.write_text(tsx, encoding='utf-8')
+            rep = ui_gate.check_path_report(fp, lang='en')
+            hits = [f for f in rep.findings if f.rule_id == 'UI_DIV_CLICK_NO_SEMANTICS']
+            self.assertEqual(hits, [])
+
 if __name__ == "__main__":
     unittest.main()

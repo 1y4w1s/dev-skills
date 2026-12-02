@@ -390,10 +390,38 @@ BOLA_AUTHZ_RE = re.compile(
 )
 
 
+def _collect_middleware_auth_prefixes(tree: ast.AST, aliases: dict[str, str]) -> set[str]:
+    prefixes: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        is_mw = any(
+            isinstance(d, ast.Call)
+            and _resolve_dotted_name(d.func, aliases).endswith((".middleware", ".before_request"))
+            for d in node.decorator_list
+        )
+        if not is_mw or not BOLA_AUTHZ_RE.search(ast.dump(node)):
+            continue
+        for sub in ast.walk(node):
+            if (
+                isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == "startswith"
+                and sub.args
+                and _is_const_str(sub.args[0])
+                and sub.args[0].value.startswith("/")
+            ):
+                pfx = sub.args[0].value.rstrip("/")
+                if pfx and pfx != "/api":
+                    prefixes.add(pfx)
+    return prefixes
+
+
 def _check_py_bola_route(
     fn_node: ast.FunctionDef | ast.AsyncFunctionDef,
     aliases: dict[str, str],
     add: Any,
+    middleware_prefixes: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     route_path: str | None = None
     for dec in fn_node.decorator_list:
@@ -408,6 +436,8 @@ def _check_py_bola_route(
         if BOLA_AUTHZ_RE.search(dname):
             return
     if route_path is None:
+        return
+    if any(route_path == pfx or route_path.startswith(pfx + "/") for pfx in middleware_prefixes):
         return
     for dec in fn_node.decorator_list:
         if BOLA_AUTHZ_RE.search(ast.dump(dec)):
@@ -467,6 +497,7 @@ def _scan_python(
     http_calls: list[tuple[int, str, dict[str, ast.AST], ast.AST | None, bool, bool]] = []
     tainted_vars: set[str] = set()
     module_mcp_vars: set[str] = set()
+    middleware_prefixes = _collect_middleware_auth_prefixes(tree, aliases)
     loader_vars: dict[str, str] = {}
     bool_vars: dict[str, bool] = {}
     dict_vars: dict[str, ast.Dict] = {}
@@ -722,7 +753,7 @@ def _scan_python(
     ) -> None:
         for st in stmts:
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                _check_py_bola_route(st, aliases, add)
+                _check_py_bola_route(st, aliases, add, middleware_prefixes)
                 if module_mcp_vars:
                     leaked_line: int | None = None
                     for sub in ast.walk(st):

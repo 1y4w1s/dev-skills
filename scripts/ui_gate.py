@@ -1059,12 +1059,33 @@ def _check_interaction_attrs(
     keys = set(attrs.keys())
     if tag in ("div", "span"):
         has_click = any(k in CLICK_HANDLER_ATTRS or k.startswith("@click.") for k in keys)
+        role_val = next((str(attrs[k] or "").strip().lower() for k in (keys & ROLE_ATTRS)), "")
+        click_val = " ".join(
+            str(attrs.get(k) or "")
+            for k in keys
+            if k in CLICK_HANDLER_ATTRS or k.startswith("@click.")
+        )
+        is_aria_container_or_stop = role_val in {
+            "presentation",
+            "none",
+            "dialog",
+            "alertdialog",
+        } or bool(
+            re.fullmatch(
+                r"\s*(?:\(?[A-Za-z_]\w*\)?\s*=>\s*)?[A-Za-z_]\w*\.stopPropagation\(\)\s*;?\s*",
+                click_val,
+            )
+        )
         has_key = any(
             k in KEYBOARD_HANDLER_ATTRS
             or k.startswith(("@keydown.", "@keyup.", "v-on:keydown.", "v-on:keyup."))
             for k in keys
         )
-        if has_click and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS) and has_key):
+        if (
+            has_click
+            and not is_aria_container_or_stop
+            and not ((keys & ROLE_ATTRS) and (keys & TABINDEX_ATTRS) and has_key)
+        ):
             if has_spread or "v-bind" in keys:
                 unk.append(
                     UiFinding(

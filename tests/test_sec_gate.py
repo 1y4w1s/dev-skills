@@ -1021,5 +1021,28 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(rep2.findings[0].rule_id, 'SEC_SKILL_INJECTION_OR_EXFIL')
 
 
+    def test_fastapi_http_middleware_bola_guard_exempts_guarded_prefix(self) -> None:
+        q = chr(34)
+        code = (
+            '@app.middleware(' + q + 'http' + q + ')\n'
+            'async def guard(request, call_next):\n'
+            '    if request.url.path.startswith(' + q + '/api/kbs/' + q + '):\n'
+            '        authorize(request)\n'
+            '    return await call_next(request)\n\n'
+            '@app.get(' + q + '/api/kbs/{kb_id}/docs' + q + ')\n'
+            'def list_docs(kb_id: str):\n'
+            '    return [kb_id]\n\n'
+            '@app.get(' + q + '/api/other/{item_id}' + q + ')\n'
+            'def get_other(item_id: str):\n'
+            '    return item_id\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / 'app.py'
+            fp.write_text(code, encoding='utf-8')
+            rep = sec_gate.check_path_report(fp, lang='en')
+            bola = [f for f in rep.findings if f.rule_id == 'SEC_APP_BOLA_MISSING_AUTHZ']
+            self.assertEqual(len(bola), 1)
+            self.assertIn('get_other', bola[0].detail)
+
 if __name__ == "__main__":
     unittest.main()

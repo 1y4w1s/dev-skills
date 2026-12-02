@@ -337,7 +337,60 @@ def run_deliver_gate(
             return items
         return _filter_diff_findings(items, root, changed_lines, untracked_files)
 
-    if (root / "docs").is_dir():
+    changed_rel_files: list[str] = []
+    if diff_active:
+        changed_rel_files = sorted(
+            rel
+            for rel in (set(changed_lines) | untracked_files)
+            if (root / rel).is_file() and not sec_gate._is_excluded(Path(rel), excludes)
+        )
+        if not changed_rel_files:
+            return {
+                "status": "PASS",
+                "passed": True,
+                "scanned_files": 0,
+                "checked": [],
+                "failures": [],
+                "findings": [],
+                "diff_base": diff_base,
+            }
+
+    def _scan_diff_gate(
+        gate_mod: Any,
+        *,
+        exts: set[str] | None = None,
+        extra_kwargs: dict[str, Any] | None = None,
+    ) -> tuple[int, list[Any], bool]:
+        scanned = 0
+        collected: list[Any] = []
+        had_error = False
+        kw: dict[str, Any] = {
+            "lang": lang,
+            "baseline_path": baseline_path,
+            "no_suppress": no_suppress,
+        }
+        if extra_kwargs:
+            kw.update(extra_kwargs)
+        for rel in changed_rel_files:
+            fp = root / rel
+            if exts is not None and fp.suffix.lower() not in exts:
+                continue
+            rep = gate_mod.check_path_report(fp, **kw)
+            if getattr(rep, "status", "") == "ERROR":
+                had_error = True
+                continue
+            scanned += int(getattr(rep, "scanned_files", 0) or 0)
+            for item in getattr(rep, "findings", []):
+                try:
+                    item.file = rel
+                except AttributeError:
+                    pass
+                collected.append(item)
+        return scanned, _keep(collected), had_error
+
+    if (root / "docs").is_dir() and (
+        not diff_active or any(r.endswith(".md") for r in changed_rel_files)
+    ):
         checked.append("doc_gate")
         doc_findings = _keep(
             doc_gate.check_repo(
@@ -358,206 +411,286 @@ def run_deliver_gate(
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")
 
     checked.append("ui_gate")
-    ui_rep = ui_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    no_ui = len(ui_rep.unknowns) == 1 and ui_rep.unknowns[0].rule_id == "UI_NO_SCANNED_FILES"
-    if not no_ui:
-        total_scanned += 1
-    ui_findings = _keep(ui_rep.findings)
-    all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
-    if ui_rep.status == "ERROR":
-        failures.append("ui_gate: ERROR")
-    elif not no_ui and (
-        ui_findings or (not diff_active and strict_unknown and ui_rep.unknowns)
-    ):
-        failures.append(
-            f"ui_gate: {len(ui_findings)} finding(s), "
-            f"{0 if diff_active else len(ui_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(ui_findings)}"
+    if diff_active:
+        ui_scanned, ui_findings, ui_err = _scan_diff_gate(
+            ui_gate,
+            exts={".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx"},
         )
+        total_scanned += ui_scanned
+        all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
+        if ui_err:
+            failures.append("ui_gate: ERROR")
+        elif ui_findings:
+            failures.append(
+                f"ui_gate: {len(ui_findings)} finding(s), 0 unknown(s){_fmt_sample(ui_findings)}"
+            )
+    else:
+        ui_rep = ui_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        no_ui = len(ui_rep.unknowns) == 1 and ui_rep.unknowns[0].rule_id == "UI_NO_SCANNED_FILES"
+        if not no_ui:
+            total_scanned += 1
+        ui_findings = _keep(ui_rep.findings)
+        all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
+        if ui_rep.status == "ERROR":
+            failures.append("ui_gate: ERROR")
+        elif not no_ui and (ui_findings or (strict_unknown and ui_rep.unknowns)):
+            failures.append(
+                f"ui_gate: {len(ui_findings)} finding(s), {len(ui_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(ui_findings)}"
+            )
 
     checked.append("be_gate")
-    be_rep = be_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += be_rep.scanned_files
-    be_findings = _keep(be_rep.findings)
-    all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
-    if be_rep.status == "ERROR":
-        failures.append("be_gate: ERROR")
-    elif be_rep.scanned_files > 0 and (
-        be_findings or (not diff_active and strict_unknown and be_rep.unknowns)
-    ):
-        failures.append(
-            f"be_gate: {len(be_findings)} finding(s), "
-            f"{0 if diff_active else len(be_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(be_findings)}"
+    if diff_active:
+        be_scanned, be_findings, be_err = _scan_diff_gate(
+            be_gate,
+            exts={".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".go", ".rs"},
         )
+        total_scanned += be_scanned
+        all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
+        if be_err:
+            failures.append("be_gate: ERROR")
+        elif be_findings:
+            failures.append(
+                f"be_gate: {len(be_findings)} finding(s), 0 unknown(s){_fmt_sample(be_findings)}"
+            )
+    else:
+        be_rep = be_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        total_scanned += be_rep.scanned_files
+        be_findings = _keep(be_rep.findings)
+        all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
+        if be_rep.status == "ERROR":
+            failures.append("be_gate: ERROR")
+        elif be_rep.scanned_files > 0 and (be_findings or (strict_unknown and be_rep.unknowns)):
+            failures.append(
+                f"be_gate: {len(be_findings)} finding(s), {len(be_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(be_findings)}"
+            )
 
     checked.append("sec_gate")
-    sec_rep = sec_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        profile=profile,
-        no_suppress=no_suppress,
-        **(
-            {
-                chr(98)
-                + chr(97)
-                + chr(115)
-                + chr(101)
-                + chr(108)
-                + chr(105)
-                + chr(110)
-                + chr(101)
-                + chr(95)
-                + chr(112)
-                + chr(97)
-                + chr(116)
-                + chr(104): baseline_path
-            }
-            if baseline_path is not None
-            else {}
-        ),
-    )
-    total_scanned += sec_rep.scanned_files
-    no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
-    sec_findings = _keep(sec_rep.findings)
-    all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
-    if sec_rep.status == "ERROR":
-        failures.append("sec_gate: ERROR")
-    elif not no_sec and (
-        sec_findings or (not diff_active and strict_unknown and sec_rep.unknowns)
-    ):
-        failures.append(
-            f"sec_gate: {len(sec_findings)} finding(s), "
-            f"{0 if diff_active else len(sec_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(sec_findings)}"
+    if diff_active:
+        sec_scanned, sec_findings, sec_err = _scan_diff_gate(
+            sec_gate,
+            exts={".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".yml", ".yaml", ".md"},
+            extra_kwargs={"profile": profile},
         )
+        total_scanned += sec_scanned
+        all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
+        if sec_err:
+            failures.append("sec_gate: ERROR")
+        elif sec_findings:
+            failures.append(
+                f"sec_gate: {len(sec_findings)} finding(s), 0 unknown(s){_fmt_sample(sec_findings)}"
+            )
+    else:
+        sec_rep = sec_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            profile=profile,
+            no_suppress=no_suppress,
+            **(
+                {
+                    chr(98)
+                    + chr(97)
+                    + chr(115)
+                    + chr(101)
+                    + chr(108)
+                    + chr(105)
+                    + chr(110)
+                    + chr(101)
+                    + chr(95)
+                    + chr(112)
+                    + chr(97)
+                    + chr(116)
+                    + chr(104): baseline_path
+                }
+                if baseline_path is not None
+                else {}
+            ),
+        )
+        total_scanned += sec_rep.scanned_files
+        no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
+        sec_findings = _keep(sec_rep.findings)
+        all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
+        if sec_rep.status == "ERROR":
+            failures.append("sec_gate: ERROR")
+        elif not no_sec and (sec_findings or (strict_unknown and sec_rep.unknowns)):
+            failures.append(
+                f"sec_gate: {len(sec_findings)} finding(s), {len(sec_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(sec_findings)}"
+            )
 
     checked.append("db_gate")
-    db_rep = db_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += db_rep.scanned_files
-    no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == "DB_NO_SCANNED_FILES"
-    db_findings = _keep(db_rep.findings)
-    all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
-    if db_rep.status == "ERROR":
-        failures.append("db_gate: ERROR")
-    elif not no_db and (
-        db_findings or (not diff_active and strict_unknown and db_rep.unknowns)
-    ):
-        failures.append(
-            f"db_gate: {len(db_findings)} finding(s), "
-            f"{0 if diff_active else len(db_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(db_findings)}",
+    if diff_active:
+        db_scanned, db_findings, db_err = _scan_diff_gate(
+            db_gate, exts={".py", ".sql", ".prisma", ".ts", ".js"}
         )
+        total_scanned += db_scanned
+        all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
+        if db_err:
+            failures.append("db_gate: ERROR")
+        elif db_findings:
+            failures.append(
+                f"db_gate: {len(db_findings)} finding(s), 0 unknown(s){_fmt_sample(db_findings)}"
+            )
+    else:
+        db_rep = db_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        total_scanned += db_rep.scanned_files
+        no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == "DB_NO_SCANNED_FILES"
+        db_findings = _keep(db_rep.findings)
+        all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
+        if db_rep.status == "ERROR":
+            failures.append("db_gate: ERROR")
+        elif not no_db and (db_findings or (strict_unknown and db_rep.unknowns)):
+            failures.append(
+                f"db_gate: {len(db_findings)} finding(s), {len(db_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(db_findings)}",
+            )
 
     checked.append("test_gate")
-    test_rep = test_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += test_rep.scanned_files
-    no_test = len(test_rep.unknowns) == 1 and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
-    test_findings = _keep(test_rep.findings)
-    all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
-    if test_rep.status == "ERROR":
-        failures.append("test_gate: ERROR")
-    elif not no_test and (
-        test_findings or (not diff_active and strict_unknown and test_rep.unknowns)
-    ):
-        failures.append(
-            f"test_gate: {len(test_findings)} finding(s), "
-            f"{0 if diff_active else len(test_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(test_findings)}"
+    if diff_active:
+        test_scanned, test_findings, test_err = _scan_diff_gate(
+            test_gate, exts={".py", ".js", ".ts", ".jsx", ".tsx"}
         )
+        total_scanned += test_scanned
+        all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
+        if test_err:
+            failures.append("test_gate: ERROR")
+        elif test_findings:
+            failures.append(
+                f"test_gate: {len(test_findings)} finding(s), 0 unknown(s)"
+                f"{_fmt_sample(test_findings)}"
+            )
+    else:
+        test_rep = test_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        total_scanned += test_rep.scanned_files
+        no_test = (
+            len(test_rep.unknowns) == 1 and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
+        )
+        test_findings = _keep(test_rep.findings)
+        all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
+        if test_rep.status == "ERROR":
+            failures.append("test_gate: ERROR")
+        elif not no_test and (test_findings or (strict_unknown and test_rep.unknowns)):
+            failures.append(
+                f"test_gate: {len(test_findings)} finding(s), {len(test_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(test_findings)}"
+            )
 
     checked.append("ai_gate")
-    ai_rep = ai_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += ai_rep.scanned_files
-    no_ai = len(ai_rep.unknowns) == 1 and ai_rep.unknowns[0].code == "AI_NO_SCANNED_FILES"
-    ai_findings = _keep(ai_rep.findings)
-    all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
-    if ai_rep.status == "ERROR":
-        failures.append("ai_gate: ERROR")
-    elif not no_ai and (
-        ai_findings or (not diff_active and strict_unknown and ai_rep.unknowns)
-    ):
-        failures.append(
-            f"ai_gate: {len(ai_findings)} finding(s), "
-            f"{0 if diff_active else len(ai_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(ai_findings)}"
+    if diff_active:
+        ai_scanned, ai_findings, ai_err = _scan_diff_gate(
+            ai_gate, exts={".py", ".ts", ".tsx", ".js", ".jsx"}
         )
+        total_scanned += ai_scanned
+        all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
+        if ai_err:
+            failures.append("ai_gate: ERROR")
+        elif ai_findings:
+            failures.append(
+                f"ai_gate: {len(ai_findings)} finding(s), 0 unknown(s){_fmt_sample(ai_findings)}"
+            )
+    else:
+        ai_rep = ai_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        total_scanned += ai_rep.scanned_files
+        no_ai = len(ai_rep.unknowns) == 1 and ai_rep.unknowns[0].code == "AI_NO_SCANNED_FILES"
+        ai_findings = _keep(ai_rep.findings)
+        all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
+        if ai_rep.status == "ERROR":
+            failures.append("ai_gate: ERROR")
+        elif not no_ai and (ai_findings or (strict_unknown and ai_rep.unknowns)):
+            failures.append(
+                f"ai_gate: {len(ai_findings)} finding(s), {len(ai_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(ai_findings)}"
+            )
 
     checked.append("rel_gate")
-    rel_rep = rel_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += rel_rep.scanned_files
-    no_rel = len(rel_rep.unknowns) == 1 and rel_rep.unknowns[0].code == "REL_NO_SCANNED_FILES"
-    rel_findings = _keep(rel_rep.findings)
-    all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
-    if rel_rep.status == "ERROR":
-        failures.append("rel_gate: ERROR")
-    elif not no_rel and (
-        rel_findings or (not diff_active and strict_unknown and rel_rep.unknowns)
-    ):
-        failures.append(
-            f"rel_gate: {len(rel_findings)} finding(s), "
-            f"{0 if diff_active else len(rel_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(rel_findings)}"
+    if diff_active:
+        rel_scanned, rel_findings, rel_err = _scan_diff_gate(rel_gate)
+        total_scanned += rel_scanned
+        all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
+        if rel_err:
+            failures.append("rel_gate: ERROR")
+        elif rel_findings:
+            failures.append(
+                f"rel_gate: {len(rel_findings)} finding(s), 0 unknown(s){_fmt_sample(rel_findings)}"
+            )
+    else:
+        rel_rep = rel_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
         )
+        total_scanned += rel_rep.scanned_files
+        no_rel = len(rel_rep.unknowns) == 1 and rel_rep.unknowns[0].code == "REL_NO_SCANNED_FILES"
+        rel_findings = _keep(rel_rep.findings)
+        all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
+        if rel_rep.status == "ERROR":
+            failures.append("rel_gate: ERROR")
+        elif not no_rel and (rel_findings or (strict_unknown and rel_rep.unknowns)):
+            failures.append(
+                f"rel_gate: {len(rel_findings)} finding(s), {len(rel_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(rel_findings)}"
+            )
 
-    checked.append("contract_gate")
-    contract_rep = contract_gate.check_path_report(
-        root,
-        lang=lang,
-        exclude_paths=exclude_paths,
-        baseline_path=baseline_path,
-        no_suppress=no_suppress,
-    )
-    total_scanned += contract_rep.scanned_files
-    contract_findings = _keep(contract_rep.findings)
-    all_findings.extend(_finding_to_dict("contract_gate", f, root) for f in contract_findings)
-    if contract_rep.status == "ERROR":
-        failures.append("contract_gate: ERROR")
-    elif contract_rep.scanned_files > 0 and (
-        contract_findings or (not diff_active and strict_unknown and contract_rep.unknowns)
+    if not diff_active or any(
+        Path(r).suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+        or ".env" in Path(r).name.lower()
+        for r in changed_rel_files
     ):
-        failures.append(
-            f"contract_gate: {len(contract_findings)} finding(s), "
-            f"{0 if diff_active else len(contract_rep.unknowns)} unknown(s)"
-            f"{_fmt_sample(contract_findings)}"
+        checked.append("contract_gate")
+        contract_rep = contract_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=exclude_paths,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
         )
+        total_scanned += contract_rep.scanned_files
+        contract_findings = _keep(contract_rep.findings)
+        all_findings.extend(_finding_to_dict("contract_gate", f, root) for f in contract_findings)
+        if contract_rep.status == "ERROR":
+            failures.append("contract_gate: ERROR")
+        elif contract_rep.scanned_files > 0 and (
+            contract_findings or (not diff_active and strict_unknown and contract_rep.unknowns)
+        ):
+            failures.append(
+                f"contract_gate: {len(contract_findings)} finding(s), "
+                f"{0 if diff_active else len(contract_rep.unknowns)} unknown(s)"
+                f"{_fmt_sample(contract_findings)}"
+            )
 
     if prd is None and arch is None:
         auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
