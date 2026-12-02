@@ -21,6 +21,7 @@ import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
+import rel_gate  # noqa: E402
 import sec_gate  # noqa: E402
 import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
@@ -37,12 +38,14 @@ ACTIVE_DOMAINS = {
     "storage",
     "testing",
     "ai",
+    "release",
     "docs-orchestrator",
 }
 VALID_GATES = {
     "db_gate",
     "test_gate",
     "ai_gate",
+    "rel_gate",
     "ui_gate",
     "be_gate",
     "sec_gate",
@@ -374,6 +377,13 @@ def grade_arm(
                     f"ai_gate={rep.status} "
                     f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
                 )
+        elif gate_name == "rel_gate":
+            rep = rel_gate.check_path_report(target, lang="en", no_suppress=True)
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"rel_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)",
+                )
         elif gate_name == "sec_gate":
             rep = sec_gate.check_path_report(target, lang="en")
             if rep.findings or (strict_unknown and rep.unknowns):
@@ -420,13 +430,10 @@ def grade_submission(
     ext_key = sub_dir.parent / f"{sub_dir.name}.answer_key.json"
     resolved_key = key_path or ext_key
     has_blind_arms = any(
-        (sub_dir / t["id"] / "A").is_dir() and (sub_dir / t["id"] / "B").is_dir()
-        for t in tasks
+        (sub_dir / t["id"] / "A").is_dir() and (sub_dir / t["id"] / "B").is_dir() for t in tasks
     )
     if has_blind_arms and not resolved_key.is_file():
-        raise ValueError(
-            f"Blind submission requires external answer key at {resolved_key}"
-        )
+        raise ValueError(f"Blind submission requires external answer key at {resolved_key}")
     answer_key: dict[str, dict[str, str]] = (
         json.loads(resolved_key.read_text(encoding="utf-8")) if resolved_key.is_file() else {}
     )
@@ -579,9 +586,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "smoke":
         return run_smoke()
     if args.command == "prepare":
-        res = prepare_workspaces(
-            args.out, seed=args.seed, blind=args.blind, key_out=args.key_out
-        )
+        res = prepare_workspaces(args.out, seed=args.seed, blind=args.blind, key_out=args.key_out)
         print(f"[PASS] prepared {res['prepared']} task workspaces in {res['out_dir']}")
         return 0
     if args.command == "grade":

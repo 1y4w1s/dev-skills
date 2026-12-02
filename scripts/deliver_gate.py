@@ -15,6 +15,7 @@ import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
+import rel_gate  # noqa: E402
 import sec_gate  # noqa: E402
 import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
@@ -189,7 +190,7 @@ def run_deliver_gate(
             f"{_fmt_sample(sec_rep.findings)}"
         )
 
-    checked.append('db_gate')
+    checked.append("db_gate")
     db_rep = db_gate.check_path_report(
         root,
         lang=lang,
@@ -198,13 +199,13 @@ def run_deliver_gate(
         no_suppress=no_suppress,
     )
     total_scanned += db_rep.scanned_files
-    no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == 'DB_NO_SCANNED_FILES'
-    if db_rep.status == 'ERROR':
-        failures.append('db_gate: ERROR')
+    no_db = len(db_rep.unknowns) == 1 and db_rep.unknowns[0].code == "DB_NO_SCANNED_FILES"
+    if db_rep.status == "ERROR":
+        failures.append("db_gate: ERROR")
     elif not no_db and (db_rep.findings or (strict_unknown and db_rep.unknowns)):
         failures.append(
-            f'db_gate: {len(db_rep.findings)} finding(s), {len(db_rep.unknowns)} unknown(s)'
-            f'{_fmt_sample(db_rep.findings)}',
+            f"db_gate: {len(db_rep.findings)} finding(s), {len(db_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(db_rep.findings)}",
         )
 
     checked.append("test_gate")
@@ -216,15 +217,10 @@ def run_deliver_gate(
         no_suppress=no_suppress,
     )
     total_scanned += test_rep.scanned_files
-    no_test = (
-        len(test_rep.unknowns) == 1
-        and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
-    )
+    no_test = len(test_rep.unknowns) == 1 and test_rep.unknowns[0].code == "TEST_NO_SCANNED_FILES"
     if test_rep.status == "ERROR":
         failures.append("test_gate: ERROR")
-    elif not no_test and (
-        test_rep.findings or (strict_unknown and test_rep.unknowns)
-    ):
+    elif not no_test and (test_rep.findings or (strict_unknown and test_rep.unknowns)):
         failures.append(
             f"test_gate: {len(test_rep.findings)} finding(s), {len(test_rep.unknowns)} unknown(s)"
             f"{_fmt_sample(test_rep.findings)}"
@@ -246,6 +242,24 @@ def run_deliver_gate(
         failures.append(
             f"ai_gate: {len(ai_rep.findings)} finding(s), {len(ai_rep.unknowns)} unknown(s)"
             f"{_fmt_sample(ai_rep.findings)}"
+        )
+
+    checked.append("rel_gate")
+    rel_rep = rel_gate.check_path_report(
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
+    )
+    total_scanned += rel_rep.scanned_files
+    no_rel = len(rel_rep.unknowns) == 1 and rel_rep.unknowns[0].code == "REL_NO_SCANNED_FILES"
+    if rel_rep.status == "ERROR":
+        failures.append("rel_gate: ERROR")
+    elif not no_rel and (rel_rep.findings or (strict_unknown and rel_rep.unknowns)):
+        failures.append(
+            f"rel_gate: {len(rel_rep.findings)} finding(s), {len(rel_rep.unknowns)} unknown(s)"
+            f"{_fmt_sample(rel_rep.findings)}"
         )
 
     if prd is None and arch is None:

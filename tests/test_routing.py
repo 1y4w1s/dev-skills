@@ -76,6 +76,7 @@ class TestRouting(unittest.TestCase):
             "storage",
             "testing",
             "ai",
+            "release",
             "docs-init",
             "docs-orchestrator",
             "docs-worker",

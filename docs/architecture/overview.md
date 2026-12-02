@@ -24,7 +24,9 @@ source_files:
   - skills/ai/SKILL.md
   - scripts/db_gate.py
   - scripts/test_gate.py
+  - skills/release/SKILL.md
   - scripts/ai_gate.py
+  - scripts/rel_gate.py
   - scripts/sec_gate.py
   - scripts/native_lint.py
   - scripts/handoff_gate.py
@@ -56,6 +58,8 @@ source_files:
 | `skills/storage/SKILL.md` & `references/` | 数据与存储全生命周期规范：建模/类型/RLS、连接池/超时、零停机迁移/PITR 恢复演练、只读 Agent 隔离与 `L3C-DB-01..06` | 物理只读凭据与跨账号 PITR；`arch` 管表级单写入者，`security` 管凭据/SQLi |
 | `skills/testing/SKILL.md` & `references/` | QA 与测试工程规范：业务不变量追溯、`BND-xx` 契约、AI 防作弊隔离、Diff 级变异测试、有状态性质/混沌测试、Hermetic 隔离与 `L3C-TEST-01..06` | 与 `prd`/`arch`/`storage`/`security` 联动；测试集只读防篡改 |
 | `skills/ai/SKILL.md` & `references/` | AI/RAG 工程规范：Skip-RAG 阈值、混合检索与上下文检索、Pre-Retrieval ACL 过滤、蓝绿向量版本升级、Compaction 安全、有界 Agent 循环与 `L3C-AI-01..06` | 委托 `sec_gate.py` 处理通用安全、`storage` 处理数据库；策略强制外置于 LLM |
+| `skills/release/SKILL.md` & `references/` | DevOps 与发布工程规范：SemVer 2.0.0、Keep a Changelog、SLSA v1.2/Sigstore、Argo Rollouts/OpenFeature、诚实 `/healthz` vs `/readyz`、跨 OS CI 矩阵与 `L3C-REL-01..06` | `security` 管 GHA SHA 钉死与供应链；`storage` 管迁移/PITR；`testing` 管混沌/测试集 |
+| `scripts/rel_gate.py` | 零依赖 DevOps 与发布静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条镜像固定、exec 入口、Compose/K8s 就绪探针、发布工作流浅克隆/权限、CHANGELOG 与 `/readyz` 硬编码不变量 | 0 第三方依赖；真实金丝雀 SLO 收敛与跨 OS 运行归 `L3C-REL-01..06` |
 | `scripts/ai_gate.py` | 零依赖 Python AST + JS/TS AI/RAG 静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条超时、token 上限、无界循环、裸 JSON 解析、Prompt 注入、向量库 ACL 过滤与 SDK 钉死不变量 | 0 第三方依赖；跨文件污点与 RAGAS 忠实度归 `L3C-AI-01..06` |
 | `scripts/test_gate.py` | 零依赖 Python AST + JS/TS 测试静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条空断言、永真断言、进程退出、无原因跳过、`sleep` 等待、条件断言与环境泄漏不变量 | 0 第三方依赖；静态仅检形状与作弊特征，语义强度归变异测试与 L3c |
 | `scripts/db_gate.py` | 零依赖 SQL/迁移静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条破坏性 DDL、无 `WHERE` DML、`lock_timeout`、`CONCURRENTLY`、浮点金额与 `SELECT *` 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
@@ -66,8 +70,8 @@ source_files:
 | `scripts/native_lint.py` | 多语言原生 Linter 聚合器（`ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`） | 缺失运行时显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`），不静默跳过 |
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl`（`--impl`、`--manifest`）契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
-| `evals/` | 24 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 10 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 73 条已声明静态门禁规则（12 条文档 + 13 条 UI + 7 条后端 + 17 条安全 + 8 条存储 + 8 条测试 + 8 条 AI/RAG） | 单测强制校验双语键集合 100% 一致 |
+| `evals/` | 26 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 81 条已声明静态门禁规则（12 条文档 + 13 条 UI + 7 条后端 + 17 条安全 + 8 条存储 + 8 条测试 + 8 条 AI/RAG + 8 条发布） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约
@@ -76,6 +80,6 @@ source_files:
 | `BND-01` | 宿主 Hook stdin/stdout JSON 协议边界（`scripts/deliver_gate.py`） | `deliver_gate.py hook` 从非 TTY UTF-8 标准输入读取负载并执行门禁 | `PreToolUse` 非只读工具输出 `permissionDecision: deny`、`Stop` 输出 `decision: block`，均返回退出码 `2` | `Stop` 事件携带 `stop_hook_active=true` 或 `PreToolUse` 的 `READ_ONLY_TOOLS`（直接退出码 `0`） |
 
 ## 3. 11 领域建设状态与明确未实现范围（防幻觉声明）
-- **当前已实现（10 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`6. 数据与存储（storage）`、`7. AI/RAG 工程（ai）`、`8. 安全防线（security）`、`9. 测试/测开（testing）`、`11. 技术文档与知识治理（docs）`。
-- **当前尚未实现（1 / 11，均标记为 `planned`）**：`10. DevOps 与发布`。
+- **当前已实现（11 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`6. 数据与存储（storage）`、`7. AI/RAG 工程（ai）`、`8. 安全防线（security）`、`9. 测试/测开（testing）`、`10. DevOps 与发布（release）`、`11. 技术文档与知识治理（docs）`。
+- **当前尚未实现（0 / 11，均标记为 `planned`）**：无（全部 11 个领域已上线）。
 - **明确非目标**：不包含需要联网 API Key 的主观打分器、不包含自动 `git commit`/`push`、不包含静态文档站构建链或 PyPI 发行包。

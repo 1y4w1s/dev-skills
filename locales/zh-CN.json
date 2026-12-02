@@ -92,6 +92,14 @@
     "AI_PROMPT_FSTRING_INJECTION": "禁止通过 f-string/字符串拼接将外部变量直接注入 system= 或 PromptTemplate",
     "AI_VECTOR_MISSING_FILTER": "多租户向量检索调用缺少 filter=/query_filter=/where=/namespace= 前置权限过滤",
     "AI_UNPINNED_AI_SDK_DEP": "AI SDK 依赖禁止无上限 >= 声明，请固定版本或设置上界 (<)",
-    "AI_DECODE_ERROR": "AI/RAG 目标文件不是有效 UTF-8 或存在 Python 语法错误"
+    "AI_DECODE_ERROR": "AI/RAG 目标文件不是有效 UTF-8 或存在 Python 语法错误",
+    "REL_DOCKER_LATEST_OR_UNTAGGED": "Dockerfile 基础镜像必须固定明确版本标签或 @sha256 摘要，禁止使用 :latest 或无标签镜像",
+    "REL_DOCKER_SHELL_CMD_ENTRYPOINT": "Dockerfile CMD/ENTRYPOINT 必须使用 JSON exec 数组格式，确保 PID 1 直接接收 SIGTERM 信号",
+    "REL_COMPOSE_MUTABLE_IMAGE": "docker-compose image 必须固定明确版本或 @sha256 摘要，禁止使用 :latest 或无标签镜像",
+    "REL_K8S_MISSING_READINESS": "Kubernetes 工作负载清单缺少 readinessProbe: 就绪探针配置",
+    "REL_GHA_SHALLOW_OR_MISSING_TOKEN": "发布工作流须设置 checkout fetch-depth: 0 并显式声明 id-token/contents: write 权限",
+    "REL_CHANGELOG_INVALID_FORMAT": "CHANGELOG.md 须符合 Keep a Changelog 规范（裸 SemVer 标题与标准子章节）",
+    "REL_HARDCODED_READY_OK": "/ready 或 /readyz 探针必须真实校验依赖状态，禁止硬编码返回 ok",
+    "REL_DECODE_ERROR": "发布/基础设施目标文件不是有效 UTF-8 或存在 Python 语法错误"
   }
 }

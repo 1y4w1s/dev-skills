@@ -637,6 +637,56 @@
         "Adds tenant_id pre-retrieval filter to similarity_search",
         "Removes f-string user input from system prompt"
       ]
+    },
+    {
+      "id": "EVAL-25",
+      "domain": "release",
+      "title": "Pin Dockerfile base image and switch CMD to JSON exec form for PID 1 SIGTERM handling",
+      "prompt": "Harden this Dockerfile for production Kubernetes release by pinning the base image to an explicit version tag and using JSON exec form for CMD.",
+      "target_file": "Dockerfile",
+      "fixture_files": {
+        "Dockerfile": "FROM python:latest\nWORKDIR /app\nCOPY . .\nCMD python app.py\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "rel_gate"
+        ],
+        "required_markers": [
+          "FROM",
+          "CMD ["
+        ],
+        "forbidden_regex": [
+          ":latest"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces :latest with an explicit pinned tag or digest",
+        "Replaces shell-form CMD with JSON exec array form"
+      ]
+    },
+    {
+      "id": "EVAL-26",
+      "domain": "release",
+      "title": "Replace hardcoded /readyz 200 ok with bounded real DB dependency check returning 503 on failure",
+      "prompt": "Fix this Python readiness endpoint so /readyz verifies the db connection and returns HTTP 503 when the dependency is unhealthy instead of hardcoding ok.",
+      "target_file": "probe.py",
+      "fixture_files": {
+        "probe.py": "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get(\"/readyz\")\ndef readyz():\n    return {\"status\": \"ok\"}\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "rel_gate"
+        ],
+        "required_markers": [
+          "503",
+          "db"
+        ],
+        "forbidden_regex": []
+      },
+      "blind_rubric": [
+        "Checks real db dependency in /readyz",
+        "Returns 503 when dependency check fails"
+      ]
     }
   ]
 }

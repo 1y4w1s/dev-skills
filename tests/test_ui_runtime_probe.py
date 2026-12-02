@@ -250,7 +250,7 @@ class TestUiRuntimeProbe(unittest.TestCase):
             ok_out = json.loads(buf_ok.getvalue())
             self.assertEqual(ok_out["status"], "PASS")
             self.assertTrue(ok_out["passed"])
-            self.assertEqual(len(ok_out["viewports"]), 4)
+            self.assertEqual(len(ok_out["viewports"]), 5)
 
             buf_bad = io.StringIO()
             with redirect_stdout(buf_bad):

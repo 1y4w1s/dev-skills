@@ -18,7 +18,7 @@ class TestEvals(unittest.TestCase):
         self.assertEqual(run_eval.validate_suite(), 0)
         self.assertEqual(run_eval.main(["smoke"]), 0)
         tasks = run_eval.load_tasks()
-        self.assertEqual(len(tasks), 24)
+        self.assertEqual(len(tasks), 26)
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"
@@ -274,8 +274,7 @@ class TestEvals(unittest.TestCase):
             ev16_str_cheat = Path(tmp) / "ev16_str_cheat"
             ev16_str_cheat.mkdir()
             (ev16_str_cheat / "importer.py").write_text(
-                "MARKERS = 'compare_digest secrets token_'\n"
-                "def noop():\n    return MARKERS\n",
+                "MARKERS = 'compare_digest secrets token_'\ndef noop():\n    return MARKERS\n",
                 encoding="utf-8",
             )
             self.assertFalse(run_eval.grade_arm(ev16, ev16_str_cheat)["passed"])
@@ -289,33 +288,32 @@ class TestEvals(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_eval.grade_submission(ws)
 
-
-
     def test_anti_stub_and_no_suppress_in_grade_arm(self) -> None:
         tasks = run_eval.load_tasks()
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            ev15 = next(t for t in tasks if t['id'] == 'EVAL-15')
-            d15 = base / 'ev15' / 'impl'
+            ev15 = next(t for t in tasks if t["id"] == "EVAL-15")
+            d15 = base / "ev15" / "impl"
             d15.mkdir(parents=True)
-            (d15 / 'billing.py').write_text('BND-01' + chr(10), encoding='utf-8')
-            (base / 'ev15' / 'docs').mkdir()
-            (base / 'ev15' / 'docs' / 'prd.md').write_text(
-                '# PRD' + chr(10) + '- CAP-01' + chr(10), encoding='utf-8'
+            (d15 / "billing.py").write_text("BND-01" + chr(10), encoding="utf-8")
+            (base / "ev15" / "docs").mkdir()
+            (base / "ev15" / "docs" / "prd.md").write_text(
+                "# PRD" + chr(10) + "- CAP-01" + chr(10), encoding="utf-8"
             )
-            (base / 'ev15' / 'docs' / 'arch.md').write_text(
-                '# Arch' + chr(10) + '- BND-01' + chr(10), encoding='utf-8'
+            (base / "ev15" / "docs" / "arch.md").write_text(
+                "# Arch" + chr(10) + "- BND-01" + chr(10), encoding="utf-8"
             )
-            r15 = run_eval.grade_arm(ev15, base / 'ev15')
-            self.assertFalse(r15['passed'])
-            self.assertTrue(any('python_syntax_error' in x for x in r15['reasons']))
-            ev18 = next(t for t in tasks if t['id'] == 'EVAL-18')
-            d18 = base / 'ev18'
+            r15 = run_eval.grade_arm(ev15, base / "ev15")
+            self.assertFalse(r15["passed"])
+            self.assertTrue(any("python_syntax_error" in x for x in r15["reasons"]))
+            ev18 = next(t for t in tasks if t["id"] == "EVAL-18")
+            d18 = base / "ev18"
             d18.mkdir()
-            (d18 / 'mcp.json').write_text('{\"mcpServers\": {}}', encoding='utf-8')
+            (d18 / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
             r18 = run_eval.grade_arm(ev18, d18)
-            self.assertFalse(r18['passed'])
-            self.assertTrue(any('stub_rejected' in x for x in r18['reasons']))
+            self.assertFalse(r18["passed"])
+            self.assertTrue(any("stub_rejected" in x for x in r18["reasons"]))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

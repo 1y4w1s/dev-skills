@@ -115,11 +115,12 @@
     },
     {
       "query": "build CI/CD pipeline with SemVer CHANGELOG and cross-platform builds",
-      "expected": "planned:release",
+      "expected": "release",
       "not_expected": [
         "prd",
         "ux-design"
-      ]
+      ],
+      "note": "active #10 release routes directly to release"
     },
     {
       "query": "run fault injection regression gates for unit integration tests",
@@ -206,6 +207,14 @@
     {
       "query": "pre-retrieval tenant ACL filter blue-green embedding and ai_gate.py",
       "expected": "ai",
+      "not_expected": [
+        "frontend",
+        "ux-design"
+      ]
+    },
+    {
+      "query": "canary Argo Rollouts SLSA Sigstore readinessProbe and rel_gate.py",
+      "expected": "release",
       "not_expected": [
         "frontend",
         "ux-design"

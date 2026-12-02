@@ -15,6 +15,7 @@ import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
+import rel_gate  # noqa: E402
 import sec_gate  # noqa: E402
 import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
@@ -630,6 +631,7 @@ class TestUiGate(unittest.TestCase):
             | set(db_gate.DB_RULE_IDS)
             | set(test_gate.TEST_RULE_IDS)
             | set(ai_gate.AI_RULE_IDS)
+            | set(rel_gate.REL_RULE_IDS)
         )
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
@@ -691,8 +693,8 @@ class TestUiGate(unittest.TestCase):
         self.assertEqual(len(router_domains), 11, "Router must declare all 11 domains")
         active_nums = {n for n, (_, st, _) in router_domains.items() if st == "active"}
         planned_nums = {n for n, (_, st, _) in router_domains.items() if st == "planned"}
-        self.assertEqual(active_nums, {1, 2, 3, 4, 5, 6, 7, 8, 9, 11})
-        self.assertEqual(planned_nums, {10})
+        self.assertEqual(active_nums, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})
+        self.assertEqual(planned_nums, set())
 
         # Verify every active domain's declared skill entry path exists on disk
         for n in active_nums:
@@ -741,11 +743,12 @@ class TestUiGate(unittest.TestCase):
             + len(db_gate.DB_RULE_IDS)
             + len(test_gate.TEST_RULE_IDS)
             + len(ai_gate.AI_RULE_IDS)
+            + len(rel_gate.REL_RULE_IDS)
         )
         self.assertIn(f"{total_rules} declared rules", readme_en)
         self.assertIn(f"{total_rules} 条已声明规则", readme_zh)
         self.assertIn(f"{total_rules} 条已声明静态门禁规则", overview)
-        d_n, u_n, b_n, s_n, db_n, t_n, a_n = (
+        d_n, u_n, b_n, s_n, db_n, t_n, a_n, r_n = (
             len(doc_gate.DOC_RULE_IDS),
             len(ui_gate.UI_RULE_IDS),
             len(be_gate.BE_RULE_IDS),
@@ -753,15 +756,16 @@ class TestUiGate(unittest.TestCase):
             len(db_gate.DB_RULE_IDS),
             len(test_gate.TEST_RULE_IDS),
             len(ai_gate.AI_RULE_IDS),
+            len(rel_gate.REL_RULE_IDS),
         )
         self.assertIn(
             f"{d_n} docs + {u_n} UI + {b_n} Python backend + "
-            f"{s_n} security + {db_n} storage + {t_n} testing + {a_n} AI/RAG",
+            f"{s_n} security + {db_n} storage + {t_n} testing + {a_n} AI/RAG + {r_n} release",
             readme_en,
         )
         self.assertIn(
             f"{d_n} 条文档 + {u_n} 条 UI + {b_n} 条后端 + "
-            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试 + {a_n} 条 AI/RAG",
+            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试 + {a_n} 条 AI/RAG + {r_n} 条发布",
             readme_zh,
         )
         self.assertIn("scripts/be_gate.py", readme_en)
@@ -774,6 +778,8 @@ class TestUiGate(unittest.TestCase):
         self.assertIn("scripts/test_gate.py", readme_zh)
         self.assertIn("scripts/ai_gate.py", readme_en)
         self.assertIn("scripts/ai_gate.py", readme_zh)
+        self.assertIn("scripts/rel_gate.py", readme_en)
+        self.assertIn("scripts/rel_gate.py", readme_zh)
         import json
 
         tasks_n = len(json.loads((ROOT / "evals/tasks.json").read_text(encoding="utf-8"))["tasks"])
@@ -932,80 +938,90 @@ class TestUiGate(unittest.TestCase):
             legacy.write_text("<img src='a.png'>\n<div onclick='x()'></div>\n", encoding="utf-8")
             self.assertEqual(ui_gate.main(["check", str(legacy), "--baseline", str(bl)]), 1)
 
-
-
     def test_wave3_ui_gate_and_probe_hardening(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            p_tw = base / 'tw.html'
+            p_tw = base / "tw.html"
             p_tw.write_text(
-                '<div class=' + chr(34) + 'transition-all hover:duration-0' + chr(34) + '></div>',
-                encoding='utf-8',
+                "<div class=" + chr(34) + "transition-all hover:duration-0" + chr(34) + "></div>",
+                encoding="utf-8",
             )
-            self.assertEqual(ui_gate.check_path_report(p_tw, lang='en').status, 'FAIL')
-            p_gap = base / 'gap.html'
+            self.assertEqual(ui_gate.check_path_report(p_tw, lang="en").status, "FAIL")
+            p_gap = base / "gap.html"
             p_gap.write_text(
-                '<div class=' + chr(34) + 'mt-(--gap)' + chr(34) + '></div>',
-                encoding='utf-8',
+                "<div class=" + chr(34) + "mt-(--gap)" + chr(34) + "></div>",
+                encoding="utf-8",
             )
-            rep_gap = ui_gate.check_path_report(p_gap, lang='en')
-            self.assertEqual(rep_gap.status, 'UNKNOWN')
-            self.assertEqual(rep_gap.unknowns[0].rule_id, 'UI_OFF_SCALE_SPACING')
-            p_css = base / 'anim.css'
+            rep_gap = ui_gate.check_path_report(p_gap, lang="en")
+            self.assertEqual(rep_gap.status, "UNKNOWN")
+            self.assertEqual(rep_gap.unknowns[0].rule_id, "UI_OFF_SCALE_SPACING")
+            p_css = base / "anim.css"
             p_css.write_text(
-                '@keyframes slide { from { width: 0; } to { width: 100px; } }' + chr(10)
-                + '.esc { trans' + chr(92) + '69 tion: all 200ms; }',
-                encoding='utf-8',
+                "@keyframes slide { from { width: 0; } to { width: 100px; } }"
+                + chr(10)
+                + ".esc { trans"
+                + chr(92)
+                + "69 tion: all 200ms; }",
+                encoding="utf-8",
             )
-            rep_css = ui_gate.check_path_report(p_css, lang='en')
-            self.assertEqual(rep_css.status, 'FAIL')
+            rep_css = ui_gate.check_path_report(p_css, lang="en")
+            self.assertEqual(rep_css.status, "FAIL")
             self.assertEqual(
                 {f.rule_id for f in rep_css.findings},
-                {'UI_REFLOW_ANIMATION', 'UI_TRANSITION_ALL'},
+                {"UI_REFLOW_ANIMATION", "UI_TRANSITION_ALL"},
             )
-            p_huge = base / 'huge.html'
+            p_huge = base / "huge.html"
             p_huge.write_text(
-                '<div class=mt-[calc(' + ('9' * 400) + 'px)]></div>',
-                encoding='utf-8',
+                "<div class=mt-[calc(" + ("9" * 400) + "px)]></div>",
+                encoding="utf-8",
             )
-            self.assertEqual(ui_gate.check_path_report(p_huge, lang='en').status, 'UNKNOWN')
-            p_tsx = base / 'Comp.tsx'
+            self.assertEqual(ui_gate.check_path_report(p_huge, lang="en").status, "UNKNOWN")
+            p_tsx = base / "Comp.tsx"
             p_tsx.write_text(
-                chr(10).join([
-                    'export function fn<T extends object>(x: T) {',
-                    '  return (',
-                    '    <div className={cn(' + chr(34) + 'transition-all' + chr(34) + ')} '
-                    + chr(10)
-                    + '    style={{ transition: ' + chr(34) + 'all 200ms' + chr(34) + ' }}>',
-                    '      <div onClick={go} {...props}>x</div>',
-                    '    </div>',
-                    '  );',
-                    '}',
-                ]),
-                encoding='utf-8',
+                chr(10).join(
+                    [
+                        "export function fn<T extends object>(x: T) {",
+                        "  return (",
+                        "    <div className={cn("
+                        + chr(34)
+                        + "transition-all"
+                        + chr(34)
+                        + ")} "
+                        + chr(10)
+                        + "    style={{ transition: "
+                        + chr(34)
+                        + "all 200ms"
+                        + chr(34)
+                        + " }}>",
+                        "      <div onClick={go} {...props}>x</div>",
+                        "    </div>",
+                        "  );",
+                        "}",
+                    ]
+                ),
+                encoding="utf-8",
             )
-            rep_tsx = ui_gate.check_path_report(p_tsx, lang='en')
-            self.assertEqual(rep_tsx.status, 'FAIL')
-            self.assertTrue(
-                any(u.rule_id == 'UI_DIV_CLICK_NO_SEMANTICS' for u in rep_tsx.unknowns)
-            )
-            p_vue = base / 'Nested.vue'
+            rep_tsx = ui_gate.check_path_report(p_tsx, lang="en")
+            self.assertEqual(rep_tsx.status, "FAIL")
+            self.assertTrue(any(u.rule_id == "UI_DIV_CLICK_NO_SEMANTICS" for u in rep_tsx.unknowns))
+            p_vue = base / "Nested.vue"
             p_vue.write_text(
-                '<template><div><template #slot><img src=x.png /></template></div></template>',
-                encoding='utf-8',
+                "<template><div><template #slot><img src=x.png /></template></div></template>",
+                encoding="utf-8",
             )
-            self.assertEqual(ui_gate.check_path_report(p_vue, lang='en').status, 'FAIL')
-            p_txt = base / 'notes.txt'
-            p_txt.write_text('hello', encoding='utf-8')
+            self.assertEqual(ui_gate.check_path_report(p_vue, lang="en").status, "FAIL")
+            p_txt = base / "notes.txt"
+            p_txt.write_text("hello", encoding="utf-8")
             self.assertEqual(
-                ui_gate.main(['check', str(p_txt), '--write-baseline', str(base / 'bl.json')]),
+                ui_gate.main(["check", str(p_txt), "--write-baseline", str(base / "bl.json")]),
                 1,
             )
-            p_html = base / 'app.html'
-            p_html.write_text('<html><body>ok</body></html>', encoding='utf-8')
+            p_html = base / "app.html"
+            p_html.write_text("<html><body>ok</body></html>", encoding="utf-8")
             probe_res = ui_runtime_probe.probe_target(str(p_html), playwright_loader=lambda: None)
-            self.assertEqual(probe_res['status'], 'SKIPPED_MISSING_RUNTIME')
-            self.assertTrue(any(v['width'] == 320 for v in ui_runtime_probe.VIEWPORT_MATRIX))
+            self.assertEqual(probe_res["status"], "SKIPPED_MISSING_RUNTIME")
+            self.assertTrue(any(v["width"] == 320 for v in ui_runtime_probe.VIEWPORT_MATRIX))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()

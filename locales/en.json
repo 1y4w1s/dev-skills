@@ -87,6 +87,14 @@
     "AI_PROMPT_FSTRING_INJECTION": "Never interpolate untrusted variables into system= or PromptTemplate via f-strings/concat",
     "AI_VECTOR_MISSING_FILTER": "Multi-tenant vector DB query is missing filter=/query_filter=/where=/namespace=",
     "AI_UNPINNED_AI_SDK_DEP": "Pin AI SDK dependencies with an upper bound (<) or exact version rather than open >=",
-    "AI_DECODE_ERROR": "AI/RAG source file is not valid UTF-8 or has a Python syntax error"
+    "AI_DECODE_ERROR": "AI/RAG source file is not valid UTF-8 or has a Python syntax error",
+    "REL_DOCKER_LATEST_OR_UNTAGGED": "Pin Dockerfile FROM base images to an explicit version tag or @sha256 digest (never :latest or untagged)",
+    "REL_DOCKER_SHELL_CMD_ENTRYPOINT": "Use JSON exec form for Dockerfile CMD/ENTRYPOINT so PID 1 receives SIGTERM directly",
+    "REL_COMPOSE_MUTABLE_IMAGE": "Pin docker-compose image tags to an explicit version or @sha256 digest (never :latest or untagged)",
+    "REL_K8S_MISSING_READINESS": "Kubernetes workload manifest is missing readinessProbe: for container traffic gating",
+    "REL_GHA_SHALLOW_OR_MISSING_TOKEN": "Release workflow must use fetch-depth: 0 on checkout and declare id-token/contents: write permissions",
+    "REL_CHANGELOG_INVALID_FORMAT": "CHANGELOG.md must follow Keep a Changelog with bare SemVer headings and standard subsections",
+    "REL_HARDCODED_READY_OK": "/ready or /readyz probe must verify real dependencies rather than returning a hardcoded ok",
+    "REL_DECODE_ERROR": "Release/infra target file is not valid UTF-8 or has a Python syntax error"
   }
 }

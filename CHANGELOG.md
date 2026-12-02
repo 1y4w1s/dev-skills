@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Domain `#10` DevOps & Release (`release`)** (`skills/release/SKILL.md` + 4 deep-water references covering SemVer 2.0.0, Keep a Changelog, SLSA v1.2/Sigstore provenance, Argo Rollouts canarying, OpenFeature flags, honest `/healthz` vs `/readyz` probes, cross-OS CI matrix parity, and `L3C-REL-01..06`).
+- `scripts/rel_gate.py` zero-dependency DevOps & release static gate with 8 bilingual rules (`locales/{en,zh-CN}.json` total 81 declared rules), `deliver_gate.py` integration, `tests/test_rel_gate.py`, 27-case table-driven routing suite in `tests/routing_cases.json`, and `EVAL-25`..`EVAL-26` (26 eval tasks across 11 active domains).
 - **Domain `#7` AI / RAG Engineering (`ai`)** (`skills/ai/SKILL.md` + 4 deep-water references covering skip-RAG thresholds, hybrid search & contextual retrieval, pre-retrieval ACL filtering, blue-green embedding versioning, compaction safety, bounded loops, RAGAS/DeepEval CI gates, and `L3C-AI-01..06`).
 - `scripts/ai_gate.py` zero-dependency Python AST & JS/TS AI/RAG safety gate with 8 bilingual rules (`locales/{en,zh-CN}.json` total 73 declared rules), `deliver_gate.py` integration, `tests/test_ai_gate.py`, and `EVAL-23`..`EVAL-24` (24 eval tasks across 10 active domains).
 - **Domain `#9` QA & Testing (`testing`)** (`skills/testing/SKILL.md` + 4 deep-water references covering cross-domain business traceability, AI anti-cheating isolation, diff-scoped mutation testing, stateful PBT/DST/chaos, hermeticity, and `L3C-TEST-01..06`).
