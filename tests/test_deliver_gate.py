@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -451,6 +452,84 @@ class TestDeliverGate(unittest.TestCase):
                         self.assertEqual(deliver_gate.main(['hook']), 0)
                 with patch.object(sys, 'stdin', io.StringIO(json.dumps(post_ev))):
                     self.assertEqual(deliver_gate.main(['hook']), 2)
+
+    def test_compact_recovery_concurrent_warning_and_stop_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            state_dir = base / "state"
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            with patch.dict("os.environ", {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}):
+                # SessionStart injects invariants
+                ss_ev = {
+                    "cwd": str(base),
+                    "session_id": "s1",
+                    "hook_event_name": "SessionStart",
+                }
+                buf1 = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ss_ev))),
+                    redirect_stdout(buf1),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertIn("DEV-SKILLS INVARIANTS", buf1.getvalue())
+
+                # UserPromptSubmit with source=compact re-injects invariants
+                cp_ev = {
+                    "cwd": str(base),
+                    "session_id": "s1",
+                    "hook_event_name": "UserPromptSubmit",
+                    "source": "compact",
+                }
+                buf2 = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(cp_ev))),
+                    redirect_stdout(buf2),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertIn("DEV-SKILLS INVARIANTS", buf2.getvalue())
+
+                # Concurrent writer warning across two session_ids on same file
+                pre1 = {
+                    "cwd": str(base),
+                    "session_id": "s1",
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": str(base / "app.py")},
+                }
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(pre1))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+
+                pre2 = {
+                    "cwd": str(base),
+                    "session_id": "s2",
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": str(base / "app.py")},
+                }
+                buf3 = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(pre2))),
+                    redirect_stdout(buf3),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertIn("CONCURRENT_SESSION_WARNING", buf3.getvalue())
+
+                # Diff-bound Stop associated test gate blocks on failure
+                stop_ev = {
+                    "cwd": str(base),
+                    "session_id": "s-stop",
+                    "hook_event_name": "Stop",
+                    "run_affected_tests": True,
+                }
+                with (
+                    patch.object(
+                        deliver_gate,
+                        "_run_diff_bound_stop_tests",
+                        return_value="STOP_ASSOCIATED_TESTS_FAILED (tests/test_app.py): 1 failed",
+                    ),
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(stop_ev))),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2)
 
 if __name__ == "__main__":
     unittest.main()

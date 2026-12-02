@@ -102,6 +102,57 @@ def _collect_targets(target: Path) -> dict[str, list[Path]]:
     }
 
 
+_SQLITE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _seed_sqlite_probe_rows(conn: sqlite3.Connection) -> int:
+    tables = [
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    ]
+    seeded = 0
+    for tbl in tables:
+        if not _SQLITE_IDENT_RE.fullmatch(tbl):
+            continue
+        cols = conn.execute(
+            "SELECT cid, name, type, pk FROM pragma_table_info(?)", (tbl,)
+        ).fetchall()
+        if not cols:
+            continue
+        col_names: list[str] = []
+        literals: list[str] = []
+        for _cid, name, ctype, pk in cols:
+            if not _SQLITE_IDENT_RE.fullmatch(name):
+                continue
+            t_up = (ctype or "").upper()
+            if pk and "INT" in t_up:
+                continue
+            col_names.append('"' + name + '"')
+            if "INT" in t_up:
+                literals.append("1")
+            elif any(k in t_up for k in ("REAL", "FLOA", "DOUB", "NUM", "DEC")):
+                literals.append("1.5")
+            elif "BLOB" in t_up:
+                literals.append("X'78'")
+            else:
+                literals.append("'probe'")
+        stmt = (
+            f'INSERT OR IGNORE INTO "{tbl}" DEFAULT VALUES;'
+            if not col_names
+            else f'INSERT OR IGNORE INTO "{tbl}" ({", ".join(col_names)}) '
+            f'VALUES ({", ".join(literals)});'
+        )
+        try:
+            conn.executescript(stmt)
+            seeded += 1
+        except sqlite3.Error:
+            pass
+    conn.commit()
+    return seeded
+
+
 def probe_sqlite_migrations(target: Path) -> EngineResult:
     mig_dir = target / "migrations" if target.is_dir() else target.parent
     sqls = sorted(mig_dir.glob("*.sql")) if mig_dir.is_dir() else []
@@ -121,20 +172,26 @@ def probe_sqlite_migrations(target: Path) -> EngineResult:
             )
     conn = sqlite3.connect(":memory:")
     try:
-        for sp in sqls:
-            conn.executescript(sp.read_text(encoding="utf-8-sig"))
+        seeded = 0
+        if len(sqls) >= 2:
+            for sp in sqls[:-1]:
+                conn.executescript(sp.read_text(encoding="utf-8-sig"))
+            seeded = _seed_sqlite_probe_rows(conn)
+            conn.executescript(sqls[-1].read_text(encoding="utf-8-sig"))
+        else:
+            for sp in sqls:
+                conn.executescript(sp.read_text(encoding="utf-8-sig"))
         chk = conn.execute("PRAGMA integrity_check").fetchone()
         if not chk or chk[0] != "ok":
             return EngineResult(
                 "sqlite_migration_replay", "storage", "FAIL", 1, f"integrity_check={chk}"
             )
-        return EngineResult(
-            "sqlite_migration_replay",
-            "storage",
-            "PASS",
-            0,
-            f"replayed {len(sqls)} migration(s) cleanly",
+        msg = (
+            f"replayed {len(sqls)} migration(s) cleanly (with {seeded} seeded upgrade row(s))"
+            if len(sqls) >= 2
+            else f"replayed {len(sqls)} migration(s) cleanly"
         )
+        return EngineResult("sqlite_migration_replay", "storage", "PASS", 0, msg)
     except sqlite3.Error as exc:
         return EngineResult("sqlite_migration_replay", "storage", "FAIL", 1, str(exc)[:160])
     finally:

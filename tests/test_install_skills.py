@@ -65,7 +65,7 @@ class TestInstallSkills(unittest.TestCase):
             )
             data = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
             self.assertEqual(data["permissions"], {"allow": ["Read"]})
-            for ev in ("PreToolUse", "PostToolUse", "Stop"):
+            for ev in ("PreToolUse", "PostToolUse", "Stop", "SessionStart"):
                 self.assertEqual(len(data["hooks"][ev]), 1)
             cmd_str = data["hooks"]["Stop"][0]["hooks"][0]["command"]
             cmd_parts = shlex.split(cmd_str, posix=True)

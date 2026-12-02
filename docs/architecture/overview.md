@@ -21,6 +21,7 @@ source_files:
   - scripts/ui_gate.py
   - scripts/ui_runtime_probe.py
   - scripts/be_gate.py
+  - scripts/contract_gate.py
   - skills/storage/SKILL.md
   - skills/testing/SKILL.md
   - skills/ai/SKILL.md
@@ -68,6 +69,7 @@ source_files:
 | `scripts/ai_gate.py` | 零依赖 Python AST + JS/TS AI/RAG 静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条超时、token 上限、无界循环、裸 JSON 解析、Prompt 注入、向量库 ACL 过滤与 SDK 钉死不变量 | 0 第三方依赖；跨文件污点与 RAGAS 忠实度归 `L3C-AI-01..06` |
 | `scripts/test_gate.py` | 零依赖 Python AST + JS/TS 测试静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条空断言、永真断言、进程退出、无原因跳过、`sleep` 等待、条件断言与环境泄漏不变量 | 0 第三方依赖；静态仅检形状与作弊特征，语义强度归变异测试与 L3c |
 | `scripts/db_gate.py` | 零依赖 SQL/迁移静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 8 条破坏性 DDL、无 `WHERE` DML、`lock_timeout`、`CONCURRENTLY`、浮点金额与 `SELECT *` 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
+| `scripts/contract_gate.py` | 零依赖跨层契约漂移门禁（`.env.example`/`wrangler.toml` 声明对账、前后端 `/api/...` 路径对账） | 0 第三方依赖；接入 `deliver_gate` |
 | `scripts/be_gate.py` | 零依赖 Python AST 后端静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 7 条纯语法/安全硬不变量（含 `BE_N_PLUS_ONE_LOOP_IO`） | 0 第三方依赖；不猜业务语义，动态 `**kwargs` 标 `UNKNOWN` |
 | `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 13 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
 | `scripts/ui_runtime_probe.py` | 四态可选 Playwright 实时 DOM 探针（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），覆盖桌面（1440×900）/半屏（820×900）/移动（375×812 / 320×568）、`data-non-tabular` 豁免与 `prefers-reduced-motion` | 页面崩溃必报 `ERROR`（exit `1`）；缺浏览器显式 `SKIPPED_MISSING_RUNTIME` |
@@ -77,7 +79,7 @@ source_files:
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
 | `evals/` | 31 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 2 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 87 条已声明静态门禁规则（12 条文档 + 13 条 UI + 9 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 92 条已声明静态门禁规则（12 条文档 + 13 条 UI + 11 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 3 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约

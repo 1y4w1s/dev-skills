@@ -106,6 +106,11 @@
     "REL_DECODE_ERROR": "发布/基础设施目标文件不是有效 UTF-8 或存在 Python 语法错误",
     "SEC_SKILL_INJECTION_OR_EXFIL": "Skill 文档存在提示注入、隐藏零宽/双向控制字符、管道执行远端脚本或敏感凭据外泄风险",
     "BE_FOREACH_ASYNC": "禁止在 Array.forEach(async ...) 中传入异步回调（会丢失 await 与异常/背压控制），请改用 for..of 或限流 Promise.all",
-    "REL_LOCKFILE_OUT_OF_SYNC": "CI 工作流使用了锁文件强制安装（npm ci / uv sync --frozen）但仓库根目录缺少对应锁文件"
+    "REL_LOCKFILE_OUT_OF_SYNC": "CI 工作流使用了锁文件强制安装（npm ci / uv sync --frozen）但仓库根目录缺少对应锁文件",
+    "CONTRACT_ENV_UNDECLARED": "代码中读取的环境变量未在 .env.example / .env.template / wrangler.toml 中声明",
+    "CONTRACT_API_PATH_MISMATCH": "前端请求的 API 路径在后端路由定义中不存在，存在跨层契约漂移",
+    "CONTRACT_DECODE_ERROR": "契约扫描目标文件不是有效的 UTF-8 编码，无法解析",
+    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE": "禁止使用无超时的默认 http.Get/Post/Head 或在循环内无界启动 go func()",
+    "BE_RUST_UNWRAP_IN_PROD": "禁止在非测试 Rust 代码中使用 .unwrap()/.expect()，请使用 ? 或 match 显式处理错误"
   }
 }

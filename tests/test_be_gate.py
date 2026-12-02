@@ -39,7 +39,7 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(report.status, "FAIL")
             self.assertEqual(
                 {f.rule_id for f in report.findings},
-                set(be_gate.BE_RULE_IDS) - {"BE_FOREACH_ASYNC"},
+                set(be_gate.BE_RULE_IDS) - {"BE_FOREACH_ASYNC", "BE_GO_UNHANDLED_ERR_OR_GOROUTINE", "BE_RUST_UNWRAP_IN_PROD"},
             )
 
     def test_variant_recall_matrix(self) -> None:
@@ -628,6 +628,42 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep.status, 'FAIL')
             self.assertEqual(rep.findings[0].rule_id, 'BE_FOREACH_ASYNC')
 
+
+    def test_go_and_rust_native_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "svc.go").write_text(
+                "package main\n"
+                "import \"net/http\"\n"
+                "func fetchAll(urls []string) {\n"
+                "    http.Get(\"https://example.com\")\n"
+                "    for _, u := range urls {\n"
+                "        go func(x string) { _ = x }(u)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "svc_test.go").write_text(
+                "package main\nimport \"net/http\"\nfunc TestX() { http.Get(\"https://x\") }\n",
+                encoding="utf-8",
+            )
+            (base / "main.rs").write_text(
+                "fn run() {\n"
+                "    let v: Option<i32> = Some(1);\n"
+                "    let _ = v.unwrap();\n"
+                "}\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    #[test]\n"
+                "    fn ok() { let _ = Some(1).unwrap(); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            rule_ids = [f.rule_id for f in rep.findings]
+            self.assertEqual(rule_ids.count("BE_GO_UNHANDLED_ERR_OR_GOROUTINE"), 2)
+            self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 1)
 
 if __name__ == "__main__":
     unittest.main()

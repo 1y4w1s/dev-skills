@@ -21,6 +21,8 @@ BE_RULE_IDS = (
     "BE_N_PLUS_ONE_LOOP_IO",
     "BE_UNCLOSED_RESOURCE_OR_LEAK",
     "BE_FOREACH_ASYNC",
+    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+    "BE_RUST_UNWRAP_IN_PROD",
 )
 
 HTTP_VERBS = {
@@ -1352,13 +1354,159 @@ def _scan_js_ts_file(
     return findings, []
 
 
+def _is_go_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
+    if root_is_test_dir:
+        return True
+    parts = {part.lower() for part in rel_path.parts[:-1]}
+    if parts & {"tests", "test", "__tests__"}:
+        return True
+    return rel_path.name.lower().endswith("_test.go")
+
+
+def _is_rust_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
+    if root_is_test_dir:
+        return True
+    parts = {part.lower() for part in rel_path.parts[:-1]}
+    if parts & {"tests", "test", "benches", "examples", "__tests__"}:
+        return True
+    name = rel_path.name.lower()
+    return name.endswith("_test.rs") or name == "tests.rs"
+
+
+def _mask_rust_cfg_test(cleaned: str) -> str:
+    chars = list(cleaned)
+    n = len(chars)
+    for m in re.finditer(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", cleaned):
+        i = m.end()
+        while i < n and chars[i] != "{":
+            if chars[i] == ";":
+                break
+            i += 1
+        if i >= n or chars[i] != "{":
+            continue
+        depth = 0
+        while i < n:
+            ch = chars[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                chars[i] = " "
+                if depth == 0:
+                    break
+            if chars[i] != "\n":
+                chars[i] = " "
+            i += 1
+    return "".join(chars)
+
+
+def _scan_go_file(
+    go_path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    root_is_test_dir: bool = False,
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    try:
+        raw = go_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [
+            UnknownItem(
+                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
+            )
+        ]
+    if _is_go_test_file(rel_path, root_is_test_dir):
+        return [], []
+    cleaned = _strip_js_comments_keep_lines(raw)
+    findings: list[Finding] = []
+    msg = messages.get(
+        "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+        "Avoid default http.Get/Post/Head without timeout or unbounded go func() in loops",
+    )
+    for m in re.finditer(r"\bhttp\.(?:Get|Post|PostForm|Head)\s*\(", cleaned):
+        findings.append(
+            Finding(
+                "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                "error",
+                rel_str,
+                cleaned[: m.start()].count("\n") + 1,
+                msg,
+                f"{m.group(0).strip()} uses http.DefaultClient with no timeout",
+            )
+        )
+    for m_lp in re.finditer(r"\bfor\b[^{;\n]*(?:\{|[^{]*\{)", cleaned):
+        b_start = m_lp.end() - 1
+        depth = 0
+        b_end = b_start
+        while b_end < len(cleaned):
+            ch = cleaned[b_end]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            b_end += 1
+        body = cleaned[b_start : b_end + 1]
+        for m_go in re.finditer(r"\bgo\s+func\s*\(", body):
+            findings.append(
+                Finding(
+                    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                    "error",
+                    rel_str,
+                    cleaned[: b_start + m_go.start()].count("\n") + 1,
+                    msg,
+                    "unbounded go func() spawned inside loop",
+                )
+            )
+    return findings, []
+
+
+def _scan_rust_file(
+    rs_path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    root_is_test_dir: bool = False,
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    try:
+        raw = rs_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [
+            UnknownItem(
+                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
+            )
+        ]
+    if _is_rust_test_file(rel_path, root_is_test_dir):
+        return [], []
+    cleaned = _mask_rust_cfg_test(_strip_js_comments_keep_lines(raw))
+    findings: list[Finding] = []
+    msg = messages.get(
+        "BE_RUST_UNWRAP_IN_PROD",
+        "Avoid .unwrap()/.expect() in production Rust code; propagate errors with ? or match",
+    )
+    for m in re.finditer(r"\.(unwrap|expect)\s*\(", cleaned):
+        findings.append(
+            Finding(
+                "BE_RUST_UNWRAP_IN_PROD",
+                "error",
+                rel_str,
+                cleaned[: m.start()].count("\n") + 1,
+                msg,
+                f".{m.group(1)}() in non-test Rust code can panic in production",
+            )
+        )
+    return findings, []
+
+
 def _collect_backend_files(
     target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
 ) -> list[tuple[Path, Path]]:
     excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
-        if target.suffix.lower() == ".py" or (
-            target.suffix.lower() in JS_TS_EXTENSIONS and not target.name.endswith(".d.ts")
+        ext = target.suffix.lower()
+        if ext in {".py", ".go", ".rs"} or (
+            ext in JS_TS_EXTENSIONS and not target.name.endswith(".d.ts")
         ):
             return [(target, Path(target.name))]
         return []
@@ -1366,8 +1514,9 @@ def _collect_backend_files(
     for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
         if not p.is_file():
             continue
-        if p.suffix.lower() != ".py" and (
-            p.suffix.lower() not in JS_TS_EXTENSIONS or p.name.endswith(".d.ts")
+        ext = p.suffix.lower()
+        if ext not in {".py", ".go", ".rs"} and (
+            ext not in JS_TS_EXTENSIONS or p.name.endswith(".d.ts")
         ):
             continue
         rel = p.relative_to(target)
@@ -1425,8 +1574,13 @@ def check_path_report(
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
     for py_path, rel_path in py_files:
-        if py_path.suffix.lower() == ".py":
+        ext = py_path.suffix.lower()
+        if ext == ".py":
             f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+        elif ext == ".go":
+            f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
+        elif ext == ".rs":
+            f_list, u_list = _scan_rust_file(py_path, rel_path, messages, root_is_test_dir)
         else:
             f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
         if not target.is_file() and gate_common.is_generated_file(py_path):

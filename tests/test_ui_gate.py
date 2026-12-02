@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
+import contract_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import rel_gate  # noqa: E402
@@ -632,6 +633,7 @@ class TestUiGate(unittest.TestCase):
             | set(test_gate.TEST_RULE_IDS)
             | set(ai_gate.AI_RULE_IDS)
             | set(rel_gate.REL_RULE_IDS)
+            | set(contract_gate.CONTRACT_RULE_IDS)
         )
         self.assertEqual(set(zh["messages"].keys()), expected_rules)
 
@@ -711,18 +713,18 @@ class TestUiGate(unittest.TestCase):
                 self.assertEqual(len(paths), 1, f"Domain #{n} ({slug}) must name one SKILL.md")
                 self.assertTrue((ROOT / paths[0]).is_file(), f"Missing {paths[0]}")
 
-        # Parse active/planned domain number sets in README.md, README.zh-CN.md, overview.md
+        # Parse active/planned domain number sets in README.md (zh-CN), README.en.md, overview.md
         def extract_nums(line_text: str) -> set[int]:
             return {int(x) for x in re.findall(r"(?:\*\*|`|^|\s)(\d+)\.\s", line_text)}
 
-        readme_en = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme_en = (ROOT / "README.en.md").read_text(encoding="utf-8")
         self.assertIn(f"{len(active_nums)} / 11 Active", readme_en)
         en_active = next(line for line in readme_en.splitlines() if "**Active (" in line)
         en_planned = next(line for line in readme_en.splitlines() if "**Planned (" in line)
         self.assertEqual(extract_nums(en_active), active_nums)
         self.assertEqual(extract_nums(en_planned), planned_nums)
 
-        readme_zh = (ROOT / "README.zh-CN.md").read_text(encoding="utf-8")
+        readme_zh = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"{len(active_nums)} / 11 已上线", readme_zh)
         zh_active = next(line for line in readme_zh.splitlines() if "**已上线（Active" in line)
         zh_planned = next(line for line in readme_zh.splitlines() if "**规划中（Planned" in line)
@@ -744,11 +746,12 @@ class TestUiGate(unittest.TestCase):
             + len(test_gate.TEST_RULE_IDS)
             + len(ai_gate.AI_RULE_IDS)
             + len(rel_gate.REL_RULE_IDS)
+            + len(contract_gate.CONTRACT_RULE_IDS)
         )
         self.assertIn(f"{total_rules} declared rules", readme_en)
         self.assertIn(f"{total_rules} 条已声明规则", readme_zh)
         self.assertIn(f"{total_rules} 条已声明静态门禁规则", overview)
-        d_n, u_n, b_n, s_n, db_n, t_n, a_n, r_n = (
+        d_n, u_n, b_n, s_n, db_n, t_n, a_n, r_n, c_n = (
             len(doc_gate.DOC_RULE_IDS),
             len(ui_gate.UI_RULE_IDS),
             len(be_gate.BE_RULE_IDS),
@@ -757,15 +760,18 @@ class TestUiGate(unittest.TestCase):
             len(test_gate.TEST_RULE_IDS),
             len(ai_gate.AI_RULE_IDS),
             len(rel_gate.REL_RULE_IDS),
+            len(contract_gate.CONTRACT_RULE_IDS),
         )
         self.assertIn(
             f"{d_n} docs + {u_n} UI + {b_n} Python backend + "
-            f"{s_n} security + {db_n} storage + {t_n} testing + {a_n} AI/RAG + {r_n} release",
+            f"{s_n} security + {db_n} storage + {t_n} testing + "
+            f"{a_n} AI/RAG + {r_n} release + {c_n} contract",
             readme_en,
         )
         self.assertIn(
             f"{d_n} 条文档 + {u_n} 条 UI + {b_n} 条后端 + "
-            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试 + {a_n} 条 AI/RAG + {r_n} 条发布",
+            f"{s_n} 条安全 + {db_n} 条存储 + {t_n} 条测试 + "
+            f"{a_n} 条 AI/RAG + {r_n} 条发布 + {c_n} 条契约",
             readme_zh,
         )
         self.assertIn("scripts/be_gate.py", readme_en)
@@ -780,6 +786,8 @@ class TestUiGate(unittest.TestCase):
         self.assertIn("scripts/ai_gate.py", readme_zh)
         self.assertIn("scripts/rel_gate.py", readme_en)
         self.assertIn("scripts/rel_gate.py", readme_zh)
+        self.assertIn("scripts/contract_gate.py", readme_en)
+        self.assertIn("scripts/contract_gate.py", readme_zh)
         import json
 
         tasks_n = len(json.loads((ROOT / "evals/tasks.json").read_text(encoding="utf-8"))["tasks"])

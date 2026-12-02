@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import contract_gate  # noqa: E402
+
+
+class TestContractGate(unittest.TestCase):
+    def test_self_test_passes(self) -> None:
+        self.assertEqual(contract_gate.run_self_test(), 0)
+
+    def test_env_and_api_path_mismatch_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / ".env.example").write_text("PORT=8000\n", encoding="utf-8")
+            (base / "api.py").write_text(
+                "import os\n"
+                "KEY = os.getenv('STRIPE_SECRET')\n"
+                "@app.get('/api/orders/{order_id}')\n"
+                "def get_order(order_id: int):\n"
+                "    return {}\n",
+                encoding="utf-8",
+            )
+            (base / "ui.ts").write_text(
+                "export const load = () => fetch('/api/invoices/42');\n",
+                encoding="utf-8",
+            )
+            rep = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertEqual(
+                {f.rule_id for f in rep.findings},
+                {"CONTRACT_ENV_UNDECLARED", "CONTRACT_API_PATH_MISMATCH"},
+            )
+
+    def test_wrangler_and_matching_route_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / ".env.template").write_text("PORT=8000\n", encoding="utf-8")
+            (base / "wrangler.toml").write_text("[vars]\nPUBLIC_URL = 'x'\n", encoding="utf-8")
+            (base / "api.py").write_text(
+                "import os\n"
+                "URL = os.environ['PUBLIC_URL']\n"
+                "@app.get('/api/orders/{order_id}')\n"
+                "def get_order(order_id: int):\n"
+                "    return {}\n",
+                encoding="utf-8",
+            )
+            (base / "ui.ts").write_text(
+                "export const load = () => fetch('/api/orders/:id?full=1');\n",
+                encoding="utf-8",
+            )
+            rep = contract_gate.check_path_report(base, lang="zh-CN")
+            self.assertEqual(rep.status, "PASS", rep.findings)
+
+
+if __name__ == "__main__":
+    unittest.main()

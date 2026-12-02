@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import gate_common
+
+CONTRACT_RULE_IDS = (
+    "CONTRACT_ENV_UNDECLARED",
+    "CONTRACT_API_PATH_MISMATCH",
+    "CONTRACT_DECODE_ERROR",
+)
+
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    "dist",
+    "build",
+    "tests",
+    "test",
+    "__tests__",
+    "examples",
+}
+
+CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+STD_ENV_IGNORE = {
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "CI",
+    "NODE_ENV",
+    "PWD",
+    "SHELL",
+    "TERM",
+    "LANG",
+    "LC_ALL",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+}
+STD_ENV_PREFIXES = ("GITHUB_", "DEV_SKILLS_", "PYTEST_", "NPM_", "CARGO_", "GO")
+
+PY_ENV_RE = re.compile(
+    r"""\b(?:os\.getenv|os\.environ\.get)\s*\(\s*['"]([A-Z][A-Z0-9_]{1,})['"]"""
+    r"""|\bos\.environ\s*\[\s*['"]([A-Z][A-Z0-9_]{1,})['"]\s*\]"""
+)
+JS_ENV_RE = re.compile(r"\b(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]{1,})\b")
+
+PY_ROUTE_RE = re.compile(
+    r"""@(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*['"](/api/[^'"]+)['"]"""
+)
+JS_ROUTE_RE = re.compile(
+    r"""\b(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*['"](/api/[^'"]+)['"]"""
+)
+FE_API_RE = re.compile(
+    r"""\b(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(\s*['"](/api/[^'"?]+)"""
+)
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule_id: str
+    severity: str
+    file: str
+    line: int
+    message: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class UnknownItem:
+    code: str
+    file: str
+    line: int
+    detail: str
+
+
+@dataclass(frozen=True)
+class GateReport:
+    status: str
+    passed: bool | None
+    scanned_files: int
+    findings: list[Finding]
+    unknowns: list[UnknownItem]
+    warnings: list[Finding] = field(default_factory=list)
+
+
+def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
+    base = locales_dir or (Path(__file__).resolve().parent.parent / "locales")
+    target = base / f"{lang}.json"
+    if not target.is_file():
+        avail = sorted(p.stem for p in base.glob("*.json")) if base.is_dir() else []
+        raise FileNotFoundError(f"Locale {lang!r} not found in {base}. Available: {avail}")
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+def _norm_api_path(path_str: str) -> str:
+    clean = path_str.split("?", 1)[0].rstrip("/") or "/"
+    clean = re.sub(r"\{[^}]+\}", "{p}", clean)
+    clean = re.sub(r":[A-Za-z_][A-Za-z0-9_]*", "{p}", clean)
+    return clean
+
+
+def _load_declared_envs(root: Path) -> tuple[bool, set[str]]:
+    env_files = [
+        p
+        for p in (root / ".env.example", root / ".env.template", root / ".env.sample")
+        if p.is_file()
+    ]
+    if not env_files:
+        return False, set()
+    declared: set[str] = set()
+    for ef in env_files:
+        for ln in ef.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            s = ln.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            key = s.split("=", 1)[0].strip()
+            if key:
+                declared.add(key)
+    wrangler = root / "wrangler.toml"
+    if wrangler.is_file():
+        wtxt = wrangler.read_text(encoding="utf-8-sig", errors="replace")
+        for m in re.finditer(r"^\s*([A-Z][A-Z0-9_]+)\s*=", wtxt, re.M):
+            declared.add(m.group(1))
+    return True, declared
+
+
+def check_path_report(
+    target: Path,
+    lang: str = "zh-CN",
+    locales_dir: Path | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
+    baseline_path: Path | None = None,
+    no_suppress: bool = False,
+) -> GateReport:
+    target = target.resolve()
+    locale = load_locale(lang, locales_dir=locales_dir)
+    messages: dict[str, str] = locale["messages"]
+    if not target.exists():
+        return GateReport(
+            status="UNKNOWN",
+            passed=None,
+            scanned_files=0,
+            findings=[],
+            unknowns=[UnknownItem("CONTRACT_TARGET_NOT_FOUND", target.as_posix(), 0, "missing")],
+        )
+
+    files = (
+        [(target, Path(target.name))]
+        if target.is_file()
+        else [
+            (p, p.relative_to(target))
+            for p in gate_common.walk_files_pruned(target, SKIP_DIRS)
+            if p.is_file() and p.suffix.lower() in CODE_EXTS
+        ]
+    )
+    if not files:
+        return GateReport(status="PASS", passed=True, scanned_files=0, findings=[], unknowns=[])
+
+    has_env_manifest, declared_envs = (
+        _load_declared_envs(target) if target.is_dir() else (False, set())
+    )
+    backend_routes: set[str] = set()
+    fe_calls: list[tuple[str, int, str]] = []
+    findings: list[Finding] = []
+    unknowns: list[UnknownItem] = []
+
+    for fp, rel in files:
+        rel_str = rel.as_posix()
+        try:
+            raw = fp.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            unknowns.append(
+                UnknownItem(
+                    "CONTRACT_DECODE_ERROR",
+                    rel_str,
+                    1,
+                    messages.get("CONTRACT_DECODE_ERROR", str(exc)[:120]),
+                )
+            )
+            continue
+
+        ext = fp.suffix.lower()
+        if has_env_manifest:
+            pat = PY_ENV_RE if ext == ".py" else JS_ENV_RE
+            for m in pat.finditer(raw):
+                key = next((g for g in m.groups() if g), "")
+                if (
+                    not key
+                    or key in STD_ENV_IGNORE
+                    or key.startswith(STD_ENV_PREFIXES)
+                    or key in declared_envs
+                ):
+                    continue
+                ln = 1 + raw[: m.start()].count("\n")
+                findings.append(
+                    Finding(
+                        "CONTRACT_ENV_UNDECLARED",
+                        "error",
+                        rel_str,
+                        ln,
+                        messages.get("CONTRACT_ENV_UNDECLARED", "Undeclared env var"),
+                        f"env var {key!r} not declared in .env.example/.env.template",
+                    )
+                )
+
+        r_pat = PY_ROUTE_RE if ext == ".py" else JS_ROUTE_RE
+        for m in r_pat.finditer(raw):
+            backend_routes.add(_norm_api_path(m.group(1)))
+        if ext != ".py":
+            for m in FE_API_RE.finditer(raw):
+                ln = 1 + raw[: m.start()].count("\n")
+                fe_calls.append((rel_str, ln, m.group(1)))
+
+    if backend_routes and fe_calls:
+        for rel_str, ln, raw_path in fe_calls:
+            norm = _norm_api_path(raw_path)
+            if norm not in backend_routes:
+                findings.append(
+                    Finding(
+                        "CONTRACT_API_PATH_MISMATCH",
+                        "error",
+                        rel_str,
+                        ln,
+                        messages.get("CONTRACT_API_PATH_MISMATCH", "API path mismatch"),
+                        f"frontend calls {raw_path!r} (no matching backend route)",
+                    )
+                )
+
+    findings, _ = gate_common.filter_suppressed_findings(
+        findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
+    )
+    if baseline_path is not None:
+        findings, _ = gate_common.filter_baseline(
+            findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
+        )
+    findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
+    status = "FAIL" if findings else ("UNKNOWN" if unknowns else "PASS")
+    return GateReport(
+        status=status,
+        passed=(True if status == "PASS" else (None if status == "UNKNOWN" else False)),
+        scanned_files=len(files),
+        findings=findings,
+        unknowns=unknowns,
+    )
+
+
+def run_self_test() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        (base / ".env.example").write_text("PORT=8000\n", encoding="utf-8")
+        (base / "server.py").write_text(
+            "import os\nKEY = os.getenv('MISSING_SECRET')\n"
+            "@app.get('/api/orders/{order_id}')\ndef get_order(order_id: int):\n    return {}\n",
+            encoding="utf-8",
+        )
+        (base / "client.ts").write_text(
+            "export const load = () => fetch('/api/invoices/42');\n", encoding="utf-8"
+        )
+        rep = check_path_report(base, lang="en")
+        ids = {f.rule_id for f in rep.findings}
+        if ids != {"CONTRACT_ENV_UNDECLARED", "CONTRACT_API_PATH_MISMATCH"}:
+            print(f"[FAIL] contract_gate self-test unexpected ids: {ids}")
+            return 1
+    print("[PASS] contract_gate self-test OK")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(prog="contract_gate")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("self-test")
+    chk = sub.add_parser("check")
+    chk.add_argument("target", type=Path)
+    chk.add_argument("--lang", default="zh-CN")
+    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--no-suppress", action="store_true")
+    args = p.parse_args(argv)
+    if args.command == "self-test":
+        return run_self_test()
+    rep = check_path_report(args.target, lang=args.lang, no_suppress=args.no_suppress)
+    if args.format == "json":
+        print(json.dumps(asdict(rep), ensure_ascii=False, indent=2))
+    elif rep.status == "PASS":
+        print(f"[PASS] contract_gate clean ({rep.scanned_files} file(s))")
+    else:
+        for f in rep.findings:
+            print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+    return 0 if rep.passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

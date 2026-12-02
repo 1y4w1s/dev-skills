@@ -126,7 +126,7 @@ def write_claude_hooks(
         hooks = {}
         data["hooks"] = hooks
     entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
-    for ev in ("PreToolUse", "PostToolUse", "Stop"):
+    for ev in ("PreToolUse", "PostToolUse", "Stop", "SessionStart"):
         arr = hooks.get(ev)
         if not isinstance(arr, list):
             arr = []

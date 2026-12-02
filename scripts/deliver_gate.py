@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
+import contract_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import gate_common  # noqa: E402
@@ -53,7 +55,15 @@ READ_ONLY_TOOLS = {
     "aki__chrome_profiles",
     "aki__akidevrule_context",
 }
-ALLOWED_HOOK_EVENTS = {"Stop", "PreToolUse", "PostToolUse", "SubagentStop", "TaskCompleted"}
+ALLOWED_HOOK_EVENTS = {
+    "Stop",
+    "PreToolUse",
+    "PostToolUse",
+    "SubagentStop",
+    "TaskCompleted",
+    "SessionStart",
+    "UserPromptSubmit",
+}
 
 
 def _fmt_sample(items: list[Any], limit: int = 3) -> str:
@@ -269,6 +279,25 @@ def run_deliver_gate(
         failures.append(
             f"rel_gate: {len(rel_rep.findings)} finding(s), {len(rel_rep.unknowns)} unknown(s)"
             f"{_fmt_sample(rel_rep.findings)}"
+        )
+
+    checked.append("contract_gate")
+    contract_rep = contract_gate.check_path_report(
+        root,
+        lang=lang,
+        exclude_paths=exclude_paths,
+        baseline_path=baseline_path,
+        no_suppress=no_suppress,
+    )
+    total_scanned += contract_rep.scanned_files
+    if contract_rep.status == "ERROR":
+        failures.append("contract_gate: ERROR")
+    elif contract_rep.scanned_files > 0 and (
+        contract_rep.findings or (strict_unknown and contract_rep.unknowns)
+    ):
+        failures.append(
+            f"contract_gate: {len(contract_rep.findings)} finding(s), "
+            f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_rep.findings)}"
         )
 
     if prd is None and arch is None:
@@ -698,6 +727,176 @@ def _update_doom_loop_state(
     return hist.count(call_id)
 
 
+_COMPACT_INVARIANTS = (
+    "DEV-SKILLS INVARIANTS: 1) Run deliver_gate.py --tier full before final handoff; "
+    "2) Keep scripts/skills/locales/README/overview SSoT in sync; "
+    "3) Never bypass hooks, leak secrets, or run destructive DDL; "
+    "4) Verify runtime and tests on real changed targets."
+)
+
+
+def _hook_state_file(session_key: str) -> tuple[Path, Path]:
+    state_root = Path(
+        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
+        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
+    )
+    digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
+    return state_root, state_root / f"{digest}.json"
+
+
+def _load_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        if path.is_file():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return loaded
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def _save_json_dict(state_root: Path, path: Path, data: dict[str, Any]) -> None:
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _handle_lifecycle_context_hook(
+    hook_event: str, payload: dict[str, Any], session_key: str
+) -> int:
+    source = str(payload.get("source", "")).lower()
+    state_root, state_file = _hook_state_file(session_key)
+    data = _load_json_dict(state_file)
+    already = bool(data.get("__invariants_injected__"))
+    if hook_event == "SessionStart" or source == "compact" or not already:
+        data["__invariants_injected__"] = True
+        _save_json_dict(state_root, state_file, data)
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": hook_event,
+                        "additionalContext": _COMPACT_INVARIANTS,
+                    }
+                }
+            )
+        )
+    return 0
+
+
+def _check_concurrent_writer_warning(
+    session_key: str, touched_file: Path, repo_root: Path
+) -> str | None:
+    state_root = Path(
+        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
+        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
+    )
+    repo_digest = hashlib.sha256(str(repo_root.resolve()).encode("utf-8")).hexdigest()[:16]
+    writers_file = state_root / f"writers_{repo_digest}.json"
+    data = _load_json_dict(writers_file)
+    fkey = str(touched_file.resolve())
+    now = time.time()
+    warn: str | None = None
+    prev = data.get(fkey)
+    if isinstance(prev, dict):
+        prev_sid = str(prev.get("session_id", ""))
+        prev_ts = prev.get("ts")
+        if prev_sid and prev_sid != session_key and isinstance(prev_ts, (int, float)):
+            age = int(max(0, now - float(prev_ts)))
+            if age <= 120:
+                warn = (
+                    f"CONCURRENT_SESSION_WARNING ({touched_file.name}): "
+                    f"another session wrote this file {age}s ago; re-read before editing."
+                )
+    data[fkey] = {"session_id": session_key, "ts": now}
+    _save_json_dict(state_root, writers_file, data)
+    return warn
+
+
+def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
+    try:
+        st_proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if st_proc.returncode != 0 or not st_proc.stdout.strip():
+        return None
+    matched: list[str] = []
+    seen: set[str] = set()
+    for ln in st_proc.stdout.splitlines():
+        if len(ln) < 4:
+            continue
+        rel_str = ln[3:].strip().split(" -> ")[-1].strip().strip('"')
+        p = Path(rel_str)
+        if p.suffix.lower() != ".py":
+            continue
+        if p.parts and p.parts[0] in {"tests", "test"} and p.name.startswith("test_"):
+            cand = (repo_root / p).resolve()
+        else:
+            cand = (repo_root / "tests" / f"test_{p.stem}.py").resolve()
+        if cand.is_file():
+            try:
+                rel_cand = cand.relative_to(repo_root.resolve()).as_posix()
+            except ValueError:
+                rel_cand = str(cand)
+            if rel_cand not in seen:
+                seen.add(rel_cand)
+                matched.append(rel_cand)
+    if not matched:
+        return None
+    try:
+        df_proc = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+        diff_blob = df_proc.stdout if df_proc.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        diff_blob = ""
+    diff_hash = hashlib.sha256((st_proc.stdout + "\n" + diff_blob).encode("utf-8")).hexdigest()[:16]
+    state_root, state_file = _hook_state_file(session_key)
+    data = _load_json_dict(state_file)
+    if data.get("__stop_tests_passed_hash__") == diff_hash:
+        return None
+    try:
+        t_proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", *matched],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8.0,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"STOP_ASSOCIATED_TESTS_FAILED ({len(matched)} file(s)): pytest timed out after 8s"
+    except OSError as exc:
+        return f"STOP_ASSOCIATED_TESTS_FAILED ({len(matched)} file(s)): {exc}"
+    if t_proc.returncode != 0:
+        tail = (t_proc.stdout or t_proc.stderr or "").strip().splitlines()
+        summary = tail[-1][:180] if tail else f"exit {t_proc.returncode}"
+        return f"STOP_ASSOCIATED_TESTS_FAILED ({', '.join(matched)}): {summary}"
+    data["__stop_tests_passed_hash__"] = diff_hash
+    _save_json_dict(state_root, state_file, data)
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -710,6 +909,7 @@ def main(argv: list[str] | None = None) -> int:
     touched_file: Path | None = None
     hook_tool_input: dict[str, Any] | None = None
     repo_root = target
+    stop_run_tests = False
     if args.command == "hook":
         try:
             if not sys.stdin.isatty():
@@ -729,6 +929,13 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 if hook_event == "Stop" and payload.get("stop_hook_active") is True:
                     return 0
+                stop_run_tests = (
+                    hook_event == "Stop"
+                    and (
+                        os.environ.get("DEV_SKILLS_STOP_TESTS") == "1"
+                        or payload.get("run_affected_tests") is True
+                    )
+                )
                 hook_tool_name = ''
                 if hook_event in {'PreToolUse', 'PostToolUse'}:
                     tname = payload.get('tool_name')
@@ -751,6 +958,8 @@ def main(argv: list[str] | None = None) -> int:
                     target = Path(cwd_val)
                     repo_root = target
                 session_key = str(payload.get("session_id") or repo_root.resolve())
+                if hook_event in {"SessionStart", "UserPromptSubmit"}:
+                    return _handle_lifecycle_context_hook(hook_event, payload, session_key)
                 if hook_event in {'PreToolUse', 'PostToolUse'}:
                     ti = payload.get('tool_input')
                     if isinstance(ti, dict):
@@ -816,7 +1025,19 @@ def main(argv: list[str] | None = None) -> int:
                         f'DOOM_LOOP_DETECTED ({doom_count}x {hook_tool_name}): '
                         'load skills/systematic-debugging/references/root-cause-checklist.md',
                     )
+                if hook_event == "Stop" and stop_run_tests:
+                    test_err = _run_diff_bound_stop_tests(
+                        repo_root, session_key or str(repo_root.resolve())
+                    )
+                    if test_err:
+                        return _emit_hook_block(hook_event, test_err)
                 if hook_event == 'PreToolUse' and touched_file is not None:
+                    ctx_parts: list[str] = []
+                    conc_warn = _check_concurrent_writer_warning(
+                        session_key or str(repo_root.resolve()), touched_file, repo_root
+                    )
+                    if conc_warn:
+                        ctx_parts.append(conc_warn)
                     high_blast = _is_high_blast_path(touched_file, repo_root)
                     sym = _extract_probe_symbol(touched_file, hook_tool_input)
                     callers = _find_cross_file_callers(touched_file, repo_root, sym) if sym else []
@@ -827,7 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
                             if callers
                             else ""
                         )
-                        hint = (
+                        ctx_parts.append(
                             f"CHANGE_IMPACT_HINT ({touched_file.name}): "
                             + (
                                 "high-blast-radius path; "
@@ -837,12 +1058,13 @@ def main(argv: list[str] | None = None) -> int:
                             + "confirm Two-Way vs One-Way reversibility per "
                             "skills/change-impact/SKILL.md." + caller_note
                         )
+                    if ctx_parts:
                         print(
                             json.dumps(
                                 {
                                     "hookSpecificOutput": {
                                         "hookEventName": "PreToolUse",
-                                        "additionalContext": hint,
+                                        "additionalContext": " ".join(ctx_parts),
                                     }
                                 }
                             )

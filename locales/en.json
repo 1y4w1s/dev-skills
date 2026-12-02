@@ -101,6 +101,11 @@
     "REL_DECODE_ERROR": "Release/infra target file is not valid UTF-8 or has a Python syntax error",
     "SEC_SKILL_INJECTION_OR_EXFIL": "Skill markdown contains prompt injection, hidden control characters, pipe-to-shell, or credential exfiltration",
     "BE_FOREACH_ASYNC": "Avoid Array.forEach(async ...); callbacks are unawaited and drop errors/backpressure — use for..of or bounded Promise.all",
-    "REL_LOCKFILE_OUT_OF_SYNC": "CI workflow uses frozen/ci install without the matching lockfile in repo root"
+    "REL_LOCKFILE_OUT_OF_SYNC": "CI workflow uses frozen/ci install without the matching lockfile in repo root",
+    "CONTRACT_ENV_UNDECLARED": "Environment variable read in code is missing from .env.example / .env.template / wrangler.toml",
+    "CONTRACT_API_PATH_MISMATCH": "Frontend API request path has no matching backend route definition",
+    "CONTRACT_DECODE_ERROR": "Contract scan target file is not valid UTF-8 and could not be decoded",
+    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE": "Avoid default http.Get/Post/Head (no timeout) or unbounded go func() inside loops",
+    "BE_RUST_UNWRAP_IN_PROD": "Avoid .unwrap()/.expect() in non-test Rust code; propagate errors with ? or match"
   }
 }

@@ -150,5 +150,30 @@ class TestL3bRunner(unittest.TestCase):
             self.assertEqual(mut_ok["status"], "PASS")
 
 
+    def test_non_empty_upgrade_migration_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mig = base / "migrations"
+            mig.mkdir()
+            (mig / "001_init.sql").write_text(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);\n",
+                encoding="utf-8",
+            )
+            (mig / "002_bad_notnull.sql").write_text(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL;\n",
+                encoding="utf-8",
+            )
+            bad = l3b_runner.probe_sqlite_migrations(base)
+            self.assertEqual(bad.status, "FAIL")
+            self.assertIn("default value", bad.detail.lower())
+
+            (mig / "002_bad_notnull.sql").write_text(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';\n",
+                encoding="utf-8",
+            )
+            ok = l3b_runner.probe_sqlite_migrations(base)
+            self.assertEqual(ok.status, "PASS")
+            self.assertIn("seeded upgrade row", ok.detail)
+
 if __name__ == "__main__":
     unittest.main()
