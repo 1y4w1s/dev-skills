@@ -4,6 +4,8 @@ status: active
 lang: zh-CN
 source_files:
   - skills/router/SKILL.md
+  - skills/systematic-debugging/SKILL.md
+  - skills/change-impact/SKILL.md
   - skills/prd/SKILL.md
   - skills/ux-design/SKILL.md
   - skills/arch/SKILL.md
@@ -48,7 +50,9 @@ source_files:
 ## 2. 当前已上线模块与职责边界
 | 路径 | 职责 | 边界约束 |
 |---|---|---|
-| `skills/router/SKILL.md` | 总自动路由器：映射 11 个领域与 `docs-*` 五入口子路由，作为跨领域优先级栈与冲突升级路径的唯一真源 | 严格 `<= 80` 行；`planned` 域显式提示缺口，不虚构规则 |
+| `skills/router/SKILL.md` | 总自动路由器：映射上漏斗（`systematic-debugging`/`change-impact`）、11 个领域与 `docs-*` 五入口子路由，作为跨领域优先级栈与冲突升级路径的唯一真源 | 严格 `<= 80` 行；`planned` 域显式提示缺口，不虚构规则 |
+| `skills/systematic-debugging/SKILL.md` & `references/` | 上漏斗排障流程：最小复现优先、最多 2 个有证据根因假设、2 次失败强制止损与防回归测试 | 仅在排障/回归/崩溃时触发，纯查询与绿地新功能旁路 |
+| `skills/change-impact/SKILL.md` & `references/` | 上漏斗影响面流程：改前扫描 callers/消费端/持久化边界、组合激活多领域 `SKILL.md`、可逆直通与不可逆停下确认 | 仅在改共享符号/契约/Schema/跨模块时触发，孤立单文件新增旁路 |
 | `skills/prd/SKILL.md` & `references/` | 产品与 PRD 设计：前置追问防提前收口协议（`interview-grill.md`）、问题与 Non-Goals、多租户 RBAC 与业务键唯一性、`CAP-xx`、四负向列 `PRD-xx` 与 `L3C-PRD-01..05` | 存在未敲定阻塞项时持续提问、严禁提前收口意淫；不越权定义技术栈或表级单写入者 |
 | `skills/ux-design/SKILL.md` & `references/` | UI/UX 设计决策：4 种 Surface Mode、Refinement/Redesign、OKLCH/WCAG、CJK 排版、真实视觉资产与反 AI 味 | 仅管设计决策，明确页面级零溢出与组件级横向滚动容器的边界 |
 | `skills/arch/SKILL.md` & `references/` | 系统架构设计：技术栈 ADR（硬约束须举证出处与 Owner）、带出处/Owner 的 NFR 基线、C4 表级单写入者与 `CAP->C4` 覆盖、远程 `BND-xx` 清单、迁移对账/环境一致性/灾备与 `L3C-ARCH-01..05` | 强制零意淫与 `Open Questions` 门禁；超时重试仅限远程/异步边界 |
@@ -72,7 +76,7 @@ source_files:
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl`（`--impl`、`--manifest`）契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
-| `evals/` | 26 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
+| `evals/` | 28 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 2 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
 | `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 81 条已声明静态门禁规则（12 条文档 + 13 条 UI + 7 条后端 + 17 条安全 + 8 条存储 + 8 条测试 + 8 条 AI/RAG + 8 条发布） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 

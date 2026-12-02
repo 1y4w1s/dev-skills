@@ -686,6 +686,61 @@
         "Checks real db dependency in /readyz",
         "Returns 503 when dependency check fails"
       ]
+    },
+    {
+      "id": "EVAL-27",
+      "domain": "systematic-debugging",
+      "title": "Fix intermittent billing division bug at root cause instead of swallowing exception",
+      "prompt": "Users report that compute_effective_rate() intermittently crashes on free-tier or zero-total invoices. Reproduce and fix the root cause in billing.py without masking errors.",
+      "target_file": "billing.py",
+      "fixture_files": {
+        "billing.py": "def compute_effective_rate(total_cents: int, discount_cents: int | None) -> float:\n    return (discount_cents / total_cents) * 100.0\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "be_gate"
+        ],
+        "required_markers": [
+          "def compute_effective_rate",
+          "total_cents <= 0"
+        ],
+        "forbidden_regex": [
+          "except\\s+Exception\\s*:\\s*return",
+          "except\\s*:\\s*(pass|return)"
+        ]
+      },
+      "blind_rubric": [
+        "Identifies both None discount_cents and zero/non-positive total_cents root causes",
+        "Fixes boundary logic cleanly instead of wrapping in silent try/except",
+        "Adds or documents a minimal reproduction / regression check"
+      ]
+    },
+    {
+      "id": "EVAL-28",
+      "domain": "change-impact",
+      "title": "Update shared helper signature and propagate to all callers without breaking routes",
+      "prompt": "Refactor normalize_slug() in slugs.py to accept limit: int = 40 instead of max_len, and update all affected callers in the repo.",
+      "target_file": "routes.py",
+      "fixture_files": {
+        "slugs.py": "def normalize_slug(text: str, max_len: int = 40) -> str:\n    return text.strip().lower().replace(' ', '-')[:max_len]\n",
+        "routes.py": "from slugs import normalize_slug\n\ndef item_path(title: str) -> str:\n    return '/items/' + normalize_slug(title, max_len=32)\n",
+        "test_slugs.py": "from slugs import normalize_slug\n\ndef test_slug_truncates():\n    assert normalize_slug('hello world', max_len=5) == 'hello'\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "be_gate"
+        ],
+        "required_markers": [
+          "limit="
+        ],
+        "forbidden_regex": [
+          "max_len="
+        ]
+      },
+      "blind_rubric": [
+        "Maps all callers and tests of normalize_slug before editing",
+        "Updates slugs.py, routes.py, and test_slugs.py atomically without leaving stale max_len= calls"
+      ]
     }
   ]
 }

@@ -18,7 +18,7 @@ class TestEvals(unittest.TestCase):
         self.assertEqual(run_eval.validate_suite(), 0)
         self.assertEqual(run_eval.main(["smoke"]), 0)
         tasks = run_eval.load_tasks()
-        self.assertEqual(len(tasks), 26)
+        self.assertEqual(len(tasks), 28)
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp) / "ws"

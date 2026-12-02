@@ -1,0 +1,29 @@
+---
+name: systematic-debugging
+description: Cross-cutting pre-fix debugging workflow for crashes, regressions, flaky failures, and unexpected runtime behavior. Enforces minimal reproduction, evidence-backed root-cause hypotheses, 2-attempt stop-loss, and regression tests.
+---
+
+# Systematic Debugging (`systematic-debugging`)
+
+## Funnel Role & Bypass Boundary
+- **Role**: Upper-funnel workflow skill (`Cross-Cutting`). Runs **before** editing any code when fixing bugs, regressions, crashes, or flaky tests; pairs with `change-impact` if the fix touches shared boundaries, then activates the affected domain skills (`backend`, `frontend`, `storage`, `testing`) and closes via `deliver_gate`.
+- **Bypass**: Skip for read-only explanations or greenfield feature work with no failing behavior.
+
+## Mandatory 4-Step Convergence Protocol
+1. **Reproduce First (Zero Guess-Patching)**:
+   - Establish a minimal, repeatable failing command, request, or test case before editing any file.
+   - If the failure is not yet reproducible, add targeted logging or isolate inputs first—never edit code on a hunch.
+2. **Hypothesize With Evidence (`<= 2` Hypotheses)**:
+   - State at most two concrete root-cause hypotheses backed by observed stack traces, logs, state diffs, or exact code paths (`file:line`).
+   - Distinguish the **symptom** (where it crashed) from the **origin** (where invalid state or timing entered).
+3. **Stop-Loss Rule (`2-Attempt Cap`)**:
+   - If a fix fails reproduction twice, **STOP** patching the same symptom.
+   - Discard the failed patch, challenge your assumptions about callers/state/environment, and load `references/root-cause-checklist.md`.
+4. **Fix Root Cause + Regression Guard**:
+   - Fix the underlying cause—never silence exceptions (`except Exception: pass`) or add speculative fake fallbacks (`BE_BARE_OR_SILENT_EXCEPT`).
+   - Add a targeted regression test proving the failure cannot silently return, then run `deliver_gate`.
+
+## Progressive Reference Loading
+| Task Facet | Load Reference |
+|---|---|
+| Flaky timing, async races, state corruption, env/encoding drift, binary search | `skills/systematic-debugging/references/root-cause-checklist.md` |

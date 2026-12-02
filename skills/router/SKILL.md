@@ -17,6 +17,14 @@ description: Master automatic router for dev-skills. Classifies engineering task
    - **Testing (`testing`)**: `Business Invariants & Anti-Cheating > Real Fidelity > Determinism > Speed` (trace `PRD-xx`/`BND-xx` & upgrade parity).
    - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
 
+## Upper Funnel (Cross-Cutting Pre-Domain Triage)
+Skip for read-only lookups or isolated single-file additions; run **before** domain skills when triggered:
+
+| Workflow | Trigger Signals | Skill Entry |
+|---|---|---|
+| Systematic Debugging (`systematic-debugging`) | bug, crash, regression, flaky failure, traceback, unexpected runtime behavior | `skills/systematic-debugging/SKILL.md` |
+| Change Impact (`change-impact`) | brownfield refactor, shared helper, API contract, schema change, callers, blast radius | `skills/change-impact/SKILL.md` |
+
 ## Domain Routing Table (11 Lifecycle Domains — 11 Active, 0 Planned)
 
 | # | Domain | Status | Trigger Signals | Skill Entry |

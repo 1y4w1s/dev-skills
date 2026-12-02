@@ -40,6 +40,8 @@ ACTIVE_DOMAINS = {
     "ai",
     "release",
     "docs-orchestrator",
+    "systematic-debugging",
+    "change-impact",
 }
 VALID_GATES = {
     "db_gate",
