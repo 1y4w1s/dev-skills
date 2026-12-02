@@ -83,9 +83,22 @@ def _collect_targets(target: Path) -> dict[str, list[Path]]:
         and f.suffix.lower() in {".yml", ".yaml"}
     ]
     code_files = [
-        f for f in files if f.suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".go"}
+        f
+        for f in files
+        if f.suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"}
     ]
-    return {"sql": sql_files, "docker": dockerfiles, "workflows": workflows, "code": code_files}
+    ts_configs = [f for f in files if f.name == "tsconfig.json"]
+    go_mods = [f for f in files if f.name == "go.mod"]
+    cargo_tomls = [f for f in files if f.name == "Cargo.toml"]
+    return {
+        "sql": sql_files,
+        "docker": dockerfiles,
+        "workflows": workflows,
+        "code": code_files,
+        "ts": ts_configs,
+        "go": go_mods,
+        "rust": cargo_tomls,
+    }
 
 
 def probe_sqlite_migrations(target: Path) -> EngineResult:
@@ -188,6 +201,14 @@ def run_l3b(
         specs.append(("actionlint", "release", ["actionlint"]))
     if buckets["docker"]:
         specs.append(("hadolint", "release", ["hadolint", *[str(p) for p in buckets["docker"]]]))
+    if buckets["ts"]:
+        specs.append(("tsc", "frontend/backend", ["tsc", "--noEmit"]))
+    if buckets["go"]:
+        specs.append(("golangci-lint", "backend/go", ["golangci-lint", "run"]))
+    if buckets["rust"]:
+        specs.append(
+            ("cargo", "backend/rust", ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"])
+        )
 
     results: list[EngineResult] = []
     for eng, dom, cmd in specs:

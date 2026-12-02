@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import sec_gate  # noqa: E402
+
+HOST_REL_DIRS = {
+    "claude": Path(".claude") / "skills" / "dev-skills",
+    "codex": Path(".codex") / "skills" / "dev-skills",
+    "cursor": Path(".cursor") / "skills" / "dev-skills",
+}
+
+
+def resolve_host_dest(host: str, home_dir: Path | None = None) -> Path:
+    if host not in HOST_REL_DIRS:
+        raise ValueError(f"Unsupported host: {host}")
+    base = home_dir if home_dir is not None else Path.home()
+    return base / HOST_REL_DIRS[host]
+
+
+def sync_skills(
+    source_root: Path,
+    dest_dir: Path,
+    *,
+    dry_run: bool = False,
+    skip_audit: bool = False,
+) -> dict[str, Any]:
+    skills_dir = source_root / "skills"
+    if not skills_dir.is_dir():
+        raise FileNotFoundError(f"skills directory not found: {skills_dir}")
+
+    if not skip_audit:
+        rep = sec_gate.check_path_report(skills_dir, lang="en")
+        if not rep.passed:
+            return {
+                "status": "BLOCKED_BY_SEC_GATE",
+                "passed": False,
+                "installed": [],
+                "findings": len(rep.findings),
+            }
+
+    skill_dirs = sorted(
+        p for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()
+    )
+    installed: list[str] = []
+    if not dry_run:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+    for sdir in skill_dirs:
+        target = dest_dir / sdir.name
+        if not dry_run:
+            if target.exists():
+                shutil.rmtree(target)
+            shutil.copytree(
+                sdir,
+                target,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+        installed.append(sdir.name)
+    return {
+        "status": "DRY_RUN" if dry_run else "INSTALLED",
+        "passed": True,
+        "dest": str(dest_dir),
+        "count": len(installed),
+        "installed": installed,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="install_skills",
+        description="Sync dev-skills into Claude Code, Codex, or Cursor with sec_gate pre-audit.",
+    )
+    p.add_argument("--host", choices=sorted(HOST_REL_DIRS), default="claude")
+    p.add_argument("--dest", type=Path, default=None)
+    p.add_argument("--source", type=Path, default=SCRIPTS_DIR.parent)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--skip-audit", action="store_true")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    dest = args.dest if args.dest is not None else resolve_host_dest(args.host)
+    rep = sync_skills(args.source, dest, dry_run=args.dry_run, skip_audit=args.skip_audit)
+    if not rep["passed"]:
+        print(f"[FAIL] {rep['status']} ({rep.get('findings', 0)} finding(s))")
+        return 1
+    print(f"[{rep['status']}] synced {rep['count']} skill(s) -> {rep['dest']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -100,6 +100,7 @@
     "REL_GHA_SHALLOW_OR_MISSING_TOKEN": "发布工作流须设置 checkout fetch-depth: 0 并显式声明 id-token/contents: write 权限",
     "REL_CHANGELOG_INVALID_FORMAT": "CHANGELOG.md 须符合 Keep a Changelog 规范（裸 SemVer 标题与标准子章节）",
     "REL_HARDCODED_READY_OK": "/ready 或 /readyz 探针必须真实校验依赖状态，禁止硬编码返回 ok",
-    "REL_DECODE_ERROR": "发布/基础设施目标文件不是有效 UTF-8 或存在 Python 语法错误"
+    "REL_DECODE_ERROR": "发布/基础设施目标文件不是有效 UTF-8 或存在 Python 语法错误",
+    "SEC_SKILL_INJECTION_OR_EXFIL": "Skill 文档存在提示注入、隐藏零宽/双向控制字符、管道执行远端脚本或敏感凭据外泄风险"
   }
 }

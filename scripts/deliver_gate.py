@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -376,6 +379,48 @@ def _emit_hook_block(hook_event: str, reason: str) -> int:
     return 2
 
 
+HIGH_BLAST_PATH_MARKERS = ("migrations/", "schemas/", "/api/", ".github/workflows/")
+HIGH_BLAST_FILENAMES = {"pyproject.toml", "package.json", "tsconfig.json"}
+
+
+def _is_high_blast_path(cand: Path, repo_root: Path) -> bool:
+    try:
+        rel = cand.resolve().relative_to(repo_root.resolve()).as_posix().lower()
+    except ValueError:
+        rel = cand.as_posix().lower()
+    if cand.name.lower() in HIGH_BLAST_FILENAMES:
+        return True
+    return any(
+        marker in rel or rel.startswith(marker.lstrip("/")) for marker in HIGH_BLAST_PATH_MARKERS
+    )
+
+
+def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> int:
+    state_root = Path(
+        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
+        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
+    )
+    digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
+    state_file = state_root / f"{digest}.json"
+    file_key = str(file_path.resolve())
+    data: dict[str, int] = {}
+    try:
+        if state_file.is_file():
+            loaded = json.loads(state_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = {str(k): int(v) for k, v in loaded.items() if isinstance(v, int)}
+    except (OSError, ValueError, json.JSONDecodeError):
+        data = {}
+    count = 0 if passed else data.get(file_key, 0) + 1
+    data[file_key] = count
+    try:
+        state_root.mkdir(parents=True, exist_ok=True)
+        state_file.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+    return count
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -383,6 +428,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     target = args.target
     hook_event = ""
+    session_key = ""
+    touched_file: Path | None = None
+    repo_root = target
     if args.command == "hook":
         try:
             if not sys.stdin.isatty():
@@ -418,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
                     ):
                         return _emit_hook_block(hook_event, "invalid hook cwd")
                     target = Path(cwd_val)
+                    repo_root = target
+                session_key = str(payload.get("session_id") or repo_root.resolve())
                 if hook_event in {"PreToolUse", "PostToolUse"}:
                     ti = payload.get("tool_input")
                     if isinstance(ti, dict):
@@ -428,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                                 cand_fp = target / cand_fp
                             if cand_fp.is_file():
                                 target = cand_fp
+                                touched_file = cand_fp
             prd = args.prd
             arch = args.arch
             manifest = args.manifest
@@ -453,9 +504,41 @@ def main(argv: list[str] | None = None) -> int:
                 baseline_path=args.baseline,
                 tier=args.tier,
             )
+            fail_count = 0
+            if hook_event == "PostToolUse" and touched_file is not None:
+                fail_count = _update_stop_loss_count(
+                    session_key or str(repo_root.resolve()), touched_file, rep["passed"]
+                )
             if rep["passed"]:
+                if (
+                    hook_event == "PreToolUse"
+                    and touched_file is not None
+                    and _is_high_blast_path(touched_file, repo_root)
+                ):
+                    hint = (
+                        f"CHANGE_IMPACT_HINT ({touched_file.name}): high-blast-radius path; "
+                        "verify callers via git grep and confirm Two-Way vs One-Way reversibility "
+                        "per skills/change-impact/SKILL.md."
+                    )
+                    print(
+                        json.dumps(
+                            {
+                                "hookSpecificOutput": {
+                                    "hookEventName": "PreToolUse",
+                                    "additionalContext": hint,
+                                }
+                            }
+                        )
+                    )
                 return 0
-            return _emit_hook_block(hook_event, ", ".join(rep["failures"]))
+            reason = ", ".join(rep["failures"])
+            if hook_event == "PostToolUse" and touched_file is not None and fail_count >= 2:
+                reason += (
+                    f"; STOP_LOSS_TRIGGERED (2+ consecutive failures on {touched_file.name}): "
+                    "stop patching the same symptom and load "
+                    "skills/systematic-debugging/references/root-cause-checklist.md"
+                )
+            return _emit_hook_block(hook_event, reason)
         except Exception as exc:
             return _emit_hook_block(hook_event, f"deliver_gate hook internal error: {exc}")
 

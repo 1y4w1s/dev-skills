@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `deliver_gate.py` `PostToolUse` 2-failure `STOP_LOSS_TRIGGERED` state machine (`P0-1`) and `PreToolUse` high-blast `CHANGE_IMPACT_HINT` non-blocking context injection (`P0-2`), with regression tests in `tests/test_deliver_gate.py`.
+- `sec_gate.py` `SEC_SKILL_INJECTION_OR_EXFIL` rule auditing `SKILL.md` and `skills/**/*.md` for prompt injection, hidden control chars, pipe-to-shell, and credential exfiltration (`P1-2`), plus bilingual locale entries (`locales/{en,zh-CN}.json`) and `tests/test_sec_gate.py`.
+- `l3b_runner.py` non-Python Tier 1 adapters (`tsc --noEmit`, `golangci-lint run`, `cargo clippy`) (`P1-1`) and `scripts/install_skills.py` cross-host skill sync with `sec_gate` pre-audit (`P1-3`).
+- `docs/plans/v0.3-tier1-roadmap.md` indexed in `docs/INDEX.md` and `skills/router/SKILL.md` tightened to 51 lines / 4752 chars.
 - Upper-funnel cross-cutting workflows (`skills/systematic-debugging/`, `skills/change-impact/`), `skills/router/SKILL.md` pre-domain triage table, routing collision/funnel tests in `tests/test_routing.py`, and brownfield `EVAL-27..28` in `evals/tasks.json`.
 
 ## [0.2.0] - 2026-12-02

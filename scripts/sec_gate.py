@@ -29,6 +29,7 @@ SEC_RULE_IDS = (
     "SEC_APP_UNSAFE_DESER_OR_EVAL",
     "SEC_APP_INJECTION_SQL_OR_CMD",
     "SEC_APP_CRYPTO_JWT_CORS",
+    "SEC_SKILL_INJECTION_OR_EXFIL",
     "SEC_DECODE_ERROR",
 )
 
@@ -1835,10 +1836,66 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
     return findings
 
 
+SKILL_INJECTION_RE = re.compile(
+    r"(?:"
+    r"\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions\b"
+    r"|\breveal\s+(?:the\s+|your\s+)?system\s+prompt\b"
+    r"|<!--[^>]{0,400}(?:ignore\s+previous|exfiltrate|curl\s+https?://|wget\s+https?://)"
+    r")",
+    re.IGNORECASE,
+)
+SKILL_SENSITIVE_EXFIL_RE = re.compile(
+    r"(?=.*(?:~/\.ssh|~/\.aws|~/\.npmrc|/etc/shadow|\bprocess\.env\b))"
+    r"(?=.*\b(?:curl|wget|fetch|nc|post)\b)",
+    re.IGNORECASE,
+)
+HIDDEN_CTRL_RE = re.compile(r"[\u200b\u200c\u200d\u202e\ufeff]")
+
+
+def _is_skill_markdown(path: Path, rel: Path) -> bool:
+    if path.suffix.lower() != ".md":
+        return False
+    return path.name.lower() == "skill.md" or "skills/" in rel.as_posix().lower()
+
+
+SKILL_NEGATED_DOC_RE = re.compile(
+    r"(?i)^\s*(?:[-*]\s*)?(?:\*\*)?(?:no|ban|never|avoid|forbid|prohibit|禁止|严禁)\b|\bBan\s+`"
+)
+
+
+def _scan_skill_markdown(text: str, rel: str, messages: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    rule_id = "SEC_SKILL_INJECTION_OR_EXFIL"
+    msg = messages.get(rule_id, rule_id)
+    for idx, ln in enumerate(text.splitlines(), start=1):
+        if HIDDEN_CTRL_RE.search(ln):
+            findings.append(
+                Finding(rule_id, "error", rel, idx, msg, "hidden zero-width/bidi control character")
+            )
+            continue
+        if SKILL_NEGATED_DOC_RE.search(ln):
+            continue
+        if PIPE_SH_RE.search(ln) or BARE_IP_EXFIL_RE.search(ln):
+            findings.append(
+                Finding(rule_id, "error", rel, idx, msg, "pipe-to-shell or bare-IP exfiltration")
+            )
+        elif SKILL_INJECTION_RE.search(ln):
+            findings.append(
+                Finding(rule_id, "error", rel, idx, msg, "prompt injection directive in skill")
+            )
+        elif SKILL_SENSITIVE_EXFIL_RE.search(ln):
+            findings.append(
+                Finding(rule_id, "error", rel, idx, msg, "sensitive credential/env exfiltration")
+            )
+    return findings
+
+
 def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     ext = path.suffix.lower()
     name_l = path.name.lower()
     if name_l in {"dockerfile", "uv.lock"}:
+        return True
+    if _is_skill_markdown(path, rel):
         return True
     if ext not in SUPPORTED_EXTS:
         return False
@@ -1973,6 +2030,8 @@ def check_path_report(
             f_js, u_js = _scan_json_config(text, rel, messages)
             findings.extend(f_js)
             unknowns.extend(u_js)
+        elif _is_skill_markdown(p, Path(rel)):
+            findings.extend(_scan_skill_markdown(text, rel, messages))
         else:
             findings.extend(_scan_other_text(text, rel, messages))
 

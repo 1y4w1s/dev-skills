@@ -293,6 +293,55 @@ class TestDeliverGate(unittest.TestCase):
             with patch.object(sys, "stdin", io.StringIO(json.dumps(ev))):
                 self.assertEqual(deliver_gate.main(["hook"]), 0)
 
+    def test_hook_stop_loss_and_change_impact_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_dir = root / "hook_state"
+            bad_py = root / "api" / "orders.py"
+            bad_py.parent.mkdir(parents=True)
+            bad_py.write_text(
+                "import pickle" + chr(10) + "pickle.loads(b1)" + chr(10), encoding="utf-8"
+            )
+            post_ev = {
+                "cwd": str(root),
+                "session_id": "s-stop-loss",
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(bad_py)},
+            }
+            with patch.dict("os.environ", {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}):
+                buf1 = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))),
+                    patch.object(sys, "stdout", buf1),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2)
+                self.assertNotIn("STOP_LOSS_TRIGGERED", buf1.getvalue())
+                buf2 = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))),
+                    patch.object(sys, "stdout", buf2),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2)
+                self.assertIn("STOP_LOSS_TRIGGERED", buf2.getvalue())
+                bad_py.write_text("x = 1" + chr(10), encoding="utf-8")
+                pre_ev = {
+                    "cwd": str(root),
+                    "session_id": "s-stop-loss",
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": str(bad_py)},
+                }
+                buf_pre = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(pre_ev))),
+                    patch.object(sys, "stdout", buf_pre),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertIn("CHANGE_IMPACT_HINT", buf_pre.getvalue())
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

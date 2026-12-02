@@ -10,22 +10,22 @@ description: Master automatic router for dev-skills. Classifies engineering task
 2. Load only 1–2 `active` skills per phase (sequentially: `prd -> ux-design -> arch -> frontend/backend -> testing -> docs`).
 3. Read-only lookups load no domain skill.
 4. **Planned-Domain Guard**: If any `planned` domain appears, emit `PLANNED_DOMAIN_GAP: #<id> <slug>` and `| OQ-xx | <gap> | pending | Owner |`.
-5. **Cross-Domain Precedence & Escalation (Single Source of Truth)**:
-   - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`. `ux-design` owns design; `frontend` owns execution/gates.
-   - **Product & Arch (`prd` + `arch`)**: `Data Integrity & Security > Scope & Non-Goals > Architecture`. `prd` owns scope/RBAC/`CAP-xx`/`PRD-xx`; `arch` owns ADRs/C4/single-writer/NFRs/`BND-xx` (escalate via `OQ-xx`).
-   - **Backend & Security (`backend` + `security`)**: `Fail-Closed Security > Reliability & Bounds > Subtraction`. Dual-load on API security: `security` owns AppSec/crypto/JWT/CORS/CI/MCP/`sec_gate.py`; `backend` owns RFC 9457, idempotency, locking, handler logic.
-   - **Testing (`testing`)**: `Business Invariants & Anti-Cheating > Real Fidelity > Determinism > Speed` (trace `PRD-xx`/`BND-xx` & upgrade parity).
-   - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own PRD/ADR content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c exit.
+5. **Cross-Domain Precedence & Escalation (SSoT)**:
+   - **UI (`ux-design` + `frontend`)**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish` (`ux-design` designs; `frontend` executes).
+   - **Product & Arch (`prd` + `arch`)**: `Data Integrity & Security > Scope > Arch` (`prd`: `CAP-xx`/`PRD-xx`; `arch`: ADRs/C4/`BND-xx`; escalate via `OQ-xx`).
+   - **Backend & Security (`backend` + `security`)**: `Fail-Closed > Reliability > Subtraction` (`security`: AppSec/crypto/CI/MCP/`sec_gate.py`; `backend`: API/locks/RFC 9457).
+   - **Testing (`testing`)**: `Business Invariants > Fidelity > Determinism > Speed` (trace `PRD-xx`/`BND-xx`).
+   - **Docs (`docs` + `prd`/`arch`)**: `prd`/`arch` own content; `docs-orchestrator` owns `docs/INDEX.md`; `docs-reviewer` owns L3c.
 
-## Upper Funnel (Cross-Cutting Pre-Domain Triage)
-Skip for read-only lookups or isolated single-file additions; run **before** domain skills when triggered:
+## Upper Funnel (Pre-Domain Triage)
+Bypass for read-only lookups or isolated new files; run **before** domain skills:
 
 | Workflow | Trigger Signals | Skill Entry |
 |---|---|---|
 | Systematic Debugging (`systematic-debugging`) | bug, crash, regression, flaky failure, traceback, unexpected runtime behavior | `skills/systematic-debugging/SKILL.md` |
 | Change Impact (`change-impact`) | brownfield refactor, shared helper, API contract, schema change, callers, blast radius | `skills/change-impact/SKILL.md` |
 
-## Domain Routing Table (11 Lifecycle Domains — 11 Active, 0 Planned)
+## Domain Routing Table (11 Active Domains)
 
 | # | Domain | Status | Trigger Signals | Skill Entry |
 |---|---|---|---|---|
