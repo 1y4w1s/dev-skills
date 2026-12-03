@@ -45,6 +45,7 @@ class TestBeGate(unittest.TestCase):
                     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
                     "BE_RUST_UNWRAP_IN_PROD",
                     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "BE_COMMENTED_DEAD_CODE",
                 },
             )
 
@@ -724,6 +725,13 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep.status, "PASS")
             self.assertEqual(rep.findings, [])
             self.assertEqual(len(rep.warnings), 1)
+            (target.parent / "dead.py").write_text(
+                "# def old():\n#     x = 1\n#     if x:\n#         return x\n# return 0\n",
+                encoding="utf-8",
+            )
+            rep2 = be_gate.check_path_report(target.parent / "dead.py", lang="en")
+            self.assertEqual(rep2.status, "PASS")
+            self.assertEqual([w.rule_id for w in rep2.warnings], ["BE_COMMENTED_DEAD_CODE"])
             self.assertEqual(rep.warnings[0].rule_id, "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING")
             self.assertIn("nesting 5 > 4", rep.warnings[0].detail)
             self.assertIn("7 params > 6", rep.warnings[0].detail)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -145,6 +146,96 @@ def write_claude_hooks(
     return settings_path
 
 
+_DOCTOR_STOPWORDS = {
+    "and",
+    "the",
+    "for",
+    "with",
+    "when",
+    "does",
+    "not",
+    "own",
+    "all",
+    "only",
+    "from",
+    "that",
+    "this",
+    "into",
+    "skill",
+    "skills",
+    "md",
+    "or",
+}
+
+
+def run_doctor(source_root: Path) -> dict[str, Any]:
+    skills_dir = source_root / "skills"
+    if not skills_dir.is_dir():
+        raise FileNotFoundError(f"skills directory not found: {skills_dir}")
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    desc_tokens: dict[str, set[str]] = {}
+    skill_files = sorted(skills_dir.glob("*/SKILL.md"))
+    refs_checked = 0
+
+    for sm in skill_files:
+        rel = sm.relative_to(source_root).as_posix()
+        txt = sm.read_text(encoding="utf-8")
+        lines = txt.splitlines()
+        if len(lines) > 80:
+            errors.append(f"{rel}: {len(lines)} lines > 80")
+        if len(txt) > 4500:
+            errors.append(f"{rel}: {len(txt)} chars > 4500")
+        m_name = re.search(r"^name:\s*(.+)$", txt, re.MULTILINE)
+        if not m_name or m_name.group(1).strip() != sm.parent.name:
+            errors.append(f"{rel}: name frontmatter mismatch")
+        m_desc = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
+        if m_desc:
+            toks = {
+                t
+                for t in re.findall(r"[a-z0-9_+-]+", m_desc.group(1).lower())
+                if len(t) > 1 and t not in _DOCTOR_STOPWORDS
+            }
+            desc_tokens[sm.parent.name] = toks
+
+        refs_dir = sm.parent / "references"
+        if refs_dir.is_dir():
+            for ref in sorted(refs_dir.glob("*.md")):
+                refs_checked += 1
+                r_rel = ref.relative_to(source_root).as_posix()
+                r_txt = ref.read_text(encoding="utf-8")
+                r_lines = r_txt.splitlines()
+                if len(r_lines) > 150:
+                    errors.append(f"{r_rel}: {len(r_lines)} lines > 150")
+                if len(r_txt) > 9000:
+                    errors.append(f"{r_rel}: {len(r_txt)} chars > 9000")
+                if "Load when" not in "\n".join(r_lines[:6]):
+                    errors.append(f"{r_rel}: missing Load when header")
+                if ref.name not in txt:
+                    warnings.append(f"{r_rel}: orphan reference not linked from {rel}")
+
+    names = sorted(desc_tokens)
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = names[i], names[j]
+            ta, tb = desc_tokens[a], desc_tokens[b]
+            union = len(ta | tb)
+            jacc = (len(ta & tb) / union) if union else 0.0
+            if jacc >= 0.5:
+                warnings.append(f"skills/{a} <-> skills/{b}: description overlap {jacc:.2f}")
+
+    status = "FAIL" if errors else ("WARN" if warnings else "PASS")
+    return {
+        "status": status,
+        "passed": len(errors) == 0,
+        "skills_checked": len(skill_files),
+        "refs_checked": refs_checked,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="install_skills",
@@ -156,12 +247,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--skip-audit", action="store_true")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--doctor", action="store_true")
     p.add_argument("--write-claude-hooks", type=Path, default=None)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.doctor:
+        doc = run_doctor(args.source)
+        print(
+            f"[{doc['status']}] doctor ({doc['skills_checked']} skills, "
+            f"{doc['refs_checked']} refs, {len(doc['errors'])} errors, "
+            f"{len(doc['warnings'])} warnings)"
+        )
+        for item in (*doc["errors"], *doc["warnings"]):
+            print(f"  - {item}")
+        return 0 if doc["passed"] else 1
     if args.write_claude_hooks is not None:
         out = write_claude_hooks(args.write_claude_hooks)
         print(f"[PASS] wrote Claude hooks -> {out}")

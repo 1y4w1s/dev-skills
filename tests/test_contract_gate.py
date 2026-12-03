@@ -93,7 +93,10 @@ class TestContractGate(unittest.TestCase):
             rep = contract_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "FAIL")
             self.assertEqual(len(rep.findings), 2)
-            self.assertEqual([f.rule_id for f in rep.findings], ["CONTRACT_ARCH_BOUNDARY_VIOLATION"] * 2)
+            self.assertEqual(
+                [f.rule_id for f in rep.findings],
+                ["CONTRACT_ARCH_BOUNDARY_VIOLATION"] * 2,
+            )
 
 if __name__ == "__main__":
     unittest.main()

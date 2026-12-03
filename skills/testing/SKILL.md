@@ -11,7 +11,7 @@ description: QA and testing engineering skill covering business invariant tracea
 - **Precedence**: `Business Invariant & Anti-Cheating Isolation > Real-Dependency Fidelity > Determinism & Hermeticity > Speed`.
 
 ## Mandatory Test Size Tiering (Google Standard)
-- **Small (Unit / Property) < 100ms**: Single process, no network, no blocking sleep, no real filesystem outside tmp. Verify pure logic, boundaries, and state invariants.
+- **Small (Unit / Property) < 100ms**: Single process, no network, no blocking sleep, no real filesystem outside tmp. Use property-based tests (`Hypothesis` / `fast-check`) for parsers, state machines, and retry/idempotency invariants.
 - **Medium (Integration / Contract)**: Single host/localhost only. Use Testcontainers, Verified Fakes, schema/migration upgrade replays, and Pact/Schemathesis contracts.
 - **Large (E2E / Chaos / Synthetic)**: Full browser journeys (Playwright + `ui_runtime_probe.py`), Toxiproxy/fault injection, post-deploy synthetic probes, and business reconciliation.
 

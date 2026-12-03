@@ -79,7 +79,7 @@ source_files:
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse` Hook | 支持 `--exclude`、防死循环与只读工具自动放行 |
 | `evals/` | 31 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 2 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 94 条已声明静态门禁规则（12 条文档 + 13 条 UI + 12 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 95 条已声明静态门禁规则（12 条文档 + 13 条 UI + 13 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约

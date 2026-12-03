@@ -99,5 +99,22 @@ class TestInstallSkills(unittest.TestCase):
             self.assertEqual(p_bad.returncode, 2, p_bad.stdout + p_bad.stderr)
 
 
+
+    def test_doctor_flags_orphan_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sdir = root / "skills" / "demo"
+            (sdir / "references").mkdir(parents=True)
+            (sdir / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            (sdir / "references" / "unused.md").write_text(
+                "# Ref\n\nLoad when needed.\n", encoding="utf-8"
+            )
+            rep = install_skills.run_doctor(root)
+            self.assertEqual(rep["status"], "WARN")
+            self.assertTrue(any("orphan" in w for w in rep["warnings"]))
+
 if __name__ == "__main__":
     unittest.main()

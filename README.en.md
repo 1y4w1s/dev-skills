@@ -24,7 +24,7 @@ User Request
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  Lower Verification Funnel (deliver_gate.py)
-   ├─ Tier 0: 9 zero-dep Python AST/lexer gates (94 declared rules in locales/: 12 docs + 13 UI + 12 Python backend + 19 security + 8 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)
+   ├─ Tier 0: 9 zero-dep Python AST/lexer gates (95 declared rules in locales/: 12 docs + 13 UI + 13 Python backend + 19 security + 8 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)
    ├─ Tier 1: l3b_runner.py (semgrep, squawk, zizmor, actionlint, hadolint, tsc, golangci-lint, cargo clippy)
    └─ Tier 2: Playwright DOM probe (4 viewports) · SQLite migration replay · /readyz HTTP probe
 ```

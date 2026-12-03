@@ -582,7 +582,7 @@ class TestDeliverGate(unittest.TestCase):
             for cmd in (("git", "init"), ("git", "config", "user.email", "a@b.c")):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
             (repo / "init.py").write_text("x = 1\n", encoding="utf-8")
-            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
             subprocess.run(["git", "add", "init.py"], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True)
             for idx in range(16):
@@ -591,6 +591,22 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue(res["passed"])
             w_ids = [w["rule_id"] for w in res.get("warnings", [])]
             self.assertEqual(w_ids, ["DIFF_BLOAT_WARNING"])
+
+
+    def test_handoff_gate_warns_untested_cap(self):
+        import handoff_gate
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            tfile = base / "test_cap.py"
+            prd.write_text("# PRD\n- CAP-01 A\n- CAP-02 B\n", encoding="utf-8")
+            arch.write_text("# Arch\n- CAP-01\n- CAP-02\n", encoding="utf-8")
+            tfile.write_text("def test_one(): assert True  # CAP-01\n", encoding="utf-8")
+            rep = handoff_gate.check_handoff(prd, arch, test_paths=[tfile])
+            self.assertEqual(rep["status"], "PASS")
+            w_ids = [w["rule_id"] for w in rep.get("warnings", [])]
+            self.assertEqual(w_ids, ["HANDOFF_UNTESTED_CAP"])
 
 if __name__ == "__main__":
     unittest.main()

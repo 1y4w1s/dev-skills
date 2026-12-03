@@ -108,6 +108,7 @@
     "CONTRACT_ARCH_BOUNDARY_VIOLATION": "Cross-layer import violates .dev-skills-arch.json boundary rule",
     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE": "Avoid default http.Get/Post/Head (no timeout) or unbounded go func() inside loops",
     "BE_RUST_UNWRAP_IN_PROD": "Avoid .unwrap()/.expect() in non-test Rust code; propagate errors with ? or match",
-    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "Function exceeds readability budget (>80 lines, >4 nesting, or >6 params); simplify flow or extract cohesive helpers"
+    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "Function exceeds readability budget (>80 lines, >4 nesting, or >6 params); simplify flow or extract cohesive helpers",
+    "BE_COMMENTED_DEAD_CODE": "Remove large commented-out dead code blocks (>=5 lines); rely on git history instead"
   }
 }

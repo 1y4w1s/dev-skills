@@ -24,6 +24,7 @@ BE_RULE_IDS = (
     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
     "BE_RUST_UNWRAP_IN_PROD",
     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+    "BE_COMMENTED_DEAD_CODE",
 )
 
 HTTP_VERBS = {
@@ -1013,6 +1014,7 @@ def _scan_python_file(
     _walk_scope_stmts(tree.body, mod_binds, False)
     if not is_test:
         findings.extend(_scan_py_readability_warnings(tree, rel_str, messages))
+        findings.extend(_scan_py_commented_dead_code(source, rel_str, messages))
     return findings, unknowns
 
 
@@ -1094,6 +1096,54 @@ def _scan_py_readability_warnings(
                     f"{node.name}(): {', '.join(reasons)}",
                 )
             )
+    return warnings
+
+
+_COMMENTED_CODE_RE = re.compile(
+    r"^\s*(?:(?:async\s+)?def\s+\w+\s*\(|class\s+\w+.*:|return\b|if\s+.+:|elif\s+.+:|"
+    r"else\s*:|for\s+.+\bin\b.+:|while\s+.+:|try\s*:|except\b.*:|from\s+\S+\s+import\b|"
+    r"import\s+[A-Za-z_]\w*|[A-Za-z_]\w*\s*=\s*[^=\n]+|"
+    r"[A-Za-z_]\w*(?:\.\w+)*\([^)]*\)\s*$)"
+)
+
+
+def _scan_py_commented_dead_code(
+    source: str, rel_str: str, messages: dict[str, str]
+) -> list[Finding]:
+    warnings: list[Finding] = []
+    msg = messages.get(
+        "BE_COMMENTED_DEAD_CODE",
+        "Remove commented-out dead code blocks; rely on git history instead",
+    )
+    run_start = 0
+    run_len = 0
+
+    def _flush() -> None:
+        if run_len >= 5:
+            warnings.append(
+                Finding(
+                    "BE_COMMENTED_DEAD_CODE",
+                    "warning",
+                    rel_str,
+                    run_start,
+                    msg,
+                    f"{run_len} consecutive commented-out code lines",
+                )
+            )
+
+    for idx, raw_ln in enumerate(source.splitlines(), start=1):
+        stripped = raw_ln.lstrip()
+        if stripped.startswith("#"):
+            body = stripped[1:]
+            if "http://" not in body and "https://" not in body and _COMMENTED_CODE_RE.match(body):
+                if run_len == 0:
+                    run_start = idx
+                run_len += 1
+                continue
+        _flush()
+        run_start = 0
+        run_len = 0
+    _flush()
     return warnings
 
 

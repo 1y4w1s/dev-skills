@@ -159,11 +159,31 @@ def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
     return blockers
 
 
+def _collect_test_ids(test_paths: list[Path] | tuple[Path, ...]) -> set[str]:
+    found: set[str] = set()
+    exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".md"}
+    for tp in test_paths:
+        files = [tp] if tp.is_file() else (
+            [p for p in tp.rglob("*") if p.is_file() and p.suffix.lower() in exts]
+            if tp.is_dir()
+            else []
+        )
+        for fp in files:
+            try:
+                txt = fp.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            found.update(_extract_ids(txt, CAP_RE))
+            found.update(_extract_ids(txt, PRD_RE))
+    return found
+
+
 def check_handoff(
     prd_path: Path,
     arch_path: Path,
     impl_paths: list[Path] | tuple[Path, ...] = (),
     manifest_path: Path | None = None,
+    test_paths: list[Path] | tuple[Path, ...] = (),
 ) -> dict[str, Any]:
     findings: list[HandoffFinding] = []
     for label, p in (("prd", prd_path), ("arch", arch_path)):
@@ -359,15 +379,32 @@ def check_handoff(
                         )
                     )
 
+    warnings: list[HandoffFinding] = []
+    if test_paths and caps:
+        tested_ids = _collect_test_ids(test_paths)
+        for cap in caps:
+            if cap not in tested_ids:
+                warnings.append(
+                    HandoffFinding(
+                        "HANDOFF_UNTESTED_CAP",
+                        "warning",
+                        prd_path.as_posix(),
+                        f"{cap} declared in PRD has no matching test reference",
+                    )
+                )
+
     passed = len(findings) == 0
     status = "PASS" if passed else ("UNKNOWN" if not caps and len(findings) == 1 else "FAIL")
-    return {
+    out: dict[str, Any] = {
         "status": status,
         "passed": passed,
         "findings": [asdict(f) for f in findings],
         "caps": caps,
         "bnds": bnds,
     }
+    if warnings:
+        out["warnings"] = [asdict(w) for w in warnings]
+    return out
 
 
 def stamp_handoff(prd_path: Path, arch_path: Path, manifest_path: Path) -> dict[str, Any]:
@@ -425,6 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--prd", type=Path, required=True)
     chk.add_argument("--arch", type=Path, required=True)
     chk.add_argument("--impl", type=Path, action="append", default=[])
+    chk.add_argument("--test", type=Path, action="append", default=[], dest="tests")
     chk.add_argument("--manifest", type=Path, default=None)
     chk.add_argument("--format", choices=["text", "json"], default="text")
 
@@ -451,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[PASS] stamped handoff manifest ({len(payload['caps'])} CAPs) -> {args.manifest}")
         return 0
     if args.command == "check":
-        rep = check_handoff(args.prd, args.arch, args.impl, args.manifest)
+        rep = check_handoff(args.prd, args.arch, args.impl, args.manifest, args.tests)
         if args.format == "json":
             print(json.dumps(rep, ensure_ascii=False, indent=2))
         else:
