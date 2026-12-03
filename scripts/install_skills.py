@@ -128,7 +128,7 @@ def write_claude_hooks(
         hooks = {}
         data["hooks"] = hooks
     entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
-    for ev in ("PreToolUse", "PostToolUse", "Stop", "SessionStart"):
+    for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionStart"):
         arr = hooks.get(ev)
         if not isinstance(arr, list):
             arr = []
@@ -329,6 +329,16 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
 
     claude_dir = source_root / ".claude"
     if claude_dir.is_dir():
+        settings_fp = claude_dir / "settings.json"
+        if settings_fp.is_file():
+            try:
+                parsed_cfg = json.loads(settings_fp.read_text(encoding="utf-8-sig"))
+                if not isinstance(parsed_cfg, dict):
+                    errors.append(".claude/settings.json must be a JSON object")
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                errors.append(
+                    f".claude/settings.json invalid JSON (hooks silently disabled): {exc}"
+                )
         gi_path = source_root / ".gitignore"
         gi_lines = (
             [
@@ -355,6 +365,14 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
             else:
                 warnings.append(
                     ".gitignore: missing .claude/settings.local.json entry while .claude/ exists"
+                )
+        grill_ignore_pats = {".claude/.grill-lock.json", ".claude/", ".claude"}
+        if not any(pat in grill_ignore_pats for pat in gi_lines):
+            if (claude_dir / ".grill-lock.json").is_file():
+                errors.append(".claude/.grill-lock.json exists and is not ignored in .gitignore")
+            else:
+                warnings.append(
+                    ".gitignore: missing .claude/.grill-lock.json entry while .claude/ exists"
                 )
 
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")

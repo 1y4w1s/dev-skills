@@ -71,6 +71,9 @@ SKIP_DIRS = {
     "dist",
     "build",
     ".mypy_cache",
+    "docs_src",
+    "vendor",
+    "third_party",
 }
 INPROCESS_TRANSPORT_SUFFIXES = (".ASGITransport", ".WSGITransport", ".MockTransport")
 UNLISTED_HTTP_CLIENT_CTORS = {
@@ -607,7 +610,7 @@ def _is_io_auth_exception(exc_node: ast.expr | None, aliases: dict[str, str]) ->
     elts = exc_node.elts if isinstance(exc_node, ast.Tuple) else [exc_node]
     for el in elts:
         name = _resolve_dotted(el, aliases)
-        if name.split(".")[-1] in _IO_AUTH_EXC_NAMES:
+        if name and name.split(".")[-1] in _IO_AUTH_EXC_NAMES:
             return True
     return False
 
@@ -1318,10 +1321,28 @@ def _is_js_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
     if root_is_test_dir:
         return True
     parts = {part.lower() for part in rel_path.parts[:-1]}
-    if parts & {"tests", "test", "__tests__"}:
+    test_dirs = {
+        "tests",
+        "test",
+        "__tests__",
+        "__mocks__",
+        "playwright",
+        "cypress",
+        "e2e",
+        "fixtures",
+    }
+    if parts & test_dirs:
         return True
     name = rel_path.name.lower()
-    return ".test." in name or ".spec." in name
+    if "/public/libs/" in f"/{rel_path.as_posix().lower()}":
+        return True
+    return (
+        ".test." in name
+        or ".spec." in name
+        or ".mock." in name
+        or ".mocks." in name
+        or name.endswith((".min.js", ".min.mjs", ".bundle.js", ".iife.js"))
+    )
 
 
 def _strip_js_comments_keep_lines(text: str) -> str:
@@ -1513,8 +1534,27 @@ def _scan_js_ts_file(
                     "fetch() missing signal / AbortSignal.timeout",
                 )
             )
+    silent_fallback_lines: set[int] = set()
+    for m_catch in re.finditer(
+        r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*return\s+(?:\[\]|\{\}|null|0|false|''|\"\")\s*;?\s*\}",
+        cleaned,
+    ):
+        c_line = cleaned[: m_catch.start()].count("\n") + 1
+        silent_fallback_lines.add(c_line)
+        findings.append(
+            Finding(
+                "BE_SILENT_EXCEPTION_FALLBACK",
+                "error",
+                rel_str,
+                c_line,
+                messages["BE_SILENT_EXCEPTION_FALLBACK"],
+                "catch returns silent constant fallback",
+            )
+        )
     for m in JS_SILENT_CATCH_RE.finditer(cleaned):
         line_no = cleaned[: m.start()].count("\n") + 1
+        if line_no in silent_fallback_lines:
+            continue
         findings.append(
             Finding(
                 "BE_BARE_OR_SILENT_EXCEPT",
@@ -1689,20 +1729,6 @@ def _scan_js_ts_file(
                 raw[: m_tls.start()].count("\n") + 1,
                 messages["BE_AUTH_DEV_BYPASS"],
                 "NODE_TLS_REJECT_UNAUTHORIZED=0",
-            )
-        )
-    for m_catch in re.finditer(
-        r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*return\s+(?:\[\]|\{\}|null|0|false|''|\"\")\s*;?\s*\}",
-        raw,
-    ):
-        findings.append(
-            Finding(
-                "BE_SILENT_EXCEPTION_FALLBACK",
-                "error",
-                rel_str,
-                raw[: m_catch.start()].count("\n") + 1,
-                messages["BE_SILENT_EXCEPTION_FALLBACK"],
-                "catch returns silent constant fallback",
             )
         )
     return findings, []

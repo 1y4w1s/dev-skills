@@ -212,5 +212,21 @@ class TestTestGate(unittest.TestCase):
             )
             self.assertEqual(test_gate.check_path_report(rs_ok, lang="en").status, "PASS")
 
+            pw_ok = base / "pw.spec.ts"
+            pw_ok.write_text(
+                'test("conditional", async () => {\n'
+                '  test.skip(!process.env.SPLIT, "single-domain setup");\n'
+                "  expect(res.ok).toBe(true);\n});\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(pw_ok, lang="en").status, "PASS")
+
+            go_clean = base / "field_test.go"
+            go_clean.write_text(
+                'package core\nfunc TestField(t *testing.T) { if 1 != 1 { t.Fatalf("bad") } }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(go_clean, lang="en").status, "PASS")
+
 if __name__ == "__main__":
     unittest.main()

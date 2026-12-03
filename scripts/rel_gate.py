@@ -37,7 +37,29 @@ SKIP_DIRS = {
 }
 
 CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx"}
-VALID_CHANGELOG_SECTIONS = {"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
+VALID_CHANGELOG_SECTIONS = {
+    "Added",
+    "Changed",
+    "Deprecated",
+    "Removed",
+    "Fixed",
+    "Security",
+    "Features",
+    "New Features",
+    "Bug Fixes",
+    "Enhancements",
+    "Breaking Changes",
+    "Performance",
+    "Dependencies",
+    "Documentation",
+    "Major Changes",
+    "Minor Changes",
+    "Patch Changes",
+    "What's Changed",
+    "Changes",
+    "Performance Improvements",
+    "Security Fixes",
+}
 READY_CHECK_HINTS = re.compile(
     r"\b(db|conn|session|pool|redis|ping|execute|select|check|probe|health|client|503|HTTPException|JSONResponse|raise|await|query|throw|catch)\b",
     re.I,
@@ -344,8 +366,9 @@ def _scan_changelog(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Findin
     findings: list[Finding] = []
     has_ver = False
     seen_secs: set[str] = set()
+    valid_secs = {s.lower() for s in VALID_CHANGELOG_SECTIONS}
     for idx, line in enumerate(raw.splitlines(), 1):
-        if re.match(r"^##\s+\[", line):
+        if re.match(r"^##\s+\\?\[", line) or re.match(r"^##\s+\d+\.\d+\.\d+\b", line):
             has_ver = True
             seen_secs.clear()
             if re.match(r"^##\s+\[v\d", line, re.I):
@@ -363,7 +386,8 @@ def _scan_changelog(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Findin
         m_sec = re.match(r"^###\s+(.+?)\s*$", line)
         if m_sec and has_ver:
             sec = m_sec.group(1)
-            if sec not in VALID_CHANGELOG_SECTIONS or sec in seen_secs:
+            sec_key = sec.lower()
+            if sec_key not in valid_secs or sec_key in seen_secs:
                 findings.append(
                     Finding(
                         "REL_CHANGELOG_INVALID_FORMAT",
@@ -374,7 +398,7 @@ def _scan_changelog(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Findin
                         sec,
                     )
                 )
-            seen_secs.add(sec)
+            seen_secs.add(sec_key)
     if not has_ver:
         findings.append(
             Finding(
@@ -399,19 +423,7 @@ def _is_ready_decorator(dec: ast.AST) -> bool:
 
 
 def _scan_py(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    try:
-        tree = gate_common.parse_python_ast(raw, filename=rel_str)
-    except SyntaxError as exc:
-        return [
-            Finding(
-                "REL_DECODE_ERROR",
-                "error",
-                rel_str,
-                exc.lineno or 1,
-                msgs["REL_DECODE_ERROR"],
-                str(exc)[:100],
-            )
-        ]
+    tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -542,10 +554,13 @@ def check_path_report(
                 all_findings.extend(_scan_py(raw, rel_str, messages))
             elif fp.suffix.lower() in CODE_EXTS:
                 all_findings.extend(_scan_js(raw, rel_str, messages))
-        except (OSError, UnicodeDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
             all_unknowns.append(
                 UnknownItem(
-                    "REL_DECODE_ERROR", rel_str, 1, messages.get("REL_DECODE_ERROR", str(exc)[:120])
+                    "REL_DECODE_ERROR",
+                    rel_str,
+                    getattr(exc, "lineno", 1) or 1,
+                    messages.get("REL_DECODE_ERROR", str(exc)[:120]),
                 )
             )
     all_findings, _ = gate_common.filter_suppressed_findings(

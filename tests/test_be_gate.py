@@ -843,7 +843,21 @@ class TestBeGate(unittest.TestCase):
             (clean_src / "good.py").write_text(
                 "import os\nAPI_URL = os.environ['API_URL']\n"
                 "def load(u):\n    try:\n        return fetch(u)\n"
+                "    except (get_exc(), KeyError):\n        return None\n"
                 "    except OSError:\n        raise\n",
+                encoding="utf-8",
+            )
+            pw_dir = ok_dir / "playwright"
+            pw_dir.mkdir()
+            (pw_dir / "setup.ts").write_text(
+                "import { u } from '../fixtures/users';\n"
+                'const url = process.env.URL || "http://localhost:3000";\n',
+                encoding="utf-8",
+            )
+            libs_dir = ok_dir / "ui" / "public" / "libs" / "prism"
+            libs_dir.mkdir(parents=True)
+            (libs_dir / "prism.js").write_text(
+                "try { init(); } catch (e) {}\n",
                 encoding="utf-8",
             )
             rep_ok = be_gate.check_path_report(ok_dir, lang="en")

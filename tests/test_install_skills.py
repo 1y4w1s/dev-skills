@@ -160,9 +160,18 @@ class TestInstallSkills(unittest.TestCase):
             self.assertEqual(rep_err["status"], "FAIL")
             self.assertTrue(any("settings.local.json" in e for e in rep_err["errors"]))
 
-            (root / ".gitignore").write_text(".claude/settings.local.json\n", encoding="utf-8")
+            (root / ".gitignore").write_text(
+                ".claude/settings.local.json\n.claude/.grill-lock.json\n", encoding="utf-8"
+            )
             rep_ok = install_skills.run_doctor(root)
             self.assertEqual(rep_ok["status"], "PASS")
+
+            (root / ".claude" / "settings.json").write_text(
+                "{ /* comment */ \"hooks\": {} }\n", encoding="utf-8"
+            )
+            rep_bad_json = install_skills.run_doctor(root)
+            self.assertEqual(rep_bad_json["status"], "FAIL")
+            self.assertTrue(any("invalid JSON" in e for e in rep_bad_json["errors"]))
 
 if __name__ == "__main__":
     unittest.main()

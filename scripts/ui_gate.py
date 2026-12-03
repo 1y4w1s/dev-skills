@@ -25,6 +25,9 @@ SKIP_DIRS = {
     "__pycache__",
     ".venv",
     "venv",
+    "vendor",
+    "third_party",
+    "swagger-ui",
 }
 
 UI_RULE_IDS = (
@@ -2111,6 +2114,9 @@ def check_path_report(
             for p in gate_common.walk_files_pruned(target, SKIP_DIRS)
             if p.is_file()
             and p.suffix.lower() in UI_EXTENSIONS
+            and not p.name.lower().endswith(".min.css")
+            and "swagger-ui" not in p.name.lower()
+            and "/public/libs/" not in f"/{p.relative_to(target).as_posix().lower()}"
             and not _is_ui_excluded(p.relative_to(target).as_posix(), excludes)
         ]
         if not ui_files:

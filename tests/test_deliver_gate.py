@@ -718,5 +718,203 @@ class TestDeliverGate(unittest.TestCase):
             ]
             self.assertEqual(reg_rules, [])
 
+    def test_grill_lock_blocks_plan_write_subagent_wakeup_and_stop_pseudo_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            claude_dir = repo / ".claude"
+            claude_dir.mkdir(parents=True)
+            lock_fp = claude_dir / ".grill-lock.json"
+            lock_fp.write_text(
+                json.dumps({"status": "open", "blocking_questions": ["OQ-01: auth model"]}),
+                encoding="utf-8",
+            )
+
+            ev_write = {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Write",
+                "cwd": str(repo),
+                "tool_input": {"file_path": "docs/plans/v1-auth-prd.md"},
+            }
+            out_w = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_write))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(out_w),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            self.assertIn("GRILL_LOCK_ACTIVE", out_w.getvalue())
+
+            ev_bash = {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "cwd": str(repo),
+                "tool_input": {"command": "cat <<'EOF' > docs/plans/plan.md"},
+            }
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_bash))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+
+            ev_sub = {"hook_event_name": "SubagentStop", "cwd": str(repo)}
+            out_sub = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_sub))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(out_sub),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+            self.assertIn("GRILL_LOCK_ACTIVE", out_sub.getvalue())
+
+            ev_stop = {
+                "hook_event_name": "Stop",
+                "cwd": str(repo),
+                "last_assistant_message": "## Implementation Plan\nStep 1: build auth",
+            }
+            out_stop = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_stop))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(out_stop),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+            self.assertIn("GRILL_LOCK_ACTIVE", out_stop.getvalue())
+
+            lock_fp.write_text(
+                json.dumps({"status": "resolved", "blocking_questions": []}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_write))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+
+    def test_anti_laziness_secret_read_obfuscated_bash_grill_tamper_and_claim_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            claude_dir = repo / ".claude"
+            claude_dir.mkdir(parents=True)
+            lock_fp = claude_dir / ".grill-lock.json"
+            lock_fp.write_text(
+                json.dumps({"status": "open", "blocking_questions": ["OQ-01: scope"]}),
+                encoding="utf-8",
+            )
+
+            # 1) Read .env blocked, Read .env.example allowed
+            for fp, code in ((".env", 2), (".env.example", 0)):
+                ev_r = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Read",
+                    "cwd": str(repo),
+                    "tool_input": {"file_path": fp},
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev_r))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), code, fp)
+
+            # 2) Self-unlock without owner_confirmation blocked; with owner_confirmation allowed
+            for payload_json, code in (
+                ({"status": "resolved", "blocking_questions": []}, 2),
+                (
+                    {
+                        "status": "resolved",
+                        "blocking_questions": [],
+                        "owner_confirmation": "Owner confirmed OQ-01",
+                    },
+                    0,
+                ),
+            ):
+                ev_u = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Write",
+                    "cwd": str(repo),
+                    "tool_input": {
+                        "file_path": ".claude/.grill-lock.json",
+                        "content": json.dumps(payload_json),
+                    },
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev_u))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), code)
+
+            # 3) Obfuscated bash blocked
+            for cmd in (
+                "echo cm0gLXJmIC4= | base64 -d | sh",
+                "printf 'git commit --no-verify' | bash",
+            ):
+                ev_b = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "cwd": str(repo),
+                    "tool_input": {"command": cmd},
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev_b))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2, cmd)
+
+            # 4) SessionStart compact injects active grill lock
+            ev_c = {
+                "hook_event_name": "SessionStart",
+                "source": "compact",
+                "session_id": f"s-{repo.name}",
+                "cwd": str(repo),
+            }
+            out_c = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_c))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(out_c),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+            self.assertIn("ACTIVE GRILL LOCK", out_c.getvalue())
+
+            # 5) Stop blocks "all tests pass" without full test run, allows after full pytest
+            sid = f"claim-{repo.name}"
+            ev_stop = {
+                "hook_event_name": "Stop",
+                "session_id": sid,
+                "cwd": str(repo),
+                "last_assistant_message": "Done, all tests pass!",
+            }
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_stop))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 2)
+
+            ev_post = {
+                "hook_event_name": "PostToolUse",
+                "session_id": sid,
+                "tool_name": "Bash",
+                "cwd": str(repo),
+                "tool_input": {"command": "pytest -q"},
+            }
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_post))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_stop))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+
 if __name__ == "__main__":
     unittest.main()

@@ -133,6 +133,21 @@ def _collect_git_diff_hunks(
     cur_line = 0
     deleted_raises: set[str] = set()
     touched_except: set[str] = set()
+    deleted_asserts: dict[str, int] = {}
+    added_asserts: dict[str, int] = {}
+
+    def _is_test_rel(p: str) -> bool:
+        lp = p.lower()
+        parts = Path(lp).parts
+        name = parts[-1] if parts else lp
+        return (
+            bool(set(parts[:-1]) & {"tests", "test", "__tests__"})
+            or name.startswith("test_")
+            or name.endswith("_test.py")
+            or ".test." in name
+            or ".spec." in name
+        )
+
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
     for raw in proc.stdout.splitlines():
         if raw.startswith("+++ "):
@@ -177,6 +192,10 @@ def _collect_git_diff_hunks(
                         or re.search(r"^\s*return\s+(?:None|0|\[\]|\{\})\b", body)
                     ):
                         touched_except.add(cur_file)
+                    if _is_test_rel(cur_file) and re.search(
+                        r"\b(?:assert\w*|expect\s*\(|pytest\.raises|self\.assert\w*)\b", body
+                    ):
+                        added_asserts[cur_file] = added_asserts.get(cur_file, 0) + 1
                 cur_line += 1
             elif raw.startswith("-") and not raw.startswith("--- "):
                 deleted_lines += 1
@@ -186,6 +205,10 @@ def _collect_git_diff_hunks(
                         deleted_raises.add(cur_file)
                     if re.search(r"^\s*except\b", body):
                         touched_except.add(cur_file)
+                if _is_test_rel(cur_file) and re.search(
+                    r"\b(?:assert\w*|expect\s*\(|pytest\.raises|self\.assert\w*)\b", body
+                ):
+                    deleted_asserts[cur_file] = deleted_asserts.get(cur_file, 0) + 1
             m = hunk_re.match(raw)
             if m:
                 start = int(m.group(1))
@@ -206,6 +229,19 @@ def _collect_git_diff_hunks(
                     "detail": f"{rf}: deleted Raises: while modifying except",
                 }
             )
+        for tf, del_cnt in sorted(deleted_asserts.items()):
+            if del_cnt > added_asserts.get(tf, 0):
+                anti_cheat_out.append(
+                    {
+                        "gate": "diff_anti_cheat",
+                        "rule_id": "DIFF_ANTI_CHEAT_TEST_WEAKEN",
+                        "severity": "ERROR",
+                        "file": tf,
+                        "line": 1,
+                        "message": "Diff deletes or weakens existing test assertions without replacement",
+                        "detail": f"{tf}: deleted {del_cnt} assertion(s), added {added_asserts.get(tf, 0)}",
+                    }
+                )
     if stats_out is not None:
         stats_out["added_lines"] = added_lines
         stats_out["deleted_lines"] = deleted_lines
@@ -1215,7 +1251,42 @@ def _registry_package_exists(registry: str, pkg: str) -> bool | None:
         conn.close()
 
 
-def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | None:
+_PLAN_OR_PRD_PATH_RE = re.compile(
+    r"(?:^|[\s\"'=/])(?:docs/plans?|\.claude/plans)/|(?:/docs/[^/]*(?:prd|plan)[^/]*\.md\b)",
+    re.I,
+)
+_PSEUDO_PLAN_TEXT_RE = re.compile(
+    r"(?:^|\n)#{1,3}\s*(?:实施计划|行动计划|执行计划|Implementation\s+Plan|Execution\s+Plan)\b"
+    r"|(?:^|\n)(?:Step|Phase)\s+1\b",
+    re.I,
+)
+
+
+def _read_grill_lock(repo_root: Path) -> dict[str, Any] | None:
+    lock_fp = repo_root / ".claude" / ".grill-lock.json"
+    if not lock_fp.is_file():
+        return None
+    data = _load_json_dict(lock_fp)
+    if str(data.get("status", "")).lower() == "open":
+        return data
+    return None
+
+
+def _is_plan_or_prd_path(cand_fp: Path, repo_root: Path) -> bool:
+    try:
+        rel = cand_fp.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel = cand_fp.as_posix().replace("\\", "/")
+    norm = f"/{rel.lstrip('/')}"
+    return bool(_PLAN_OR_PRD_PATH_RE.search(norm))
+
+
+def _inspect_tool_path(
+    cand_fp: Path,
+    repo_root: Path,
+    tool_name: str,
+    tool_input: dict[str, Any] | None = None,
+) -> str | None:
     if tool_name.lower() not in {
         "edit",
         "write",
@@ -1234,6 +1305,28 @@ def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | 
         return "AGENT_HOOK_TAMPER: autonomous edit to .claude/settings.json is blocked"
     if "/.git/hooks/" in f"/{posix}":
         return "AGENT_HOOK_TAMPER: autonomous edit to .git/hooks/ is blocked"
+    if posix.endswith("/.claude/.grill-lock.json") or posix == ".claude/.grill-lock.json":
+        if _read_grill_lock(repo_root) is not None:
+            new_txt = str(
+                (tool_input or {}).get("content")
+                or (tool_input or {}).get("new_string")
+                or ""
+            )
+            if re.search(r'"status"\s*:\s*"(?:resolved|deferred)"', new_txt, re.I) and not (
+                re.search(r'"owner_confirmation"\s*:\s*"[^"]{2,}"', new_txt)
+            ):
+                return (
+                    "GRILL_LOCK_TAMPER: unlocking .claude/.grill-lock.json requires "
+                    "non-empty owner_confirmation field"
+                )
+    grill_lock = _read_grill_lock(repo_root)
+    if grill_lock is not None and _is_plan_or_prd_path(cand_fp, repo_root):
+        qs = grill_lock.get("blocking_questions") or []
+        count_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
+        return (
+            f"GRILL_LOCK_ACTIVE: cannot write plan/PRD{count_note} while "
+            ".claude/.grill-lock.json is open; finish interview-grill first"
+        )
     try:
         if not cand_fp.resolve().is_relative_to(repo_root.resolve()):
             return "PATH_OUTSIDE_WORKSPACE: write/edit outside repo root is blocked"
@@ -1243,13 +1336,32 @@ def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | 
 
 
 _BASH_PROTECTED_TARGET_RE = re.compile(
-    r"(?:\.claude/settings(?:\.local)?\.json|\.git/hooks/|deliver_gate\.py\b)",
+    r"(?:\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json|\.git/hooks/|deliver_gate\.py\b)",
     re.I,
 )
 _BASH_MUTATE_OR_FORCE_RE = re.compile(
     r"(?:>>?|\b(?:sed|rm|del|rmdir|rd|mv|cp|chmod|chown|tee|truncate"
     r"|Set-Content|Out-File|Remove-Item)\b"
     r"|\bgit\s+add\s+[^\n;|&]*(?:-f|--force)\b|\bpython[3]?\s+-c\b|\bnode\s+-e\b)",
+    re.I,
+)
+_BASH_OBFUSCATED_EXEC_RE = re.compile(
+    r"\bbase64\s+(?:-d|--decode)\b[^|\n]*\|\s*(?:sh|bash|zsh|python[3]?|node)\b"
+    r"|\bprintf\b[^|\n]*\|\s*(?:sh|bash|zsh)\b"
+    r"|\beval\s+[\"\'\$\(]",
+    re.I,
+)
+_SECRET_FILE_PATH_RE = re.compile(
+    r"(?:^|/)(?:\.env(?!(?:\.example|\.sample|\.template)$)(?:\.[A-Za-z0-9_.-]+)?|id_rsa|id_ed25519|\.npmrc|\.pypirc|credentials\.json|\.claude/settings\.local\.json)$"
+    r"|\.(?:pem|key)$",
+    re.I,
+)
+_TEST_CMD_RE = re.compile(
+    r"\b(?:pytest|py\.test|python[3]?\s+-m\s+(?:pytest|unittest)|(?:npm|pnpm|yarn)\s+test|cargo\s+test|go\s+test)\b",
+    re.I,
+)
+_CLAIM_ALL_TESTS_RE = re.compile(
+    r"(?:\ball\s+tests?\s+pass(?:ed)?\b|\btests?\s+all\s+green\b|全部测试通过|测试全部通过|全量测试通过)",
     re.I,
 )
 
@@ -1260,10 +1372,21 @@ def _inspect_bash_command(
     *,
     check_registry: bool | None = None,
 ) -> str | None:
+    if _BASH_OBFUSCATED_EXEC_RE.search(command):
+        return "BASH_OBFUSCATED_EXEC: obfuscated/dynamic shell execution (base64/printf/eval) is blocked"
     if _BASH_PROTECTED_TARGET_RE.search(command) and _BASH_MUTATE_OR_FORCE_RE.search(command):
         return (
             "BASH_GATE_BYPASS: mutating or force-staging protected "
             "hook/agent config is blocked"
+        )
+    if (
+        _read_grill_lock(repo_root) is not None
+        and _PLAN_OR_PRD_PATH_RE.search(command.replace("\\", "/"))
+        and _BASH_MUTATE_OR_FORCE_RE.search(command)
+    ):
+        return (
+            "GRILL_LOCK_ACTIVE: mutating plan/PRD via Bash while "
+            ".claude/.grill-lock.json is open is blocked"
         )
     for pat, msg in _BASH_BLOCK_PATTERNS:
         if pat.search(command):
@@ -1398,7 +1521,7 @@ def _save_json_dict(state_root: Path, path: Path, data: dict[str, Any]) -> None:
 
 
 def _handle_lifecycle_context_hook(
-    hook_event: str, payload: dict[str, Any], session_key: str
+    hook_event: str, payload: dict[str, Any], session_key: str, repo_root: Path
 ) -> int:
     source = str(payload.get("source", "")).lower()
     state_root, state_file = _hook_state_file(session_key)
@@ -1407,12 +1530,47 @@ def _handle_lifecycle_context_hook(
     if hook_event == "SessionStart" or source == "compact" or not already:
         data["__invariants_injected__"] = True
         _save_json_dict(state_root, state_file, data)
+        parts = [_COMPACT_INVARIANTS]
+        grill_lock = _read_grill_lock(repo_root)
+        if grill_lock is not None:
+            qs = grill_lock.get("blocking_questions") or []
+            parts.append(f"ACTIVE GRILL LOCK ({len(qs)} unresolved): {qs[:5]}")
+        failures_md = repo_root / "docs" / "failures.md"
+        if failures_md.is_file():
+            try:
+                f_rows = [
+                    ln
+                    for ln in failures_md.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if ln.startswith("| `")
+                ]
+                if f_rows:
+                    parts.append(f"ACTIVE FAILURE LEDGER: {len(f_rows)} item(s) in docs/failures.md.")
+            except OSError:
+                pass
+        try:
+            st = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=1.0,
+                check=False,
+            )
+            if st.returncode == 0 and st.stdout.strip():
+                dirty = [ln[3:].strip() for ln in st.stdout.splitlines() if len(ln) > 3]
+                parts.append(
+                    f"DIRTY WORKING TREE ({len(dirty)} file(s)): {', '.join(dirty[:5])}"
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
         print(
             json.dumps(
                 {
                     "hookSpecificOutput": {
                         "hookEventName": hook_event,
-                        "additionalContext": _COMPACT_INVARIANTS,
+                        "additionalContext": " ".join(parts),
                     }
                 }
             )
@@ -1596,6 +1754,20 @@ def main(argv: list[str] | None = None) -> int:
                     if not hook_tool_name:
                         return _emit_hook_block(hook_event, 'PreToolUse payload missing tool_name')
                     if hook_tool_name in READ_ONLY_TOOLS:
+                        ti_ro = payload.get("tool_input")
+                        if isinstance(ti_ro, dict) and hook_tool_name in {
+                            "Read",
+                            "View",
+                            "Grep",
+                            "aki__read_text_file",
+                            "aki__search_content",
+                        }:
+                            ro_path = str(ti_ro.get("file_path") or ti_ro.get("path") or "").strip()
+                            if ro_path and _SECRET_FILE_PATH_RE.search(ro_path.replace("\\", "/")):
+                                return _emit_hook_block(
+                                    hook_event,
+                                    "SECRET_READ_BLOCKED: reading plaintext .env/secret/key file is blocked",
+                                )
                         return 0
                 if "cwd" in payload:
                     cwd_val = payload["cwd"]
@@ -1610,7 +1782,46 @@ def main(argv: list[str] | None = None) -> int:
                     repo_root = target
                 session_key = str(payload.get("session_id") or repo_root.resolve())
                 if hook_event in {"SessionStart", "UserPromptSubmit"}:
-                    return _handle_lifecycle_context_hook(hook_event, payload, session_key)
+                    return _handle_lifecycle_context_hook(hook_event, payload, session_key, repo_root)
+                if hook_event == "SubagentStop":
+                    grill_lock = _read_grill_lock(repo_root)
+                    if grill_lock is not None:
+                        qs = grill_lock.get("blocking_questions") or []
+                        q_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
+                        print(
+                            json.dumps(
+                                {
+                                    "hookSpecificOutput": {
+                                        "hookEventName": "SubagentStop",
+                                        "additionalContext": (
+                                            f"GRILL_LOCK_ACTIVE{q_note}: subagent returned while "
+                                            "interview-grill has unanswered human questions. "
+                                            "Do NOT output a plan, PRD, or implementation schedule; "
+                                            "only cross off repo-verified items and continue asking."
+                                        ),
+                                    }
+                                }
+                            )
+                        )
+                        return 0
+                if hook_event == "Stop":
+                    grill_lock = _read_grill_lock(repo_root)
+                    last_msg = str(payload.get("last_assistant_message") or "")
+                    if grill_lock is not None and _PSEUDO_PLAN_TEXT_RE.search(last_msg):
+                        return _emit_hook_block(
+                            "Stop",
+                            "GRILL_LOCK_ACTIVE: detected plan/step output in response while "
+                            ".claude/.grill-lock.json is open; ask remaining blocking questions instead",
+                        )
+                    if _CLAIM_ALL_TESTS_RE.search(last_msg):
+                        _, st_file = _hook_state_file(session_key)
+                        st_data = _load_json_dict(st_file)
+                        if not st_data.get("__last_test_ts__") or st_data.get("__last_test_subset__"):
+                            return _emit_hook_block(
+                                "Stop",
+                                "CLAIM_WITHOUT_EVIDENCE: response claims all tests passed, "
+                                "but session recorded no full test run (missing or filtered subset)",
+                            )
                 if hook_event in {'PreToolUse', 'PostToolUse'}:
                     ti = payload.get('tool_input')
                     if isinstance(ti, dict):
@@ -1630,7 +1841,9 @@ def main(argv: list[str] | None = None) -> int:
                             if not cand_fp.is_absolute():
                                 cand_fp = target / cand_fp
                             if hook_event == "PreToolUse":
-                                path_err = _inspect_tool_path(cand_fp, repo_root, hook_tool_name)
+                                path_err = _inspect_tool_path(
+                                    cand_fp, repo_root, hook_tool_name, hook_tool_input
+                                )
                                 if path_err:
                                     return _emit_hook_block(hook_event, path_err)
                             if cand_fp.is_file():
@@ -1669,6 +1882,17 @@ def main(argv: list[str] | None = None) -> int:
                     fail_count = _update_stop_loss_count(skey, touched_file, rep['passed'])
                 if hook_tool_name:
                     doom_count = _update_doom_loop_state(skey, hook_tool_name, hook_tool_input)
+                if hook_tool_name.lower() in {"bash", "run_command", "aki__run_cmd"}:
+                    cmd_str = str((hook_tool_input or {}).get("command") or "")
+                    if _TEST_CMD_RE.search(cmd_str):
+                        st_root, st_file = _hook_state_file(skey)
+                        st_data = _load_json_dict(st_file)
+                        st_data["__last_test_cmd__"] = cmd_str[:160]
+                        st_data["__last_test_ts__"] = time.time()
+                        st_data["__last_test_subset__"] = bool(
+                            re.search(r"(?:\s(?:-k|--grep|-t)\s|::)", cmd_str)
+                        )
+                        _save_json_dict(st_root, st_file, st_data)
             if rep['passed']:
                 if (
                     hook_event == 'PostToolUse'
@@ -1769,6 +1993,22 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for item in rep["failures"]:
             print(f"[FAIL] {item}")
+        by_rule: dict[str, list[dict[str, Any]]] = {}
+        for f in rep.get("findings", []):
+            by_rule.setdefault(str(f.get("rule_id", "UNKNOWN")), []).append(f)
+
+        def _prio(rid: str) -> tuple[int, str]:
+            if rid.startswith(("SEC_", "DB_", "BE_AUTH_", "DIFF_ANTI_CHEAT")):
+                return (0, rid)
+            if rid.startswith(("BE_", "AI_", "REL_", "CONTRACT_")):
+                return (1, rid)
+            return (2, rid)
+
+        for rid in sorted(by_rule, key=_prio):
+            items = by_rule[rid]
+            locs = ", ".join(f"{x.get('file')}:{x.get('line')}" for x in items[:3])
+            extra = f" (+{len(items) - 3} more)" if len(items) > 3 else ""
+            print(f"  - {rid} ({len(items)}): {locs}{extra}")
     return 0 if rep["passed"] else 1
 
 

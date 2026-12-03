@@ -144,6 +144,22 @@ class TestAiGate(unittest.TestCase):
                 {"AI_CALL_MISSING_MAX_TOKENS", "AI_RAW_JSON_LOADS_LLM"},
             )
 
+    def test_skips_test_and_example_files_in_dir_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "history.test.ts").write_text(
+                "const out = JSON.parse(llm_resp);\n", encoding="utf-8"
+            )
+            ex = base / "examples"
+            ex.mkdir()
+            (ex / "demo.py").write_text(
+                "import json\nfrom openai import OpenAI\njson.loads(resp.choices[0].text)\n",
+                encoding="utf-8",
+            )
+            rep = ai_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "UNKNOWN")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

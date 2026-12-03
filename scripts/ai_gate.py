@@ -133,19 +133,7 @@ def _is_empty_filter(val: ast.AST | None) -> bool:
 
 def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
-    try:
-        tree = gate_common.parse_python_ast(raw, filename=rel_str)
-    except SyntaxError as exc:
-        return [
-            Finding(
-                "AI_DECODE_ERROR",
-                "error",
-                rel_str,
-                exc.lineno or 1,
-                msgs["AI_DECODE_ERROR"],
-                str(exc)[:100],
-            )
-        ]
+    tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
     has_llm_sdk = bool(LLM_HINT_RE.search(raw))
     timeout_clients: set[str] = set()
@@ -382,6 +370,19 @@ def _is_scannable(path: Path) -> bool:
     return name == "pyproject.toml" or (name.startswith("requirements") and name.endswith(".txt"))
 
 
+def _is_test_or_example(rel_path: Path) -> bool:
+    parts = {p.lower() for p in rel_path.parts[:-1]}
+    if parts & {"tests", "test", "__tests__", "__mocks__", "examples"}:
+        return True
+    name = rel_path.name.lower()
+    return (
+        name.startswith("test_")
+        or name.endswith("_test.py")
+        or ".test." in name
+        or ".spec." in name
+    )
+
+
 def _collect_files(
     target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
 ) -> list[tuple[Path, Path]]:
@@ -393,6 +394,8 @@ def _collect_files(
         if not p.is_file() or not _is_scannable(p):
             continue
         rel = p.relative_to(target)
+        if _is_test_or_example(rel):
+            continue
         norm = _norm_rel_prefix(rel.as_posix())
         if any(norm == pref or norm.startswith(pref + "/") for pref in excludes):
             continue
@@ -444,10 +447,13 @@ def check_path_report(
                 all_findings.extend(_scan_js(fp, rel_str, messages))
             else:
                 all_findings.extend(_scan_deps(fp, rel_str, messages))
-        except (OSError, UnicodeDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
             all_unknowns.append(
                 UnknownItem(
-                    "AI_DECODE_ERROR", rel_str, 1, messages.get("AI_DECODE_ERROR", str(exc)[:120])
+                    "AI_DECODE_ERROR",
+                    rel_str,
+                    getattr(exc, "lineno", 1) or 1,
+                    messages.get("AI_DECODE_ERROR", str(exc)[:120]),
                 )
             )
     all_findings, _ = gate_common.filter_suppressed_findings(

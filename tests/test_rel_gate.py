@@ -242,6 +242,22 @@ class TestRelGate(unittest.TestCase):
             rep = rel_gate.check_path_report(base, lang='en')
             self.assertTrue(any(f.rule_id == 'REL_LOCKFILE_OUT_OF_SYNC' for f in rep.findings))
 
+    def test_covector_escaped_headers_and_case_insensitive_sections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "CHANGELOG.md").write_text(
+                "# Changelog\n\n"
+                "## \\[2.6.1]\n\n"
+                "### What's Changed\n\n- A\n\n"
+                "### Security fixes\n\n- B\n\n"
+                "## \\[2.6.0]\n\n"
+                "### Security fixes\n\n- C\n\n"
+                "### New features\n\n- D\n",
+                encoding="utf-8",
+            )
+            rep = rel_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

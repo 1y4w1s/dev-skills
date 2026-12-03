@@ -9,6 +9,12 @@
   1. **Zero blocking unknowns remain**: every decision-shaping branch is answered by the Owner or verified from the codebase/docs; OR
   2. **Explicit Owner deferral**: the Owner directly instructs drafting now with named deferred items — every deferred item MUST stay isolated in `## Open Questions` (`OQ-xx`) as `Accepted-unconfirmed` (never `Confirmed (Source & Owner)`) and MUST NOT lock downstream contracts or invent numeric NFRs.
 
+### 1.1 Async Subagent & Grill-Lock Protocol (Multi-Agent Guardrail)
+- **Lock on entry**: When starting an interview with blocking unknowns, write `.claude/.grill-lock.json` (`{"status": "open", "blocking_questions": ["OQ-01: ..."]}`). While `status == "open"`, `deliver_gate.py hook` (`PreToolUse`, `SubagentStop`, `Stop`) blocks writes to `docs/plans/`, `docs/plan/`, and `.claude/plans/` and flags premature plan output.
+- **Subagent completion != exit signal**: Background read-only explorer/research subagents may return while human questions are still pending. A subagent wakeup MUST ONLY cross off repo-verified items or refine remaining `Candidate Default` choices — **never** treat subagent completion as permission to draft or output a plan/PRD/ADR in chat or files.
+- **No downstream writer fan-out**: Never dispatch `docs-worker`, `docs-reviewer`, or plan-authoring subagents while `.claude/.grill-lock.json` is `open`.
+- **Unlock only on exit**: Update `blocking_questions` as the Owner answers; set `"status": "resolved"` (or `"deferred"` on explicit Owner deferral) with a non-empty `"owner_confirmation"` summary only when §1 exit criteria hold (`deliver_gate.py` blocks self-unlocking without `owner_confirmation`).
+
 ## 2. Low-Friction Convergence Protocol (Cut Human Brainstorming Cost)
 1. **Look before asking**: Read existing codebase, configs, and docs first — never ask the Owner for facts the repository already proves.
 2. **200-word playback + opt-out gate**: Open Turn 1 with a ~200-word playback of the goal, surfacing discovered constraints, conflicts, and cheaper paths. If the Owner did not explicitly ask for deep brainstorming, include a one-line opt-out (*"Or tell me to defer non-blocking items to `OQ-xx` with Candidate Defaults"*).

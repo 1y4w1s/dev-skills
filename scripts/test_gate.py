@@ -149,19 +149,7 @@ def _internal_mock_target(call: ast.Call, aliases: dict[str, str]) -> str | None
 
 def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
-    try:
-        tree = gate_common.parse_python_ast(raw, filename=rel_str)
-    except SyntaxError as exc:
-        return [
-            Finding(
-                "TEST_DECODE_ERROR",
-                "error",
-                rel_str,
-                exc.lineno or 1,
-                msgs["TEST_DECODE_ERROR"],
-                str(exc)[:100],
-            )
-        ]
+    tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
     aliases: dict[str, str] = {}
     for top in ast.walk(tree):
@@ -432,6 +420,24 @@ def _strip_js_comments(text: str) -> str:
     return "".join(out)
 
 
+def _scan_go_rs_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
+    findings: list[Finding] = []
+    for idx, line in enumerate(raw.splitlines(), 1):
+        if re.search(r"\bt\.Skip(?:Now)?\s*\(\s*\)|#\[ignore\]", line):
+            findings.append(
+                Finding(
+                    "TEST_UNREASONED_SKIP",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_UNREASONED_SKIP"],
+                    line.strip()[:60],
+                )
+            )
+    return findings
+
+
 def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
     findings: list[Finding] = []
@@ -451,6 +457,8 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             r"\b(?:it|test|describe)\.(?:skip|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\("
             r"|\bt\.Skip(?:Now)?\s*\(\s*\)|#\[ignore\]",
             line,
+        ) and not re.search(
+            r"\btest\.skip\s*\([^,]+,\s*[\x27\x22`][^\x27\x22`]+[\x27\x22`]", line
         ):
             findings.append(
                 Finding(
@@ -640,14 +648,16 @@ def check_path_report(
         try:
             if tp.suffix.lower() == ".py":
                 all_findings.extend(_scan_py_test(tp, rel_str, messages))
+            elif tp.suffix.lower() in {".go", ".rs"}:
+                all_findings.extend(_scan_go_rs_test(tp, rel_str, messages))
             else:
                 all_findings.extend(_scan_js_test(tp, rel_str, messages))
-        except (OSError, UnicodeDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
             all_unknowns.append(
                 UnknownItem(
                     "TEST_DECODE_ERROR",
                     rel_str,
-                    1,
+                    getattr(exc, "lineno", 1) or 1,
                     messages.get("TEST_DECODE_ERROR", str(exc)[:120]),
                 )
             )
