@@ -95,6 +95,9 @@ def _collect_git_diff_hunks(
     root: Path,
     diff_base: str,
     stats_out: dict[str, int] | None = None,
+    *,
+    diff_tracked_only: bool = False,
+    excludes: tuple[str, ...] = (),
 ) -> tuple[dict[str, set[int]], set[str], str | None]:
     base_spec = diff_base.strip()
     if ".." in base_spec or base_spec == "HEAD":
@@ -157,6 +160,8 @@ def _collect_git_diff_hunks(
         stats_out["deleted_lines"] = deleted_lines
 
     untracked: set[str] = set()
+    if diff_tracked_only:
+        return changed_lines, untracked, None
     _untracked_skip = {
         "tmp",
         "backups",
@@ -195,11 +200,15 @@ def _collect_git_diff_hunks(
             parts0 = Path(norm_rel).parts
             if any(pt in _untracked_skip or pt.startswith((".venv", "dist-")) for pt in parts0):
                 continue
+            if excludes and sec_gate._is_excluded(Path(norm_rel), excludes):
+                continue
             cand = root / norm_rel
             if cand.is_dir():
                 for child in gate_common.walk_files_pruned(cand, _untracked_skip):
                     if child.is_file():
-                        untracked.add(child.relative_to(root).as_posix())
+                        rel_child = child.relative_to(root).as_posix()
+                        if not excludes or not sec_gate._is_excluded(Path(rel_child), excludes):
+                            untracked.add(rel_child)
             else:
                 untracked.add(norm_rel)
     return changed_lines, untracked, None
@@ -332,6 +341,7 @@ def run_deliver_gate(
     baseline_path: Path | None = None,
     tier: str = "fast",
     diff_base: str | None = None,
+    diff_tracked_only: bool = False,
 ) -> dict[str, Any]:
     root = target.resolve()
     failures: list[str] = []
@@ -345,7 +355,11 @@ def run_deliver_gate(
     diff_stats: dict[str, int] = {"added_lines": 0, "deleted_lines": 0}
     if diff_active and diff_base is not None:
         changed_lines, untracked_files, diff_err = _collect_git_diff_hunks(
-            root, diff_base, stats_out=diff_stats
+            root,
+            diff_base,
+            stats_out=diff_stats,
+            diff_tracked_only=diff_tracked_only,
+            excludes=excludes,
         )
         if diff_err:
             return {
@@ -683,7 +697,10 @@ def run_deliver_gate(
 
     checked.append("rel_gate")
     if diff_active:
-        rel_scanned, rel_findings, rel_err = _scan_diff_gate(rel_gate)
+        rel_scanned, rel_findings, rel_err = _scan_diff_gate(
+            rel_gate,
+            exts={".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""},
+        )
         total_scanned += rel_scanned
         all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
         if rel_err:
@@ -878,6 +895,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--format", choices=["text", "json", "sarif"], default="text")
         p.add_argument("--sarif-out", type=Path, default=None)
         p.add_argument("--diff-base", type=str, default=None)
+        p.add_argument("--diff-tracked-only", action="store_true")
         p.add_argument("--allow-unknown", action="store_true")
         p.add_argument("--no-suppress", action="store_true")
         p.add_argument("--require-runtime", action="store_true")
@@ -1611,6 +1629,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline_path=args.baseline,
         tier=args.tier,
         diff_base=args.diff_base,
+        diff_tracked_only=args.diff_tracked_only,
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

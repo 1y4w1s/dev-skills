@@ -670,13 +670,15 @@ class TestSecGate(unittest.TestCase):
                 "async function f(u: string) {\n"
                 "  await fetch(u, { signal: AbortSignal.timeout(5000) });\n"
                 "  await axios.get(u);\n"
+                "  await fetch(`/api/v1/kbs/${u}`);\n"
+                "  await fetch(`//${u}/x`);\n"
                 "}\n",
                 encoding="utf-8",
             )
             rep_js = sec_gate.check_path_report(base / "ssrf_js.ts", lang="en")
             self.assertEqual(
                 [u.line for u in rep_js.unknowns if u.code == "SEC_SSRF_UNVALIDATED_DYNAMIC_URL"],
-                [2, 3],
+                [2, 3, 5],
             )
 
             bad_bl = base / "bad_bl.json"

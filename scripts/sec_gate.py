@@ -1633,6 +1633,9 @@ def _scan_js_ts(
             continue
         if "`" in opts_raw and ("$" + "{") not in opts_raw and re.match(r"^`[^`]*`$", arg0):
             continue
+        arg0_raw = text[m_dyn.end() : end_h].strip().split(",")[0].strip()
+        if re.match(r"^`/(?!/)[^`]*`$", arg0_raw):
+            continue
         if re.search(r"redirect\s*:\s*[\x27\x22](?:manual|error)[\x27\x22]", opts_raw):
             continue
         unknowns.append(
