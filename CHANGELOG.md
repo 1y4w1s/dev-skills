@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- **Team & cross-host hardening (v0.7)**: Added `--fail-on {all,critical}`, `.dev-skills.json` repo config, `gate-ignore` `expires=YYYY-MM-DD`, portable `uvx` hooks (`--portable`), per-session `.claude/grill-locks/<digest>.json` with `scope_paths`, `CODEOWNERS` `owners_summary`, and Codex `.codex/hooks.json` + Cursor `.cursor/hooks.json` deterministic hooks (`--write-hooks`).
+- **Anti-laziness & interview-grill guards**: Added `SECRET_READ_BLOCKED`, `CLAIM_WITHOUT_EVIDENCE`, `GRILL_LOCK_TAMPER`, `DIFF_ANTI_CHEAT_TEST_WEAKEN`, `BASH_OBFUSCATED_EXEC`, `SubagentStop` hook wiring, `.claude/.grill-lock.json` enforcement, and `deliver-gate` console script alias.
+
+### Changed
+- **Cross-file contract context & AST performance**: Preserved full-repo `contract_gate` scan in `--diff-base` mode, parallelized large Python AST scans in `sec_gate.py` via `ProcessPoolExecutor`, trimmed high-footprint `SKILL.md` files, and archived `v0.7` plan under `docs/plans/done/`.
+
+### Fixed
+- **12-repo OSS benchmark false-positive hardening**: Exempted MySQL/SQLite dialects in `db_gate.py`, Go `*_test.go` / dotted Node `assert.*` in `test_gate.py`, `pull_request_target` fork guards & Kysely `.execute(async ...)` in `sec_gate.py`, test-fixture secret fallbacks & `NoneType` crash in `be_gate.py`, and Conventional/Covector changelog headings in `rel_gate.py`.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added
