@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -75,6 +76,24 @@ class TestContractGate(unittest.TestCase):
             )
             rep = contract_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "PASS", rep.findings)
+
+
+    def test_arch_boundary_violation_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / ".dev-skills-arch.json").write_text(
+                json.dumps({"forbid_imports": [{"from": "domain/", "to": "infra/"}]}),
+                encoding="utf-8",
+            )
+            (base / "domain").mkdir()
+            (base / "domain" / "svc.py").write_text("from infra.db import repo\n", encoding="utf-8")
+            (base / "domain/view.ts").write_text(
+                "import x from '../infra/client';\n", encoding="utf-8"
+            )
+            rep = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertEqual(len(rep.findings), 2)
+            self.assertEqual([f.rule_id for f in rep.findings], ["CONTRACT_ARCH_BOUNDARY_VIOLATION"] * 2)
 
 if __name__ == "__main__":
     unittest.main()

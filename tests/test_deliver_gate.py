@@ -574,5 +574,23 @@ class TestDeliverGate(unittest.TestCase):
             self.assertIn('new_mod.py', uris)
             self.assertNotIn('legacy.py', uris)
             self.assertTrue(sarif_path.is_file())
+
+    def test_diff_bloat_warning_emitted_non_blocking(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            for cmd in (("git", "init"), ("git", "config", "user.email", "a@b.c")):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / "init.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "add", "init.py"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True)
+            for idx in range(16):
+                (repo / f"m{idx}.py").write_text("def f(): return 1\n", encoding="utf-8")
+            res = deliver_gate.run_deliver_gate(repo, diff_base="HEAD")
+            self.assertTrue(res["passed"])
+            w_ids = [w["rule_id"] for w in res.get("warnings", [])]
+            self.assertEqual(w_ids, ["DIFF_BLOAT_WARNING"])
+
 if __name__ == "__main__":
     unittest.main()

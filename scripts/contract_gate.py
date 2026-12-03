@@ -15,6 +15,7 @@ CONTRACT_RULE_IDS = (
     "CONTRACT_ENV_UNDECLARED",
     "CONTRACT_API_PATH_MISMATCH",
     "CONTRACT_DECODE_ERROR",
+    "CONTRACT_ARCH_BOUNDARY_VIOLATION",
 )
 
 SKIP_DIRS = {
@@ -114,6 +115,55 @@ def _norm_api_path(path_str: str) -> str:
     return clean
 
 
+def _load_arch_forbid_rules(root: Path) -> list[tuple[str, str]]:
+    manifest = root / ".dev-skills-arch.json"
+    if not manifest.is_file():
+        return []
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    rules: list[tuple[str, str]] = []
+    for item in data.get("forbid_imports", []):
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("from", "")).strip().replace("\\", "/").lstrip("./")
+        dst = str(item.get("to", "")).strip().replace("\\", "/").lstrip("./")
+        if src and dst:
+            rules.append((src, dst))
+    return rules
+
+
+def _matches_prefix(path_norm: str, prefix: str) -> bool:
+    p = prefix.rstrip("/")
+    return path_norm == p or path_norm.startswith(p + "/")
+
+
+def _extract_import_targets(raw: str, ext: str) -> list[tuple[int, str]]:
+    targets: list[tuple[int, str]] = []
+    if ext == ".py":
+        for idx, ln in enumerate(raw.splitlines(), start=1):
+            m_from = re.match(r"^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\b", ln)
+            if m_from:
+                targets.append((idx, m_from.group(1).replace(".", "/")))
+                continue
+            m_imp = re.match(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_.,\s]*)", ln)
+            if m_imp:
+                for mod in m_imp.group(1).split(","):
+                    mod_name = mod.strip().split()[0] if mod.strip() else ""
+                    if mod_name:
+                        targets.append((idx, mod_name.replace(".", "/")))
+    else:
+        pat_js = (
+            r"\b(?:import\s+[^;]*?\s+from\s+|import\s+|require\s*\(\s*)"
+            r"""['"]([^'"]+)['"]"""
+        )
+        for idx, ln in enumerate(raw.splitlines(), start=1):
+            for m in re.finditer(pat_js, ln):
+                targets.append((idx, m.group(1).replace("\\", "/")))
+    return targets
+
+
 def _load_declared_envs(root: Path) -> tuple[bool, set[str]]:
     env_files = [
         p
@@ -174,6 +224,7 @@ def check_path_report(
     has_env_manifest, declared_envs = (
         _load_declared_envs(target) if target.is_dir() else (False, set())
     )
+    arch_rules = _load_arch_forbid_rules(target) if target.is_dir() else []
     backend_routes: set[str] = set()
     fe_calls: list[tuple[str, int, str]] = []
     findings: list[Finding] = []
@@ -243,6 +294,32 @@ def check_path_report(
             for m in FE_API_RE.finditer(raw):
                 ln = 1 + raw[: m.start()].count("\n")
                 fe_calls.append((rel_str, ln, m.group(1)))
+
+        if arch_rules:
+            matching_dsts = [dst for src, dst in arch_rules if _matches_prefix(rel_str, src)]
+            if matching_dsts:
+                for imp_ln, imp_target in _extract_import_targets(raw, ext):
+                    norm_imp = imp_target.lstrip("./")
+                    for dst in matching_dsts:
+                        dst_clean = dst.rstrip("/")
+                        if (
+                            _matches_prefix(norm_imp, dst_clean)
+                            or ("/" + dst_clean + "/") in ("/" + norm_imp + "/")
+                        ):
+                            findings.append(
+                                Finding(
+                                    "CONTRACT_ARCH_BOUNDARY_VIOLATION",
+                                    "error",
+                                    rel_str,
+                                    imp_ln,
+                                    messages.get(
+                                        "CONTRACT_ARCH_BOUNDARY_VIOLATION",
+                                        "Forbidden cross-layer import",
+                                    ),
+                                    f"{rel_str} imports forbidden layer {dst!r} via {imp_target!r}",
+                                )
+                            )
+                            break
 
     if backend_routes and fe_calls:
         for rel_str, ln, raw_path in fe_calls:

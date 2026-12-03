@@ -710,7 +710,12 @@ class TestBeGate(unittest.TestCase):
             "    elif x == 5: return 5\n"
             "    return 0\n\n"
             "def deep_fn(a, b, c, d, e, f, g):\n"
-            "    if a:\n        for i in b:\n            if c:\n                while d:\n                    if e:\n                        return f + g\n"
+            "    if a:\n"
+            "        for i in b:\n"
+            "            if c:\n"
+            "                while d:\n"
+            "                    if e:\n"
+            "                        return f + g\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "mod.py"

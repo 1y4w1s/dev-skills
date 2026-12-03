@@ -92,7 +92,9 @@ def _norm_rel_file(file_str: str, root: Path) -> str:
 
 
 def _collect_git_diff_hunks(
-    root: Path, diff_base: str
+    root: Path,
+    diff_base: str,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[dict[str, set[int]], set[str], str | None]:
     base_spec = diff_base.strip()
     if ".." in base_spec or base_spec == "HEAD":
@@ -122,6 +124,8 @@ def _collect_git_diff_hunks(
 
     changed_lines: dict[str, set[int]] = {}
     cur_file: str | None = None
+    added_lines = 0
+    deleted_lines = 0
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
     for raw in proc.stdout.splitlines():
         if raw.startswith("+++ "):
@@ -138,12 +142,19 @@ def _collect_git_diff_hunks(
                 changed_lines.setdefault(cur_file, set())
             continue
         if cur_file:
+            if raw.startswith("+") and not raw.startswith("+++ "):
+                added_lines += 1
+            elif raw.startswith("-") and not raw.startswith("--- "):
+                deleted_lines += 1
             m = hunk_re.match(raw)
             if m:
                 start = int(m.group(1))
                 count = int(m.group(2)) if m.group(2) is not None else 1
                 if count > 0:
                     changed_lines[cur_file].update(range(start, start + count))
+    if stats_out is not None:
+        stats_out["added_lines"] = added_lines
+        stats_out["deleted_lines"] = deleted_lines
 
     untracked: set[str] = set()
     st = subprocess.run(
@@ -309,8 +320,11 @@ def run_deliver_gate(
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
+    diff_stats: dict[str, int] = {"added_lines": 0, "deleted_lines": 0}
     if diff_active and diff_base is not None:
-        changed_lines, untracked_files, diff_err = _collect_git_diff_hunks(root, diff_base)
+        changed_lines, untracked_files, diff_err = _collect_git_diff_hunks(
+            root, diff_base, stats_out=diff_stats
+        )
         if diff_err:
             return {
                 "status": "FAIL",
@@ -752,6 +766,25 @@ def run_deliver_gate(
     if total_scanned == 0 and strict_unknown and not diff_active and not failures:
         failures.append("no_scannable_files: 0 files scanned across all gates")
 
+    all_warnings: list[dict[str, Any]] = []
+    if diff_active:
+        added_n = diff_stats["added_lines"]
+        deleted_n = diff_stats["deleted_lines"]
+        if len(changed_rel_files) > 15 or (added_n > 400 and added_n > deleted_n * 4):
+            all_warnings.append(
+                {
+                    "gate": "deliver_gate",
+                    "rule_id": "DIFF_BLOAT_WARNING",
+                    "severity": "warning",
+                    "file": ".",
+                    "line": 1,
+                    "message": (
+                        "Diff exceeds reviewability budget; "
+                        "split PR or delete superseded code"
+                    ),
+                    "detail": f"{len(changed_rel_files)} files, +{added_n}/-{deleted_n} lines",
+                }
+            )
     passed = len(failures) == 0
     out: dict[str, Any] = {
         "status": "PASS" if passed else "FAIL",
@@ -761,6 +794,8 @@ def run_deliver_gate(
         "failures": failures,
         "findings": all_findings,
     }
+    if all_warnings:
+        out["warnings"] = all_warnings
     if diff_active:
         out["diff_base"] = diff_base
     return out
