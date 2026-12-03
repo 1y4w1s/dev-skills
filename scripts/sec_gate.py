@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import json
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -412,6 +414,62 @@ def _build_python_repo_index(
         fqn for name, fqns in raw_sanitizers.items() if name not in ambiguous for fqn in fqns
     }
     return factories, sanitizers
+
+
+def _index_py_worker(
+    item: tuple[str, str],
+) -> tuple[dict[str, set[str]], dict[str, set[str]], list[str]]:
+    p_str, mod_dotted = item
+    p = Path(p_str)
+    text = _read_text_safely(p)
+    if text is None:
+        return {}, {}, []
+    try:
+        tree = gate_common.parse_python_ast(text, p.name)
+    except SyntaxError:
+        return {}, {}, []
+    aliases = _collect_import_aliases(tree)
+    has_ip_token = _has_any_ip_prop_token(text)
+    has_session_token = "Session" in text or "Client" in text
+    raw_factories: dict[str, set[str]] = {}
+    raw_sanitizers: dict[str, set[str]] = {}
+    defined_names: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defined_names.append(stmt.name)
+            is_fac = has_session_token and any(
+                isinstance(sub, ast.Return)
+                and isinstance(sub.value, ast.Call)
+                and _is_session_ctor_name(_resolve_dotted_name(sub.value.func, aliases))
+                for sub in ast.walk(stmt)
+            )
+            if is_fac and mod_dotted:
+                raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
+            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
+                raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
+    return raw_factories, raw_sanitizers, defined_names
+
+
+def _scan_py_worker(
+    item: tuple[str, str, dict[str, str], frozenset[str], frozenset[str], bool],
+) -> tuple[list[Finding], list[UnknownItem]]:
+    p_str, rel, messages, repo_factories, repo_sanitizers, is_gen = item
+    p = Path(p_str)
+    text = _read_text_safely(p)
+    if text is None:
+        return [], [
+            UnknownItem(
+                "SEC_DECODE_ERROR", rel, 1, messages.get("SEC_DECODE_ERROR", "Decode error")
+            )
+        ]
+    f_py, u_py = _scan_python(
+        text, rel, messages, repo_factories, repo_sanitizers, preparsed=None
+    )
+    if is_gen:
+        f_py = [
+            Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_py
+        ]
+    return f_py, u_py
 
 
 BOLA_PATH_PARAM_RE = re.compile(r"\{[a-zA-Z_]*id\}|<(?:[a-zA-Z_]+:)?[a-zA-Z_]*id>", re.IGNORECASE)
@@ -2179,12 +2237,70 @@ def check_path_report(
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
-    repo_factories, repo_sanitizers = _build_python_repo_index(
-        py_candidates, target, parsed_cache=parsed_cache
-    )
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
+    use_mp = (
+        not is_single
+        and len(py_candidates) >= 200
+        and os.environ.get("DEV_SKILLS_NO_MP") != "1"
+    )
+    mp_done = False
+    if use_mp:
+        try:
+            max_workers = min(8, max(2, os.cpu_count() or 2))
+            idx_inputs: list[tuple[str, str]] = []
+            for p in py_candidates:
+                parts = list(p.relative_to(target).with_suffix("").parts)
+                if parts and parts[-1] == "__init__":
+                    parts = parts[:-1]
+                idx_inputs.append((str(p), ".".join(parts)))
+            raw_factories: dict[str, set[str]] = {}
+            raw_sanitizers: dict[str, set[str]] = {}
+            defined_counts: dict[str, int] = {}
+            with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as pool:
+                for rf, rs, dnames in pool.map(_index_py_worker, idx_inputs, chunksize=32):
+                    for k, v in rf.items():
+                        raw_factories.setdefault(k, set()).update(v)
+                    for k, v in rs.items():
+                        raw_sanitizers.setdefault(k, set()).update(v)
+                    for dn in dnames:
+                        defined_counts[dn] = defined_counts.get(dn, 0) + 1
+                ambiguous = {name for name, cnt in defined_counts.items() if cnt > 1}
+                repo_factories = frozenset(
+                    fqn for fqns in raw_factories.values() for fqn in fqns
+                )
+                repo_sanitizers = frozenset(
+                    fqn
+                    for name, fqns in raw_sanitizers.items()
+                    if name not in ambiguous
+                    for fqn in fqns
+                )
+                scan_inputs = [
+                    (
+                        str(p),
+                        p.relative_to(target).as_posix(),
+                        messages,
+                        repo_factories,
+                        repo_sanitizers,
+                        gate_common.is_generated_file(p),
+                    )
+                    for p in py_candidates
+                ]
+                for f_py, u_py in pool.map(_scan_py_worker, scan_inputs, chunksize=32):
+                    findings.extend(f_py)
+                    unknowns.extend(u_py)
+            mp_done = True
+        except (OSError, PermissionError, RuntimeError):
+            mp_done = False
+    if not mp_done:
+        repo_factories_set, repo_sanitizers_set = _build_python_repo_index(
+            py_candidates, target, parsed_cache=parsed_cache
+        )
+        repo_factories = frozenset(repo_factories_set)
+        repo_sanitizers = frozenset(repo_sanitizers_set)
     for p in candidates:
+        if mp_done and p.suffix.lower() in PY_EXTS:
+            continue
         rel = p.name if is_single else p.relative_to(target).as_posix()
         cached = parsed_cache.get(p)
         text = cached[0] if cached is not None else _read_text_safely(p)
