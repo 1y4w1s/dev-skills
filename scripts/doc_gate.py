@@ -413,6 +413,7 @@ def check_repo(
     profile: str = "general",
     baseline_path: Path | None = None,
     no_suppress: bool = False,
+    only_files: set[str] | None = None,
 ) -> list[Finding]:
     repo_root = repo_root.resolve()
     docs_root = repo_root / docs_dir
@@ -508,11 +509,21 @@ def check_repo(
     ]
     phrase_res = [re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])]
 
-    for md_path in [
-        p
-        for p in gate_common.walk_files_pruned(docs_root, {".git", "node_modules", "__pycache__"})
-        if p.suffix.lower() == ".md"
-    ]:
+    if only_files is not None:
+        md_candidates = sorted(
+            repo_root / rel
+            for rel in only_files
+            if (repo_root / rel).is_file() and rel.endswith(".md")
+        )
+    else:
+        md_candidates = [
+            p
+            for p in gate_common.walk_files_pruned(
+                docs_root, {".git", "node_modules", "__pycache__"}
+            )
+            if p.suffix.lower() == ".md"
+        ]
+    for md_path in md_candidates:
         if index_resolved is not None and md_path.resolve() == index_resolved:
             continue
         rel_to_repo = md_path.relative_to(repo_root)

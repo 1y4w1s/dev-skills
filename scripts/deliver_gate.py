@@ -424,13 +424,16 @@ def run_deliver_gate(
                 collected.append(item)
         return scanned, _keep(collected), had_error
 
-    if (root / "docs").is_dir() and (
-        not diff_active
-        or any(
-            (r == "docs" or r.startswith("docs/")) and r.endswith(".md")
+    changed_doc_files = (
+        {
+            r
             for r in changed_rel_files
-        )
-    ):
+            if (r == "docs" or r.startswith("docs/")) and r.endswith(".md")
+        }
+        if diff_active
+        else None
+    )
+    if (root / "docs").is_dir() and (not diff_active or bool(changed_doc_files)):
         checked.append("doc_gate")
         doc_findings = _keep(
             doc_gate.check_repo(
@@ -439,13 +442,17 @@ def run_deliver_gate(
                 exclude_paths=exclude_paths,
                 baseline_path=baseline_path,
                 no_suppress=no_suppress,
+                only_files=changed_doc_files,
             )
         )
-        total_scanned += sum(
-            1
-            for p in (root / "docs").rglob("*.md")
-            if not sec_gate._is_excluded(p.relative_to(root), excludes)
-        )
+        if diff_active and changed_doc_files is not None:
+            total_scanned += len(changed_doc_files)
+        else:
+            total_scanned += sum(
+                1
+                for p in (root / "docs").rglob("*.md")
+                if not sec_gate._is_excluded(p.relative_to(root), excludes)
+            )
         all_findings.extend(_finding_to_dict("doc_gate", f, root) for f in doc_findings)
         if doc_findings:
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")

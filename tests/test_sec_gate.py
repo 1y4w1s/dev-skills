@@ -1044,5 +1044,25 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(len(bola), 1)
             self.assertIn('get_other', bola[0].detail)
 
+    def test_path_startswith_fstring_separator_allowed_and_missing_blocked(self) -> None:
+        safe_code = (
+            "def skip(path: str, prefixes: list[str]) -> bool:\n"
+            "    return any(path == p or path.startswith(f'{p}/') for p in prefixes)\n"
+        )
+        unsafe_code = (
+            "def skip(path: str, prefixes: list[str]) -> bool:\n"
+            "    return any(path.startswith(f'{p}') for p in prefixes)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            safe_fp = Path(tmp) / "safe.py"
+            safe_fp.write_text(safe_code, encoding="utf-8")
+            rep_safe = sec_gate.check_path_report(safe_fp, lang="en")
+            rule = "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT"
+            self.assertEqual([f for f in rep_safe.findings if f.rule_id == rule], [])
+            unsafe_fp = Path(tmp) / "unsafe.py"
+            unsafe_fp.write_text(unsafe_code, encoding="utf-8")
+            rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
+            self.assertEqual(len([f for f in rep_unsafe.findings if f.rule_id == rule]), 1)
+
 if __name__ == "__main__":
     unittest.main()

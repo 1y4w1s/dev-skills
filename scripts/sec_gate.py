@@ -177,6 +177,16 @@ def _is_const_str(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and isinstance(node.value, str)
 
 
+def _has_path_sep_suffix(arg: ast.AST) -> bool:
+    if isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Add):
+        return True
+    if isinstance(arg, ast.JoinedStr) and len(arg.values) >= 2:
+        last = arg.values[-1]
+        if isinstance(last, ast.Constant) and isinstance(last.value, str):
+            return last.value.startswith(("/", "\\"))
+    return False
+
+
 def _is_const_str_or_tuple(node: ast.AST) -> bool:
     if _is_const_str(node):
         return True
@@ -1119,7 +1129,7 @@ def _scan_python(
                     if not _is_const_str_or_tuple(arg0) and (
                         PATH_NAME_RE.search(recv) or PATH_NAME_RE.search(_dotted_name(arg0))
                     ):
-                        if not (isinstance(arg0, ast.BinOp) and isinstance(arg0.op, ast.Add)):
+                        if not _has_path_sep_suffix(arg0):
                             add(
                                 "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
                                 node.lineno,
