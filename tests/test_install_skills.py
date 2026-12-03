@@ -182,5 +182,30 @@ class TestInstallSkills(unittest.TestCase):
             cmd = data["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
             self.assertTrue(cmd.startswith("uvx "))
 
+
+    def test_write_host_hooks_for_codex_and_cursor_and_doctor_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "skills" / "demo").mkdir(parents=True)
+            (repo / "skills" / "demo" / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\n---\n# Demo\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                install_skills.main(
+                    ["--write-hooks", str(repo), "--hooks-host", "all", "--portable"]
+                ),
+                0,
+            )
+            codex_data = json.loads((repo / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            cursor_data = json.loads((repo / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("PreToolUse", codex_data["hooks"])
+            self.assertEqual(cursor_data["version"], 1)
+            self.assertIn("preToolUse", cursor_data["hooks"])
+            self.assertIn("stop", cursor_data["hooks"])
+            (repo / ".gitignore").write_text(
+                ".claude/settings.local.json\n.claude/.grill-lock.json\n", encoding="utf-8"
+            )
+            self.assertEqual(install_skills.run_doctor(repo)["status"], "PASS")
+
 if __name__ == "__main__":
     unittest.main()

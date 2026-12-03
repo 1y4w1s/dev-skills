@@ -65,6 +65,16 @@ ALLOWED_HOOK_EVENTS = {
     "SessionStart",
     "UserPromptSubmit",
 }
+_HOOK_EVENT_ALIASES = {
+    "preToolUse": "PreToolUse",
+    "postToolUse": "PostToolUse",
+    "stop": "Stop",
+    "subagentStop": "SubagentStop",
+    "sessionStart": "SessionStart",
+    "beforeSubmitPrompt": "UserPromptSubmit",
+    "beforeShellExecution": "PreToolUse",
+    "beforeReadFile": "PreToolUse",
+}
 
 
 def _fmt_sample(items: list[Any], limit: int = 3) -> str:
@@ -1061,9 +1071,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _emit_hook_block(hook_event: str, reason: str) -> int:
+def _emit_hook_block(
+    hook_event: str, reason: str, *, cursor_mode: bool = False
+) -> int:
+    if cursor_mode:
+        if hook_event == "PreToolUse":
+            out: dict[str, Any] = {
+                "permission": "deny",
+                "user_message": reason,
+                "agent_message": reason,
+            }
+            print(json.dumps(out))
+            return 2
+        out = {
+            "continue": False,
+            "followup_message": reason,
+            "user_message": reason,
+        }
+        print(json.dumps(out))
+        return 0 if hook_event in {"Stop", "SubagentStop"} else 2
     if hook_event == "PreToolUse":
-        out: dict[str, Any] = {
+        out = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
@@ -1391,6 +1419,7 @@ def _inspect_tool_path(
         "aki__edit_file",
         "aki__write_file",
         "aki__move_file",
+        "delete",
     }:
         return None
     posix = cand_fp.as_posix().lower()
@@ -1398,7 +1427,10 @@ def _inspect_tool_path(
         return (
             "AGENT_LOCAL_SECRET_CONFIG: autonomous edit to .claude/settings.local.json is blocked"
         )
-    if posix.endswith("/.claude/settings.json") or posix == ".claude/settings.json":
+    if any(
+        posix.endswith(f"/{h}") or posix == h
+        for h in (".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json")
+    ):
         return "AGENT_HOOK_TAMPER: autonomous edit to .claude/settings.json is blocked"
     if "/.git/hooks/" in f"/{posix}":
         return "AGENT_HOOK_TAMPER: autonomous edit to .git/hooks/ is blocked"
@@ -1833,6 +1865,7 @@ def main(argv: list[str] | None = None) -> int:
     hook_tool_input: dict[str, Any] | None = None
     repo_root = target
     stop_run_tests = False
+    cursor_mode = False
     if args.command == "hook":
         try:
             if not sys.stdin.isatty():
@@ -1845,11 +1878,25 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_hook_block(hook_event, "invalid hook JSON payload")
                 if not isinstance(payload, dict):
                     return _emit_hook_block(hook_event, "hook payload must be a JSON object")
-                hook_event = str(payload.get("hook_event_name", ""))
+                raw_hook_event = str(payload.get("hook_event_name", ""))
+                cursor_mode = bool(
+                    payload.get("cursor_version") or raw_hook_event in _HOOK_EVENT_ALIASES
+                )
+                hook_event = _HOOK_EVENT_ALIASES.get(raw_hook_event, raw_hook_event)
                 if hook_event and hook_event not in ALLOWED_HOOK_EVENTS:
                     return _emit_hook_block(
-                        hook_event, f"unsupported hook_event_name: {hook_event}"
+                        hook_event,
+                        f"unsupported hook_event_name: {raw_hook_event}",
+                        cursor_mode=cursor_mode,
                     )
+                if raw_hook_event == "beforeShellExecution" and "tool_name" not in payload:
+                    payload = dict(payload)
+                    payload["tool_name"] = "Shell"
+                    payload["tool_input"] = {"command": payload.get("command", "")}
+                elif raw_hook_event == "beforeReadFile" and "tool_name" not in payload:
+                    payload = dict(payload)
+                    payload["tool_name"] = "Read"
+                    payload["tool_input"] = {"file_path": payload.get("file_path", "")}
                 if hook_event == "Stop" and payload.get("stop_hook_active") is True:
                     return 0
                 stop_run_tests = (
@@ -1882,10 +1929,15 @@ def main(argv: list[str] | None = None) -> int:
                                     hook_event,
                                     "SECRET_READ_BLOCKED: reading plaintext "
                                     ".env/secret/key file is blocked",
+                                    cursor_mode=cursor_mode,
                                 )
                         return 0
-                if "cwd" in payload:
-                    cwd_val = payload["cwd"]
+                cwd_val = payload.get("cwd")
+                if cwd_val is None and isinstance(payload.get("workspace_roots"), list):
+                    roots_list = payload["workspace_roots"]
+                    if roots_list:
+                        cwd_val = roots_list[0]
+                if cwd_val is not None:
                     if (
                         not isinstance(cwd_val, str)
                         or not cwd_val.strip()
@@ -1895,7 +1947,11 @@ def main(argv: list[str] | None = None) -> int:
                         return _emit_hook_block(hook_event, "invalid hook cwd")
                     target = Path(cwd_val)
                     repo_root = target
-                session_key = str(payload.get("session_id") or repo_root.resolve())
+                session_key = str(
+                    payload.get("session_id")
+                    or payload.get("conversation_id")
+                    or repo_root.resolve()
+                )
                 if hook_event in {"SessionStart", "UserPromptSubmit"}:
                     return _handle_lifecycle_context_hook(
                         hook_event, payload, session_key, repo_root
@@ -1929,6 +1985,7 @@ def main(argv: list[str] | None = None) -> int:
                             "Stop",
                             "GRILL_LOCK_ACTIVE: detected plan/step output in response while "
                             ".claude/.grill-lock.json is open; ask remaining questions instead",
+                            cursor_mode=cursor_mode,
                         )
                     if _CLAIM_ALL_TESTS_RE.search(last_msg):
                         _, st_file = _hook_state_file(session_key)
@@ -1940,19 +1997,22 @@ def main(argv: list[str] | None = None) -> int:
                                 "Stop",
                                 "CLAIM_WITHOUT_EVIDENCE: response claims all tests passed, "
                                 "but no full test run was recorded (missing or subset)",
+                                cursor_mode=cursor_mode,
                             )
                 if hook_event in {'PreToolUse', 'PostToolUse'}:
                     ti = payload.get('tool_input')
                     if isinstance(ti, dict):
                         hook_tool_input = ti
                         if hook_event == 'PreToolUse' and hook_tool_name.lower() in {
-                            'bash', 'run_command', 'aki__run_cmd',
+                            'bash', 'shell', 'run_command', 'aki__run_cmd',
                         }:
                             cmd_str = ti.get('command')
                             if isinstance(cmd_str, str) and cmd_str.strip():
                                 bash_err = _inspect_bash_command(cmd_str, repo_root)
                                 if bash_err:
-                                    return _emit_hook_block(hook_event, bash_err)
+                                    return _emit_hook_block(
+                                        hook_event, bash_err, cursor_mode=cursor_mode
+                                    )
                                 return 0
                         fp_val = ti.get("file_path") or ti.get("path")
                         if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
@@ -1968,7 +2028,9 @@ def main(argv: list[str] | None = None) -> int:
                                     session_key,
                                 )
                                 if path_err:
-                                    return _emit_hook_block(hook_event, path_err)
+                                    return _emit_hook_block(
+                                        hook_event, path_err, cursor_mode=cursor_mode
+                                    )
                             if cand_fp.is_file():
                                 target = cand_fp
                                 touched_file = cand_fp
@@ -2005,7 +2067,7 @@ def main(argv: list[str] | None = None) -> int:
                     fail_count = _update_stop_loss_count(skey, touched_file, rep['passed'])
                 if hook_tool_name:
                     doom_count = _update_doom_loop_state(skey, hook_tool_name, hook_tool_input)
-                if hook_tool_name.lower() in {"bash", "run_command", "aki__run_cmd"}:
+                if hook_tool_name.lower() in {"bash", "shell", "run_command", "aki__run_cmd"}:
                     cmd_str = str((hook_tool_input or {}).get("command") or "")
                     if _TEST_CMD_RE.search(cmd_str):
                         st_root, st_file = _hook_state_file(skey)
@@ -2079,7 +2141,7 @@ def main(argv: list[str] | None = None) -> int:
                     "stop patching the same symptom and load "
                     "skills/systematic-debugging/references/root-cause-checklist.md"
                 )
-            return _emit_hook_block(hook_event, reason)
+            return _emit_hook_block(hook_event, reason, cursor_mode=cursor_mode)
         except Exception as exc:
             return _emit_hook_block(hook_event, f"deliver_gate hook internal error: {exc}")
 

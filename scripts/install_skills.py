@@ -152,6 +152,89 @@ def write_claude_hooks(
     return settings_path
 
 
+def _hook_command(deliver_gate_path: Path | None = None, *, portable: bool = False) -> str:
+    if portable:
+        return "uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate hook"
+    gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
+    return f"python {gate_script.as_posix()} hook"
+
+
+def write_host_hooks(
+    project_root: Path,
+    host: str = "claude",
+    deliver_gate_path: Path | None = None,
+    *,
+    portable: bool = False,
+) -> Path:
+    if host == "claude":
+        return write_claude_hooks(project_root, deliver_gate_path, portable=portable)
+    cmd = _hook_command(deliver_gate_path, portable=portable)
+    if host == "codex":
+        cfg_path = project_root / ".codex" / "hooks.json"
+        data: dict[str, Any] = {}
+        if cfg_path.is_file():
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        hooks = data.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            hooks = {}
+            data["hooks"] = hooks
+        entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
+        for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionStart"):
+            arr = hooks.get(ev)
+            if not isinstance(arr, list):
+                arr = []
+            if not any(
+                isinstance(item, dict)
+                and any(
+                    isinstance(h, dict) and "deliver-gate" in (
+                        str(h.get("command", "")).replace("_", "-")
+                    )
+                    for h in item.get("hooks", [])
+                )
+                for item in arr
+            ):
+                arr.append(entry)
+            hooks[ev] = arr
+    elif host == "cursor":
+        cfg_path = project_root / ".cursor" / "hooks.json"
+        data = {"version": 1}
+        if cfg_path.is_file():
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        data.setdefault("version", 1)
+        hooks = data.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            hooks = {}
+            data["hooks"] = hooks
+        event_entries = {
+            "preToolUse": {"command": cmd, "matcher": "*"},
+            "postToolUse": {"command": cmd, "matcher": "*"},
+            "stop": {"command": cmd},
+            "subagentStop": {"command": cmd},
+            "sessionStart": {"command": cmd},
+        }
+        for ev, item in event_entries.items():
+            arr = hooks.get(ev)
+            if not isinstance(arr, list):
+                arr = []
+            if not any(
+                isinstance(h, dict) and "deliver-gate" in (
+                        str(h.get("command", "")).replace("_", "-")
+                    )
+                for h in arr
+            ):
+                arr.append(item)
+            hooks[ev] = arr
+    else:
+        raise ValueError(f"Unsupported hook host: {host}")
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return cfg_path
+
+
 _DOCTOR_STOPWORDS = {
     "and",
     "the",
@@ -332,6 +415,15 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
 
     footprint.sort(key=lambda r: (-r["skill_chars"], -r["refs_chars"], r["skill"]))
 
+    for h_rel in (".codex/hooks.json", ".cursor/hooks.json"):
+        h_fp = source_root / h_rel
+        if h_fp.is_file():
+            try:
+                parsed_h = json.loads(h_fp.read_text(encoding="utf-8-sig"))
+                if not isinstance(parsed_h, dict):
+                    errors.append(f"{h_rel} must be a JSON object")
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                errors.append(f"{h_rel} invalid JSON (hooks silently disabled): {exc}")
     claude_dir = source_root / ".claude"
     if claude_dir.is_dir():
         settings_fp = claude_dir / "settings.json"
@@ -406,6 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--doctor", action="store_true")
     p.add_argument("--write-claude-hooks", type=Path, default=None)
     p.add_argument("--portable", action="store_true")
+    p.add_argument("--write-hooks", type=Path, default=None)
+    p.add_argument("--hooks-host", choices=["claude", "codex", "cursor", "all"], default="all")
     return p
 
 
@@ -430,6 +524,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_claude_hooks is not None:
         out = write_claude_hooks(args.write_claude_hooks, portable=args.portable)
         print(f"[PASS] wrote Claude hooks -> {out}")
+        return 0
+    if args.write_hooks is not None:
+        targets = ["claude", "codex", "cursor"] if args.hooks_host == "all" else [args.hooks_host]
+        for hh in targets:
+            out = write_host_hooks(args.write_hooks, host=hh, portable=args.portable)
+            print(f"[PASS] wrote {hh} hooks -> {out}")
         return 0
     hosts = sorted(HOST_REL_DIRS) if args.host == 'all' else [args.host]
     if args.host == 'all' and args.dest is not None:

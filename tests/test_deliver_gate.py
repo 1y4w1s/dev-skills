@@ -994,5 +994,44 @@ class TestDeliverGate(unittest.TestCase):
                 ):
                     self.assertEqual(deliver_gate.main(["hook"]), code, plan_fp)
 
+
+    def test_cursor_hook_payload_normalization_and_denial(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            ev_env = {
+                "hook_event_name": "beforeReadFile",
+                "cursor_version": "1.7.2",
+                "conversation_id": "conv-1",
+                "workspace_roots": [str(repo)],
+                "file_path": str(repo / ".env.production"),
+            }
+            buf = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_env))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(buf),
+            ):
+                code = deliver_gate.main(["hook"])
+            self.assertEqual(code, 2)
+            out = json.loads(buf.getvalue())
+            self.assertEqual(out.get("permission"), "deny")
+            self.assertIn("SECRET_READ_BLOCKED", out.get("agent_message", ""))
+
+            ev_sh = {
+                "hook_event_name": "beforeShellExecution",
+                "cursor_version": "1.7.2",
+                "workspace_roots": [str(repo)],
+                "command": "cat .env",
+            }
+            buf2 = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_sh))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(buf2),
+            ):
+                code2 = deliver_gate.main(["hook"])
+            self.assertEqual(code2, 2)
+            self.assertEqual(json.loads(buf2.getvalue()).get("permission"), "deny")
+
 if __name__ == "__main__":
     unittest.main()
