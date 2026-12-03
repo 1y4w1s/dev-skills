@@ -1095,5 +1095,45 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(len(rep["expired"]), 1)
             self.assertEqual(len(rep["expiring_soon"]), 1)
 
+    def test_diff_base_flags_stale_affected_doc_on_code_only_change(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / 'src').mkdir()
+            (repo / 'src' / 'app.py').write_text(
+                'def run() -> int:\n    return 1\n', encoding='utf-8'
+            )
+            (repo / 'docs').mkdir()
+            (repo / 'docs' / 'INDEX.md').write_text('# Index\n- [App](app.md)\n', encoding='utf-8')
+            (repo / 'docs' / 'app.md').write_text(
+                '---\ndoc_type: architecture\nstatus: active\nsource_files: [src/app.py]\n'
+                '---\n# App\n',
+                encoding='utf-8',
+            )
+            subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+            subprocess.run(['git', 'config', 'user.email', 't@e.com'], cwd=repo, check=True)
+            subprocess.run(['git', 'config', 'user.name', 'T'], cwd=repo, check=True)
+            subprocess.run(
+                ['git', 'add', 'src/app.py', 'docs/INDEX.md', 'docs/app.md'],
+                cwd=repo, check=True,
+            )
+            subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True)
+            (repo / 'src' / 'app.py').write_text(
+                'def run() -> int:\n    return 2\n', encoding='utf-8'
+            )
+            rep = deliver_gate.run_deliver_gate(
+                repo, diff_base='HEAD', diff_tracked_only=True
+            )
+            self.assertFalse(rep['passed'])
+            self.assertTrue(
+                any(
+                    f['rule_id'] == 'AFFECTED_DOC_STALE' and f['file'] == 'docs/app.md'
+                    for f in rep['findings']
+                )
+            )
+            rep_crit = deliver_gate.run_deliver_gate(
+                repo, diff_base='HEAD', diff_tracked_only=True, fail_on='critical'
+            )
+            self.assertTrue(rep_crit['passed'])
+
 if __name__ == "__main__":
     unittest.main()

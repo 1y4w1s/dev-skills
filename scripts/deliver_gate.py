@@ -596,6 +596,31 @@ def run_deliver_gate(
         if doc_findings:
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")
 
+    if diff_active and (root / "docs").is_dir() and changed_rel_files:
+        affected_docs = doc_gate.find_affected_docs(root, changed_rel_files)
+        changed_doc_set = changed_doc_files or set()
+        stale_affected = [
+            doc_gate.Finding(
+                "AFFECTED_DOC_STALE",
+                "warning",
+                aff_doc,
+                1,
+                "Source files changed without updating doc",
+                ", ".join(changed_rel_files[:3]),
+            )
+            for aff_doc in affected_docs
+            if aff_doc not in changed_doc_set
+            and not sec_gate._is_excluded(Path(aff_doc), excludes)
+        ]
+        if stale_affected:
+            if "doc_gate" not in checked:
+                checked.append("doc_gate")
+            all_findings.extend(_finding_to_dict("doc_gate", f, root) for f in stale_affected)
+            failures.append(
+                f"doc_gate: {len(stale_affected)} affected doc(s) not updated"
+                f"{_fmt_sample(stale_affected)}"
+            )
+
     checked.append("ui_gate")
     if diff_active:
         ui_scanned, ui_findings, ui_err = _scan_diff_gate(
