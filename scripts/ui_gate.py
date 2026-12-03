@@ -2117,6 +2117,7 @@ def check_path_report(
             and not p.name.lower().endswith(".min.css")
             and "swagger-ui" not in p.name.lower()
             and "/public/libs/" not in f"/{p.relative_to(target).as_posix().lower()}"
+            and not re.search(r"\.(?:test|spec|stories)\.[a-z]+$", p.name.lower())
             and not _is_ui_excluded(p.relative_to(target).as_posix(), excludes)
         ]
         if not ui_files:

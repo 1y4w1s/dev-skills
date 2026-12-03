@@ -32,6 +32,7 @@ SKIP_DIRS = {
     ".pytest_cache",
     "dist",
     "build",
+    "manual-testing-sandbox",
 }
 
 MONEY_COL_RE = re.compile(

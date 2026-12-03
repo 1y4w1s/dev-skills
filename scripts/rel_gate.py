@@ -368,7 +368,7 @@ def _scan_changelog(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Findin
     seen_secs: set[str] = set()
     valid_secs = {s.lower() for s in VALID_CHANGELOG_SECTIONS}
     for idx, line in enumerate(raw.splitlines(), 1):
-        if re.match(r"^##\s+\\?\[", line) or re.match(r"^##\s+\d+\.\d+\.\d+\b", line):
+        if re.match(r"^#{1,2}\s+\\?\[", line) or re.match(r"^#{1,2}\s+\d+\.\d+\.\d+\b", line):
             has_ver = True
             seen_secs.clear()
             if re.match(r"^##\s+\[v\d", line, re.I):

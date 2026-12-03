@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import json
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -74,6 +76,7 @@ SKIP_DIRS = {
     "docs_src",
     "vendor",
     "third_party",
+    "manual-testing-sandbox",
 }
 INPROCESS_TRANSPORT_SUFFIXES = (".ASGITransport", ".WSGITransport", ".MockTransport")
 UNLISTED_HTTP_CLIENT_CTORS = {
@@ -2047,6 +2050,27 @@ def _collect_backend_files(
     return files
 
 
+def _scan_backend_worker(
+    args: tuple[str, str, dict[str, str], bool, bool],
+) -> tuple[list[Finding], list[UnknownItem]]:
+    p_str, rel_path, messages, root_is_test_dir, is_gen = args
+    py_path = Path(p_str)
+    ext = py_path.suffix.lower()
+    if ext == ".py":
+        f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+    elif ext == ".go":
+        f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
+    elif ext == ".rs":
+        f_list, u_list = _scan_rust_file(py_path, rel_path, messages, root_is_test_dir)
+    else:
+        f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
+    if is_gen:
+        f_list = [
+            Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_list
+        ]
+    return f_list, u_list
+
+
 def check_path_report(
     target: Path,
     lang: str = "zh-CN",
@@ -2094,22 +2118,47 @@ def check_path_report(
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
-    for py_path, rel_path in py_files:
-        ext = py_path.suffix.lower()
-        if ext == ".py":
-            f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
-        elif ext == ".go":
-            f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
-        elif ext == ".rs":
-            f_list, u_list = _scan_rust_file(py_path, rel_path, messages, root_is_test_dir)
-        else:
-            f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
-        if not target.is_file() and gate_common.is_generated_file(py_path):
-            f_list = [
-                Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_list
+    use_mp = (
+        not target.is_file()
+        and len(py_files) >= 200
+        and os.environ.get("DEV_SKILLS_NO_MP") != "1"
+    )
+    mp_done = False
+    if use_mp:
+        try:
+            max_workers = min(8, max(2, os.cpu_count() or 2))
+            tasks = [
+                (
+                    str(py_path),
+                    rel_path,
+                    messages,
+                    root_is_test_dir,
+                    gate_common.is_generated_file(py_path),
+                )
+                for py_path, rel_path in py_files
             ]
-        all_findings.extend(f_list)
-        all_unknowns.extend(u_list)
+            with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as pool:
+                for f_list, u_list in pool.map(_scan_backend_worker, tasks, chunksize=32):
+                    all_findings.extend(f_list)
+                    all_unknowns.extend(u_list)
+            mp_done = True
+        except (OSError, RuntimeError):
+            all_findings.clear()
+            all_unknowns.clear()
+    if not mp_done:
+        is_dir_target = not target.is_file()
+        for py_path, rel_path in py_files:
+            f_list, u_list = _scan_backend_worker(
+                (
+                    str(py_path),
+                    rel_path,
+                    messages,
+                    root_is_test_dir,
+                    is_dir_target and gate_common.is_generated_file(py_path),
+                )
+            )
+            all_findings.extend(f_list)
+            all_unknowns.extend(u_list)
 
     all_findings, _ = gate_common.filter_suppressed_findings(
         all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
