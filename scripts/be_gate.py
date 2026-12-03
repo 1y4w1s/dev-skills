@@ -838,7 +838,7 @@ def _scan_python_file(
                             )
                         )
 
-                elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+                elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and not is_test:
                     if len(node.values) >= 2:
                         env_key = _extract_env_key(node.values[0], aliases)
                         if env_key and SECRET_KEY_RE.search(env_key):
@@ -1078,7 +1078,7 @@ def _scan_python_file(
                                 arg0 = kw.value
                             elif kw.arg == "default" and default_node is None:
                                 default_node = kw.value
-                    if dotted in {"os.getenv", "os.environ.get"} and arg0 is not None:
+                    if dotted in {"os.getenv", "os.environ.get"} and arg0 is not None and not is_test:
                         if default_node is not None:
                             if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                                 if SECRET_KEY_RE.search(arg0.value):

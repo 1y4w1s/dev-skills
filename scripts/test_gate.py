@@ -526,7 +526,7 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     break
             end_pos += 1
         body = raw[pos : end_pos + 1]
-        if not re.search(r"\b(?:expect|assert|verify)\w*\s*\(", body):
+        if not re.search(r"\b(?:expect|assert|verify)(?:\w*|\.[A-Za-z_]\w*)\s*\(", body):
             ln = raw[: m_it.start()].count("\n") + 1
             findings.append(
                 Finding(

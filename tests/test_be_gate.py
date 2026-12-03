@@ -836,8 +836,10 @@ class TestBeGate(unittest.TestCase):
             tests_dir.mkdir(parents=True)
             clean_src.mkdir(parents=True)
             (tests_dir / "test_ok.py").write_text(
+                "import os\n"
                 "from tests.fixtures import seed_user\n"
-                'URL = "http://localhost:8000"\nALL_SCOPES = ["*"]\n',
+                'URL = "http://localhost:8000"\nALL_SCOPES = ["*"]\n'
+                'KEY = os.getenv("OPENAI_API_KEY", "test-mock-key")\n',
                 encoding="utf-8",
             )
             (clean_src / "good.py").write_text(

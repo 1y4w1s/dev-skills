@@ -544,6 +544,9 @@ def _scan_python(
     session_factory_funcs: set[str] = set(repo_session_factories)
     url_sanitizers: set[str] = set(repo_url_sanitizers)
     urlparse_calls: set[tuple[int, int]] = set()
+    has_path_check_hint = (
+        "is_relative_to" in text or "commonpath" in text or "realpath" in text
+    )
 
     def _is_http_session_call(call_node: ast.Call) -> bool:
         cname = _resolve_dotted_name(call_node.func, aliases)
@@ -814,7 +817,7 @@ def _scan_python(
                 _check_py_bola_route(st, aliases, add, middleware_prefixes)
                 if module_mcp_vars:
                     leaked_line: int | None = None
-                    for sub in ast.walk(st):
+                    for sub in _walk_non_scope(st):
                         if isinstance(sub, ast.Return) and sub.value is not None:
                             for rv in ast.walk(sub.value):
                                 if isinstance(rv, ast.Name) and rv.id in module_mcp_vars:
@@ -833,7 +836,7 @@ def _scan_python(
                             )
                             break
                 if has_random_token and SECRET_NAME_RE.search(st.name):
-                    for sub in ast.walk(st):
+                    for sub in _walk_non_scope(st):
                         if isinstance(sub, ast.Return) and sub.value is not None:
                             for rv in ast.walk(sub.value):
                                 if isinstance(rv, ast.Call) and _resolve_dotted_name(
@@ -852,12 +855,12 @@ def _scan_python(
                     for a in (*st.args.posonlyargs, *st.args.args, *st.args.kwonlyargs)
                     if PATH_NAME_RE.search(a.arg)
                 }
-                has_pc = bool(p_names) and any(
+                has_pc = bool(p_names) and has_path_check_hint and any(
                     isinstance(nd, ast.Call)
                     and _resolve_dotted_name(nd.func, aliases).endswith(
                         ("is_relative_to", "commonpath", "realpath")
                     )
-                    for nd in ast.walk(st)
+                    for nd in _walk_non_scope(st)
                 )
                 _scan_scope(st.body, sub_bool, sub_taint, p_names, has_pc)
                 continue
@@ -1563,9 +1566,13 @@ def _scan_js_ts(
     for m_sql in re.finditer(r"\.(?:query|execute|raw)\s*\(", cleaned):
         end_sq = _extract_balanced_call(cleaned, m_sql.end() - 1)
         if end_sq != -1:
-            raw_sq = text[m_sql.start() : end_sq + 1]
             cl_sq = cleaned[m_sql.end() : end_sq]
-            if ("$" + "{") in raw_sq or "+" in cl_sq:
+            if re.match(
+                r"^(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|^function\b",
+                cl_sq.strip(),
+            ):
+                continue
+            if ("$" + "{") in cl_sq or "+" in cl_sq:
                 add(
                     "SEC_APP_INJECTION_SQL_OR_CMD",
                     cleaned[: m_sql.start()].count("\n") + 1,
@@ -1797,8 +1804,14 @@ def _scan_workflow_yaml(
                         severity=sev,
                     )
 
-        if has_pr_target and re.search(
-            r"github\.event\.pull_request\.(?:head|number)|github\.head_ref|refs/pull/", stripped
+        if (
+            has_pr_target
+            and not stripped.startswith("if:")
+            and "head.repo.fork" not in stripped
+            and re.search(
+                r"github\.event\.pull_request\.(?:head|number)|github\.head_ref|refs/pull/",
+                stripped,
+            )
         ):
             add(
                 "SEC_GHA_PR_TARGET_CHECKOUT",

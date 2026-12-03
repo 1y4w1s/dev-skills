@@ -1068,5 +1068,36 @@ class TestSecGate(unittest.TestCase):
             rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
             self.assertEqual(len([f for f in rep_unsafe.findings if f.rule_id == rule]), 1)
 
+    def test_pr_target_if_fork_check_allowed(self) -> None:
+        wf_ok = (
+            "on:\n  pull_request_target:\n    types: [opened]\n"
+            "jobs:\n  check:\n    if: ${{ github.event.pull_request.head.repo.fork == true }}\n"
+            "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "ok.yml").write_text(wf_ok, encoding="utf-8")
+            rep = sec_gate.check_path_report(Path(tmp), lang="en")
+            self.assertEqual(
+                [f for f in rep.findings if f.rule_id == "SEC_GHA_PR_TARGET_CHECKOUT"], []
+            )
+
+    def test_kysely_tagged_template_and_execute_callback_allowed(self) -> None:
+        ts_ok = (
+            "async function lock(kysely: any, key: number) {\n"
+            "  return kysely.connection().execute(async (conn: any) => {\n"
+            "    return sql`SELECT pg_try_advisory_lock(${key})`.execute(conn);\n"
+            "  });\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "lock.ts"
+            fp.write_text(ts_ok, encoding="utf-8")
+            rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual(
+                [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"], []
+            )
+
 if __name__ == "__main__":
     unittest.main()

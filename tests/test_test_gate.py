@@ -228,5 +228,12 @@ class TestTestGate(unittest.TestCase):
             )
             self.assertEqual(test_gate.check_path_report(go_clean, lang="en").status, "PASS")
 
+            node_assert = base / "embed.test.ts"
+            node_assert.write_text(
+                'it("embeds", async () => { assert.deepStrictEqual(res, [1, 2]); });\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(node_assert, lang="en").status, "PASS")
+
 if __name__ == "__main__":
     unittest.main()
