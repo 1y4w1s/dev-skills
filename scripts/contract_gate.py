@@ -25,6 +25,12 @@ SKIP_DIRS = {
     "__pycache__",
     "node_modules",
     ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".next",
+    ".turbo",
+    "coverage",
+    "target",
     "dist",
     "build",
     "tests",
@@ -214,7 +220,7 @@ def check_path_report(
         if target.is_file()
         else [
             (p, p.relative_to(target))
-            for p in gate_common.walk_files_pruned(target, SKIP_DIRS)
+            for p in gate_common.walk_files_pruned(target, SKIP_DIRS, exclude_paths=exclude_paths)
             if p.is_file() and p.suffix.lower() in CODE_EXTS
         ]
     )

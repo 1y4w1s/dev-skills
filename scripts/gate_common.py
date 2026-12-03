@@ -224,20 +224,44 @@ def parse_python_ast(source: str, filename: str = "<unknown>") -> ast.Module:
         raise
 
 
-def walk_files_pruned(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[Path]:
+def _norm_exclude_prefix(raw: str) -> str:
+    s = raw.strip().replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    return s.strip("/")
+
+
+def walk_files_pruned(
+    root: Path,
+    skip_dirs: set[str] | frozenset[str],
+    exclude_paths: Sequence[str] = (),
+) -> list[Path]:
+    norm_excludes = tuple(
+        ex
+        for p in exclude_paths
+        if isinstance(p, str) and (ex := _norm_exclude_prefix(p))
+    )
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         dp = Path(dirpath)
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in skip_dirs
-            and not d.startswith("dist-")
-            and not (dp / d / "CACHEDIR.TAG").is_file()
-        )
+        rel_dir = "" if dp == root else dp.relative_to(root).as_posix()
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in skip_dirs or d.startswith("dist-") or (dp / d / "CACHEDIR.TAG").is_file():
+                continue
+            if norm_excludes:
+                sub_rel = f"{rel_dir}/{d}" if rel_dir else d
+                if any(sub_rel == ex or sub_rel.startswith(ex + "/") for ex in norm_excludes):
+                    continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
         for fn in sorted(filenames):
             if fn.endswith((".min.js", ".min.css")):
                 continue
+            if norm_excludes:
+                file_rel = f"{rel_dir}/{fn}" if rel_dir else fn
+                if any(file_rel == ex or file_rel.startswith(ex + "/") for ex in norm_excludes):
+                    continue
             out.append(dp / fn)
     return out
 
