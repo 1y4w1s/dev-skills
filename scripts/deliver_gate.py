@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import http.client
 import json
@@ -849,44 +850,27 @@ def run_deliver_gate(
         for r in changed_rel_files
     ):
         checked.append("contract_gate")
-        if diff_active:
-            c_scanned, contract_findings, c_err = _scan_diff_gate(
-                contract_gate,
-                exts={".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"},
+        contract_rep = contract_gate.check_path_report(
+            root,
+            lang=lang,
+            exclude_paths=merged_excludes,
+            baseline_path=baseline_path,
+            no_suppress=no_suppress,
+        )
+        total_scanned += contract_rep.scanned_files
+        contract_findings = _keep(contract_rep.findings)
+        all_findings.extend(
+            _finding_to_dict("contract_gate", f, root) for f in contract_findings
+        )
+        if contract_rep.status == "ERROR":
+            failures.append("contract_gate: ERROR")
+        elif contract_rep.scanned_files > 0 and (
+            contract_findings or (strict_unknown and not diff_active and contract_rep.unknowns)
+        ):
+            failures.append(
+                f"contract_gate: {len(contract_findings)} finding(s), "
+                f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_findings)}"
             )
-            total_scanned += c_scanned
-            all_findings.extend(
-                _finding_to_dict("contract_gate", f, root) for f in contract_findings
-            )
-            if c_err:
-                failures.append("contract_gate: ERROR")
-            elif contract_findings:
-                failures.append(
-                    f"contract_gate: {len(contract_findings)} finding(s), 0 unknown(s)"
-                    f"{_fmt_sample(contract_findings)}"
-                )
-        else:
-            contract_rep = contract_gate.check_path_report(
-                root,
-                lang=lang,
-                exclude_paths=exclude_paths,
-                baseline_path=baseline_path,
-                no_suppress=no_suppress,
-            )
-            total_scanned += contract_rep.scanned_files
-            contract_findings = _keep(contract_rep.findings)
-            all_findings.extend(
-                _finding_to_dict("contract_gate", f, root) for f in contract_findings
-            )
-            if contract_rep.status == "ERROR":
-                failures.append("contract_gate: ERROR")
-            elif contract_rep.scanned_files > 0 and (
-                contract_findings or (strict_unknown and contract_rep.unknowns)
-            ):
-                failures.append(
-                    f"contract_gate: {len(contract_findings)} finding(s), "
-                    f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_findings)}"
-                )
 
     if prd is None and arch is None:
         auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
@@ -1018,6 +1002,15 @@ def run_deliver_gate(
         passed = len(crit_findings) == 0 and len(crit_failures) == 0
     else:
         passed = len(failures) == 0
+    owners_summary: dict[str, int] = {}
+    codeowners_rules = _load_codeowners(root)
+    if codeowners_rules and all_findings:
+        for item in all_findings:
+            matched_owners = _match_codeowner(str(item.get("file", "")), codeowners_rules)
+            if matched_owners:
+                item["owners"] = matched_owners
+                for own in matched_owners:
+                    owners_summary[own] = owners_summary.get(own, 0) + 1
     out: dict[str, Any] = {
         "status": "PASS" if passed else "FAIL",
         "passed": passed,
@@ -1027,6 +1020,10 @@ def run_deliver_gate(
         "failures": failures,
         "findings": all_findings,
     }
+    if owners_summary:
+        out["owners_summary"] = dict(
+            sorted(owners_summary.items(), key=lambda kv: (-kv[1], kv[0]))
+        )
     if all_warnings:
         out["warnings"] = all_warnings
     if diff_active:
@@ -1320,13 +1317,54 @@ _PSEUDO_PLAN_TEXT_RE = re.compile(
 )
 
 
-def _read_grill_lock(repo_root: Path) -> dict[str, Any] | None:
-    lock_fp = repo_root / ".claude" / ".grill-lock.json"
-    if not lock_fp.is_file():
-        return None
-    data = _load_json_dict(lock_fp)
-    if str(data.get("status", "")).lower() == "open":
-        return data
+def _load_codeowners(root: Path) -> list[tuple[str, list[str]]]:
+    for rel in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
+        fp = root / rel
+        if not fp.is_file():
+            continue
+        rules: list[tuple[str, list[str]]] = []
+        try:
+            for raw in fp.read_text(encoding="utf-8-sig").splitlines():
+                ln = raw.split("#", 1)[0].strip()
+                if not ln:
+                    continue
+                toks = ln.split()
+                if len(toks) >= 2:
+                    rules.append((toks[0], toks[1:]))
+        except OSError:
+            return []
+        return rules
+    return []
+
+
+def _match_codeowner(rel_file: str, rules: list[tuple[str, list[str]]]) -> list[str]:
+    norm = rel_file.replace("\\", "/").lstrip("./")
+    matched: list[str] = []
+    for pat, owners in rules:
+        p = pat.lstrip("/")
+        if p.endswith("/"):
+            hit = norm.startswith(p) or f"/{p}" in f"/{norm}"
+        elif "/" in p:
+            hit = fnmatch.fnmatch(norm, p)
+        else:
+            hit = fnmatch.fnmatch(Path(norm).name, p) or fnmatch.fnmatch(norm, p)
+        if hit:
+            matched = owners
+    return matched
+
+
+def _read_grill_lock(repo_root: Path, session_key: str = "") -> dict[str, Any] | None:
+    cands: list[Path] = []
+    if session_key:
+        dig = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
+        cands.append(repo_root / ".claude" / "grill-locks" / f"{dig}.json")
+    cands.append(repo_root / ".claude" / ".grill-lock.json")
+    for lock_fp in cands:
+        if not lock_fp.is_file():
+            continue
+        data = _load_json_dict(lock_fp)
+        if str(data.get("status", "")).lower() == "open":
+            return data
     return None
 
 
@@ -1344,6 +1382,7 @@ def _inspect_tool_path(
     repo_root: Path,
     tool_name: str,
     tool_input: dict[str, Any] | None = None,
+    session_key: str = "",
 ) -> str | None:
     if tool_name.lower() not in {
         "edit",
@@ -1377,8 +1416,20 @@ def _inspect_tool_path(
                     "GRILL_LOCK_TAMPER: unlocking .claude/.grill-lock.json requires "
                     "non-empty owner_confirmation field"
                 )
-    grill_lock = _read_grill_lock(repo_root)
+    grill_lock = _read_grill_lock(repo_root, session_key)
     if grill_lock is not None and _is_plan_or_prd_path(cand_fp, repo_root):
+        scopes = grill_lock.get("scope_paths")
+        try:
+            rel_cand = cand_fp.resolve().relative_to(repo_root.resolve()).as_posix()
+        except ValueError:
+            rel_cand = cand_fp.as_posix().replace("\\", "/")
+        in_scope = True
+        if isinstance(scopes, list) and scopes:
+            in_scope = any(
+                rel_cand.startswith(str(sp).lstrip("./")) for sp in scopes if isinstance(sp, str)
+            )
+        if not in_scope:
+            return None
         qs = grill_lock.get("blocking_questions") or []
         count_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
         return (
@@ -1910,7 +1961,11 @@ def main(argv: list[str] | None = None) -> int:
                                 cand_fp = target / cand_fp
                             if hook_event == "PreToolUse":
                                 path_err = _inspect_tool_path(
-                                    cand_fp, repo_root, hook_tool_name, hook_tool_input
+                                    cand_fp,
+                                    repo_root,
+                                    hook_tool_name,
+                                    hook_tool_input,
+                                    session_key,
                                 )
                                 if path_err:
                                     return _emit_hook_block(hook_event, path_err)
@@ -2078,6 +2133,10 @@ def main(argv: list[str] | None = None) -> int:
             locs = ", ".join(f"{x.get('file')}:{x.get('line')}" for x in items[:3])
             extra = f" (+{len(items) - 3} more)" if len(items) > 3 else ""
             print(f"  - {rid} ({len(items)}): {locs}{extra}")
+        owners_sum = rep.get("owners_summary")
+        if isinstance(owners_sum, dict) and owners_sum:
+            top_o = ", ".join(f"{k}: {v}" for k, v in list(owners_sum.items())[:5])
+            print(f"  [Owners] {top_o}")
     return 0 if rep["passed"] else 1
 
 

@@ -947,5 +947,52 @@ class TestDeliverGate(unittest.TestCase):
             res_crit = deliver_gate.run_deliver_gate(repo)
             self.assertTrue(res_crit["passed"])
 
+    def test_codeowners_summary_and_scoped_session_grill_lock(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / ".github").mkdir()
+            (repo / ".github" / "CODEOWNERS").write_text(
+                "*.md @docs-team\n*.py @backend-team\n", encoding="utf-8"
+            )
+            (repo / "CHANGELOG.md").write_text("# Changelog\nNo ver\n", encoding="utf-8")
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            res = deliver_gate.run_deliver_gate(repo)
+            self.assertIn("@docs-team", res.get("owners_summary", {}))
+            (repo / "CHANGELOG.md").unlink()
+
+            sid = "sess-auth"
+            dig = hashlib.sha256(sid.encode("utf-8")).hexdigest()[:16]
+            lock_dir = repo / ".claude" / "grill-locks"
+            lock_dir.mkdir(parents=True)
+            (lock_dir / f"{dig}.json").write_text(
+                json.dumps(
+                    {
+                        "status": "open",
+                        "blocking_questions": ["OQ-01"],
+                        "scope_paths": ["docs/plans/auth"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            for plan_fp, code in (
+                ("docs/plans/auth-prd.md", 2),
+                ("docs/plans/billing-prd.md", 0),
+            ):
+                ev = {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "tool_name": "Write",
+                    "cwd": str(repo),
+                    "tool_input": {"file_path": plan_fp},
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), code, plan_fp)
+
 if __name__ == "__main__":
     unittest.main()
