@@ -243,7 +243,10 @@ def walk_files_pruned(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[
 
 
 def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any]:
-    skip = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+    skip = {
+        ".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+        ".next", "target", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", "coverage",
+    }
     today = date.today()
     expired: list[dict[str, Any]] = []
     expiring_soon: list[dict[str, Any]] = []

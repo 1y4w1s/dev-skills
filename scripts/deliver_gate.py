@@ -1090,7 +1090,8 @@ def _to_markdown_summary(rep: dict[str, Any]) -> str:
     failures = rep.get("failures", [])
     if failures:
         fail_txt = "; ".join(str(x) for x in failures[:6])
-        lines.append(f"- **Failures**: {fail_txt}")
+        lbl = "Non-Blocking Findings" if rep.get("passed") else "Failures"
+        lines.append(f"- **{lbl}**: {fail_txt}")
     by_owner: dict[str, list[dict[str, Any]]] = {}
     for item in findings:
         owners = item.get("owners") or ["unowned"]
