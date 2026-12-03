@@ -636,6 +636,9 @@ class TestDeliverGate(unittest.TestCase):
                 "docker volume rm prod_pgdata",
                 "git -c core.hookspath=/dev/null commit -m bypass",
                 r"rd /s /q C:\important",
+                "sed -i 's/hook/noop/' .claude/settings.json",
+                "rm -f .git/hooks/pre-commit",
+                "git add -f .claude/settings.local.json",
             ]
             for cmd in blocked_cmds:
                 ev = {

@@ -1691,6 +1691,20 @@ def _scan_js_ts_file(
                 "NODE_TLS_REJECT_UNAUTHORIZED=0",
             )
         )
+    for m_catch in re.finditer(
+        r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*return\s+(?:\[\]|\{\}|null|0|false|''|\"\")\s*;?\s*\}",
+        raw,
+    ):
+        findings.append(
+            Finding(
+                "BE_SILENT_EXCEPTION_FALLBACK",
+                "error",
+                rel_str,
+                raw[: m_catch.start()].count("\n") + 1,
+                messages["BE_SILENT_EXCEPTION_FALLBACK"],
+                "catch returns silent constant fallback",
+            )
+        )
     return findings, []
 
 

@@ -803,7 +803,9 @@ class TestBeGate(unittest.TestCase):
             (src / "bad_tls.ts").write_text(
                 "import { seed } from '../mocks/db';\n"
                 'const API = process.env.API_URL || "http://localhost:3000";\n'
-                'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\n',
+                'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\n'
+                "async function load() { try { return await runJob(); } "
+                "catch (e) { return []; } }\n",
                 encoding="utf-8",
             )
             rep_js = be_gate.check_path_report(src / "bad_tls.ts", lang="en")
@@ -813,6 +815,7 @@ class TestBeGate(unittest.TestCase):
                     "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
                     "BE_PROD_LOCALHOST_OR_LOOPBACK",
                     "BE_AUTH_DEV_BYPASS",
+                    "BE_SILENT_EXCEPTION_FALLBACK",
                 },
             )
             rep_bad = be_gate.check_path_report(base, lang="en")

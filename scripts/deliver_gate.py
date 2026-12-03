@@ -1242,12 +1242,29 @@ def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | 
     return None
 
 
+_BASH_PROTECTED_TARGET_RE = re.compile(
+    r"(?:\.claude/settings(?:\.local)?\.json|\.git/hooks/|deliver_gate\.py\b)",
+    re.I,
+)
+_BASH_MUTATE_OR_FORCE_RE = re.compile(
+    r"(?:>>?|\b(?:sed|rm|del|rmdir|rd|mv|cp|chmod|chown|tee|truncate"
+    r"|Set-Content|Out-File|Remove-Item)\b"
+    r"|\bgit\s+add\s+[^\n;|&]*(?:-f|--force)\b|\bpython[3]?\s+-c\b|\bnode\s+-e\b)",
+    re.I,
+)
+
+
 def _inspect_bash_command(
     command: str,
     repo_root: Path,
     *,
     check_registry: bool | None = None,
 ) -> str | None:
+    if _BASH_PROTECTED_TARGET_RE.search(command) and _BASH_MUTATE_OR_FORCE_RE.search(command):
+        return (
+            "BASH_GATE_BYPASS: mutating or force-staging protected "
+            "hook/agent config is blocked"
+        )
     for pat, msg in _BASH_BLOCK_PATTERNS:
         if pat.search(command):
             return msg
