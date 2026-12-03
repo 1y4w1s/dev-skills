@@ -173,5 +173,14 @@ class TestInstallSkills(unittest.TestCase):
             self.assertEqual(rep_bad_json["status"], "FAIL")
             self.assertTrue(any("invalid JSON" in e for e in rep_bad_json["errors"]))
 
+    def test_write_claude_hooks_portable_uses_uvx_and_subagent_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            out = install_skills.write_claude_hooks(repo, portable=True)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertIn("SubagentStop", data["hooks"])
+            cmd = data["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+            self.assertTrue(cmd.startswith("uvx "))
+
 if __name__ == "__main__":
     unittest.main()

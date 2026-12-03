@@ -435,13 +435,26 @@ def run_deliver_gate(
     tier: str = "fast",
     diff_base: str | None = None,
     diff_tracked_only: bool = False,
+    fail_on: str | None = None,
 ) -> dict[str, Any]:
     root = target.resolve()
+    repo_cfg = gate_common.load_repo_config(root)
+    merged_excludes = list(exclude_paths)
+    cfg_excludes = repo_cfg.get("exclude")
+    if isinstance(cfg_excludes, list):
+        merged_excludes.extend(str(x) for x in cfg_excludes if isinstance(x, str))
+    eff_fail_on = (fail_on or str(repo_cfg.get("fail_on") or "all")).lower()
+    if eff_fail_on not in {"all", "critical"}:
+        eff_fail_on = "all"
+    ignored_rules: set[str] = set()
+    cfg_ignores = repo_cfg.get("ignore_rules")
+    if isinstance(cfg_ignores, list):
+        ignored_rules = {str(x).upper() for x in cfg_ignores if isinstance(x, str)}
     failures: list[str] = []
     checked: list[str] = []
     all_findings: list[dict[str, Any]] = []
     total_scanned = 0
-    excludes = sec_gate._normalize_excludes(exclude_paths)
+    excludes = sec_gate._normalize_excludes(merged_excludes)
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
@@ -967,10 +980,48 @@ def run_deliver_gate(
                     "detail": f"{len(changed_rel_files)} files, +{added_n}/-{deleted_n} lines",
                 }
             )
-    passed = len(failures) == 0
+    if ignored_rules:
+        all_findings = [
+            f for f in all_findings if str(f.get("rule_id", "")).upper() not in ignored_rules
+        ]
+    critical_prefixes = (
+        "SEC_",
+        "DB_",
+        "BE_AUTH_",
+        "BE_SUBPROCESS_",
+        "BE_HARDCODED_",
+        "DIFF_ANTI_CHEAT",
+        "HANDOFF_",
+    )
+    if eff_fail_on == "critical":
+        crit_findings = [
+            f
+            for f in all_findings
+            if str(f.get("rule_id", "")).upper().startswith(critical_prefixes)
+        ]
+        crit_failures = [
+            item
+            for item in failures
+            if any(
+                item.startswith(pfx)
+                for pfx in (
+                    "sec_gate:",
+                    "db_gate:",
+                    "diff_anti_cheat:",
+                    "handoff_gate:",
+                    "l3b_migration_replay:",
+                    "no_scannable_files:",
+                )
+            )
+            or "ERROR" in item
+        ]
+        passed = len(crit_findings) == 0 and len(crit_failures) == 0
+    else:
+        passed = len(failures) == 0
     out: dict[str, Any] = {
         "status": "PASS" if passed else "FAIL",
         "passed": passed,
+        "fail_on": eff_fail_on,
         "scanned_files": total_scanned,
         "checked": checked,
         "failures": failures,
@@ -1009,6 +1060,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--profile", choices=["standard", "strict"], default="strict")
         p.add_argument("--baseline", type=Path, default=None)
         p.add_argument("--tier", choices=["fast", "full"], default="fast")
+        p.add_argument("--fail-on", choices=["all", "critical"], default=None)
     return parser
 
 
@@ -1993,6 +2045,7 @@ def main(argv: list[str] | None = None) -> int:
         tier=args.tier,
         diff_base=args.diff_base,
         diff_tracked_only=args.diff_tracked_only,
+        fail_on=args.fail_on,
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

@@ -916,5 +916,36 @@ class TestDeliverGate(unittest.TestCase):
             ):
                 self.assertEqual(deliver_gate.main(["hook"]), 0)
 
+    def test_fail_on_critical_repo_config_and_gate_ignore_expiry(self) -> None:
+        import gate_common
+
+        self.assertTrue(
+            gate_common.is_line_suppressed(
+                ["# gate-ignore: BE_BARE_OR_SILENT_EXCEPT expires=2099-01-01"],
+                1,
+                "BE_BARE_OR_SILENT_EXCEPT",
+            )
+        )
+        self.assertFalse(
+            gate_common.is_line_suppressed(
+                ["# gate-ignore: BE_BARE_OR_SILENT_EXCEPT expires=2020-01-01"],
+                1,
+                "BE_BARE_OR_SILENT_EXCEPT",
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / "CHANGELOG.md").write_text("# Changelog\nNo version header\n", encoding="utf-8")
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            res_all = deliver_gate.run_deliver_gate(repo, fail_on="all")
+            self.assertFalse(res_all["passed"])
+
+            (repo / ".dev-skills.json").write_text(
+                json.dumps({"fail_on": "critical"}), encoding="utf-8"
+            )
+            res_crit = deliver_gate.run_deliver_gate(repo)
+            self.assertTrue(res_crit["passed"])
+
 if __name__ == "__main__":
     unittest.main()

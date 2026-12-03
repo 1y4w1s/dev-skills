@@ -114,9 +114,14 @@ def verify_sync(source_root: Path, dest_dir: Path) -> dict[str, Any]:
 def write_claude_hooks(
     project_root: Path,
     deliver_gate_path: Path | None = None,
+    *,
+    portable: bool = False,
 ) -> Path:
-    gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
-    cmd = f"python {gate_script.as_posix()} hook"
+    if portable:
+        cmd = "uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate hook"
+    else:
+        gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
+        cmd = f"python {gate_script.as_posix()} hook"
     settings_path = project_root / ".claude" / "settings.json"
     data: dict[str, Any] = {}
     if settings_path.is_file():
@@ -400,6 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--check", action="store_true")
     p.add_argument("--doctor", action="store_true")
     p.add_argument("--write-claude-hooks", type=Path, default=None)
+    p.add_argument("--portable", action="store_true")
     return p
 
 
@@ -422,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  top context footprint: {summary}")
         return 0 if doc["passed"] else 1
     if args.write_claude_hooks is not None:
-        out = write_claude_hooks(args.write_claude_hooks)
+        out = write_claude_hooks(args.write_claude_hooks, portable=args.portable)
         print(f"[PASS] wrote Claude hooks -> {out}")
         return 0
     hosts = sorted(HOST_REL_DIRS) if args.host == 'all' else [args.host]

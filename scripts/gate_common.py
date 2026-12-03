@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
+from datetime import date
 import hashlib
 import json
 import math
 import os
 import re
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
 T = TypeVar("T")
 
 GATE_IGNORE_RE = re.compile(r"gate-ignore\s*:\s*([A-Za-z0-9_*,\s-]+)", re.IGNORECASE)
+_GATE_EXPIRES_RE = re.compile(r"\bexpires\s*=\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
 
 
 def finding_fingerprint(rule_id: str, file: str, detail: str) -> str:
@@ -108,6 +110,17 @@ def filter_baseline(
     return kept, suppressed
 
 
+def load_repo_config(root: Path) -> dict[str, Any]:
+    cfg_path = root / ".dev-skills.json"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def is_line_suppressed(lines: Sequence[str], line_no: int, rule_id: str) -> bool:
     if not lines:
         return False
@@ -118,11 +131,20 @@ def is_line_suppressed(lines: Sequence[str], line_no: int, rule_id: str) -> bool
         check_indices.append(line_no - 2)
     target_rule = rule_id.upper()
     comment_re = re.compile(r"(?:#|//|/\*|<!--).*$".strip())
+    today = date.today()
     for idx in check_indices:
         cm = comment_re.search(lines[idx])
         if not cm:
             continue
-        for match in GATE_IGNORE_RE.finditer(cm.group(0)):
+        comment_txt = cm.group(0)
+        exp_m = _GATE_EXPIRES_RE.search(comment_txt)
+        if exp_m:
+            try:
+                if date.fromisoformat(exp_m.group(1)) < today:
+                    continue
+            except ValueError:
+                pass
+        for match in GATE_IGNORE_RE.finditer(comment_txt):
             tokens = [t.strip().upper() for t in re.split(r"[\s,]+", match.group(1)) if t.strip()]
             if target_rule in tokens:
                 return True
