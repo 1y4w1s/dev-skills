@@ -801,7 +801,19 @@ class TestBeGate(unittest.TestCase):
                 'ALL_SCOPES = ["read", "admin"]\n', encoding="utf-8"
             )
             (src / "bad_tls.ts").write_text(
-                'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\n', encoding="utf-8"
+                "import { seed } from '../mocks/db';\n"
+                'const API = process.env.API_URL || "http://localhost:3000";\n'
+                'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\n',
+                encoding="utf-8",
+            )
+            rep_js = be_gate.check_path_report(src / "bad_tls.ts", lang="en")
+            self.assertEqual(
+                {f.rule_id for f in rep_js.findings},
+                {
+                    "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                    "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                    "BE_AUTH_DEV_BYPASS",
+                },
             )
             rep_bad = be_gate.check_path_report(base, lang="en")
             rule_ids = {f.rule_id for f in rep_bad.findings}

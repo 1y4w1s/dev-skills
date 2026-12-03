@@ -1230,6 +1230,10 @@ def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | 
         return (
             "AGENT_LOCAL_SECRET_CONFIG: autonomous edit to .claude/settings.local.json is blocked"
         )
+    if posix.endswith("/.claude/settings.json") or posix == ".claude/settings.json":
+        return "AGENT_HOOK_TAMPER: autonomous edit to .claude/settings.json is blocked"
+    if "/.git/hooks/" in f"/{posix}":
+        return "AGENT_HOOK_TAMPER: autonomous edit to .git/hooks/ is blocked"
     try:
         if not cand_fp.resolve().is_relative_to(repo_root.resolve()):
             return "PATH_OUTSIDE_WORKSPACE: write/edit outside repo root is blocked"

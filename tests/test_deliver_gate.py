@@ -653,6 +653,8 @@ class TestDeliverGate(unittest.TestCase):
 
             for bad_path in (
                 ".claude/settings.local.json",
+                ".claude/settings.json",
+                ".git/hooks/pre-commit",
                 str(repo.parent / "outside.py"),
             ):
                 ev = {
