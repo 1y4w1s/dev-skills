@@ -61,6 +61,9 @@ runs:
           PY_BIN="python"
         fi
         ARGS=("$ACTION_PATH/scripts/deliver_gate.py" "check" "$INPUT_TARGET" "--profile" "$INPUT_PROFILE" "--tier" "$INPUT_TIER" "--sarif-out" "$INPUT_SARIF_FILE")
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          ARGS+=("--summary-out" "$GITHUB_STEP_SUMMARY")
+        fi
         if [ -n "$INPUT_DIFF_BASE" ]; then
           ARGS+=("--diff-base" "$INPUT_DIFF_BASE")
         fi

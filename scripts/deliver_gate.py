@@ -1051,8 +1051,11 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
         p.add_argument("--lang", choices=["zh-CN", "en"], default="en")
-        p.add_argument("--format", choices=["text", "json", "sarif"], default="text")
+        p.add_argument(
+            "--format", choices=["text", "json", "sarif", "markdown"], default="text"
+        )
         p.add_argument("--sarif-out", type=Path, default=None)
+        p.add_argument("--summary-out", type=Path, default=None)
         p.add_argument("--diff-base", type=str, default=None)
         p.add_argument("--diff-tracked-only", action="store_true")
         p.add_argument("--allow-unknown", action="store_true")
@@ -1069,6 +1072,74 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--tier", choices=["fast", "full"], default="fast")
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
     return parser
+
+
+def _to_markdown_summary(rep: dict[str, Any]) -> str:
+    status = rep.get("status", "UNKNOWN")
+    checked = ", ".join(rep.get("checked", [])) or "none"
+    findings = rep.get("findings", [])
+    lines = [
+        f"## dev-skills Gate: {status}",
+        "",
+        f"- **Checked**: {checked} | **Findings**: {len(findings)}",
+    ]
+    failures = rep.get("failures", [])
+    if failures:
+        fail_txt = "; ".join(str(x) for x in failures[:6])
+        lines.append(f"- **Failures**: {fail_txt}")
+    by_owner: dict[str, list[dict[str, Any]]] = {}
+    for item in findings:
+        owners = item.get("owners") or ["unowned"]
+        for own in owners:
+            by_owner.setdefault(str(own), []).append(item)
+    if rep.get("owners_summary") or (findings and any(item.get("owners") for item in findings)):
+        lines.extend(
+            ["", "### Findings by CODEOWNER", "", "| Owner | Count | Sample |", "|---|---|---|"]
+        )
+        for own, items in sorted(by_owner.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:10]:
+            sample = ", ".join(
+                f"`{x.get('rule_id')}` ({x.get('file')}:{x.get('line')})" for x in items[:3]
+            )
+            lines.append(f"| {own} | {len(items)} | {sample} |")
+    elif findings:
+        lines.extend(["", "### Top Findings", ""])
+        for item in findings[:8]:
+            lines.append(
+                f"- `{item.get('rule_id')}` `{item.get('file')}:{item.get('line')}` "
+                f"— {item.get('message')}"
+            )
+    return "\n".join(lines) + "\n"
+
+
+def _lookup_historical_failures(
+    touched_file: Path, repo_root: Path, limit: int = 2
+) -> list[str]:
+    try:
+        rel = touched_file.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel = touched_file.as_posix().replace("\\", "/")
+    name = touched_file.name
+    ledgers: list[Path] = []
+    main_l = repo_root / "docs" / "failures.md"
+    if main_l.is_file():
+        ledgers.append(main_l)
+    shard_dir = repo_root / "docs" / "failures"
+    if shard_dir.is_dir():
+        ledgers.extend(sorted(shard_dir.glob("*.md"))[:10])
+    hits: list[str] = []
+    for lfp in ledgers:
+        try:
+            for ln in lfp.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = ln.strip()
+                if not s or s.startswith(("# ", "|---", "| rule_id", "| Rule")):
+                    continue
+                if rel in s or (len(name) >= 5 and name in s):
+                    hits.append(s[:120])
+                    if len(hits) >= limit:
+                        return hits
+        except OSError:
+            continue
+    return hits
 
 
 def _emit_hook_block(
@@ -2102,6 +2173,12 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if conc_warn:
                         ctx_parts.append(conc_warn)
+                    hist_hits = _lookup_historical_failures(touched_file, repo_root)
+                    if hist_hits:
+                        ctx_parts.append(
+                            f"HISTORICAL_FAILURE_HINT ({touched_file.name}): "
+                            + " | ".join(hist_hits)
+                        )
                     high_blast = _is_high_blast_path(touched_file, repo_root)
                     sym = _extract_probe_symbol(touched_file, hook_tool_input)
                     callers = _find_cross_file_callers(touched_file, repo_root, sym) if sym else []
@@ -2170,8 +2247,14 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+    if args.summary_out is not None:
+        args.summary_out.parent.mkdir(parents=True, exist_ok=True)
+        with args.summary_out.open("a", encoding="utf-8") as sf:
+            sf.write(_to_markdown_summary(rep))
     if args.format == "json":
         print(json.dumps(rep, ensure_ascii=False, indent=2))
+    elif args.format == "markdown":
+        print(_to_markdown_summary(rep), end="")
     elif args.format == "sarif":
         print(json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2))
     elif rep["passed"]:

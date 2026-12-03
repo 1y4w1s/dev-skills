@@ -668,5 +668,30 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual(ux_f, [])
 
 
+
+    def test_record_failure_shard_avoids_conflicts_and_passes_doc_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            docs = repo / "docs"
+            docs.mkdir()
+            (docs / "INDEX.md").write_text("# Index\n", encoding="utf-8")
+            rep_fp = repo / "rep.json"
+            rep_fp.write_text(
+                json.dumps(
+                    {
+                        "findings": [
+                            {"rule_id": "BE_01", "file": "auth/login.py", "line": 3, "detail": "x"}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc = doc_gate.main([
+                "record-failure", str(repo), "--input", str(rep_fp), "--shard", "auto"
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue((docs / "failures" / "auth.md").is_file())
+            self.assertEqual(doc_gate.check_repo(repo, lang="en"), [])
+
 if __name__ == "__main__":
     unittest.main()

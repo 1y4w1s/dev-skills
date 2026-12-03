@@ -534,7 +534,11 @@ def check_repo(
         if _is_excluded(rel_to_docs, rel_str, exclude_prefixes):
             continue
 
-        if index_resolved is not None and md_path.resolve() not in indexed_targets:
+        if (
+            index_resolved is not None
+            and md_path.resolve() not in indexed_targets
+            and "failures" not in rel_to_repo.parts[:-1]
+        ):
             findings.append(
                 Finding("ORPHAN_DOC", "error", rel_str, 1, messages["ORPHAN_DOC"], rel_str)
             )
@@ -577,9 +581,12 @@ def check_repo(
                     )
                 )
 
-        is_exempt_doc = md_path.name.lower() in EXEMPT_LEAF_NAMES or is_anti_pattern_doc(
+        is_exempt_doc = (
+            md_path.name.lower() in EXEMPT_LEAF_NAMES
+            or "failures" in rel_to_repo.parts[:-1]
+            or is_anti_pattern_doc(
             rel_to_repo
-        )
+        ))
         skip_meta = is_exempt_doc or frontmatter_mode in ("off", "none")
         if "_frontmatter_error" in meta:
             findings.append(
@@ -677,7 +684,11 @@ def check_repo(
                             )
                         )
 
-        if is_anti_pattern_doc(rel_to_repo) or md_path.name == "failures.md":
+        if (
+            is_anti_pattern_doc(rel_to_repo)
+            or md_path.name == "failures.md"
+            or "failures" in rel_to_repo.parts[:-1]
+        ):
             continue
 
         body_visible = [
@@ -1222,6 +1233,11 @@ def build_parser() -> argparse.ArgumentParser:
     rec_p.add_argument("--input", required=True, help="JSON report from `doc_gate check`.")
     rec_p.add_argument("--ledger", default="docs/failures.md", help="Failure ledger path.")
     rec_p.add_argument(
+        "--shard",
+        default=None,
+        help="Shard name (or auto) under docs/failures/<shard>.md.",
+    )
+    rec_p.add_argument(
         "--max-retries",
         type=int,
         default=2,
@@ -1341,7 +1357,15 @@ def main(argv: list[str] | None = None) -> int:
             for item in items:
                 if not isinstance(item, dict) or not {"rule_id", "file"} <= set(item.keys()):
                     raise ValueError("Each finding must be an object with 'rule_id' and 'file'")
-            ledger_path = repo_root / args.ledger
+            if args.shard:
+                raw_s = args.shard
+                if raw_s == "auto" and items:
+                    first_f = str(items[0].get("file", "general")).replace("\\", "/")
+                    raw_s = Path(first_f).parts[0] if "/" in first_f else Path(first_f).stem
+                slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(raw_s)).strip("-") or "general"
+                ledger_path = repo_root / "docs" / "failures" / f"{slug}.md"
+            else:
+                ledger_path = repo_root / args.ledger
             result = record_failures(ledger_path, items, max_retries=args.max_retries)
         except (
             ValueError,

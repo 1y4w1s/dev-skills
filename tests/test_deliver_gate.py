@@ -1033,5 +1033,45 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(code2, 2)
             self.assertEqual(json.loads(buf2.getvalue()).get("permission"), "deny")
 
+
+    def test_markdown_summary_codeowners_and_historical_failure_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            (repo / ".github").mkdir()
+            (repo / ".github" / "CODEOWNERS").write_text("*.py @backend\n", encoding="utf-8")
+            (repo / "app.py").write_text("try:\n    x = 1\nexcept:\n    pass\n", encoding="utf-8")
+            sum_fp = repo / "summary.md"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = deliver_gate.main([
+                    "check", str(repo), "--format", "markdown", "--summary-out", str(sum_fp)
+                ])
+            self.assertEqual(rc, 1)
+            md = sum_fp.read_text(encoding="utf-8")
+            self.assertIn("### Findings by CODEOWNER", md)
+            self.assertIn("@backend", md)
+
+            (repo / "docs" / "failures").mkdir(parents=True)
+            (repo / "docs" / "failures" / "auth.md").write_text(
+                "| BE_BARE_OR_SILENT_EXCEPT | app.py | avoid bare except |\n", encoding="utf-8"
+            )
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            ev = {
+                "hook_event_name": "PreToolUse",
+                "session_id": "s1",
+                "tool_name": "Edit",
+                "cwd": str(repo),
+                "tool_input": {"file_path": str(repo / "app.py")},
+            }
+            hbuf = io.StringIO()
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                patch.object(sys.stdin, "isatty", return_value=False),
+                redirect_stdout(hbuf),
+            ):
+                hrc = deliver_gate.main(["hook"])
+            self.assertEqual(hrc, 0)
+            self.assertIn("HISTORICAL_FAILURE_HINT", hbuf.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
