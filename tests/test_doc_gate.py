@@ -693,5 +693,63 @@ class TestDocGate(unittest.TestCase):
             self.assertTrue((docs / "failures" / "auth.md").is_file())
             self.assertEqual(doc_gate.check_repo(repo, lang="en"), [])
 
+    def test_cli_accepts_docs_dir_and_single_md_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / 'README.md').write_text(
+                '---\ndoc_type: guide\nstatus: active\nsource_files: [src/app.py]\n---\n\n'
+                '# README\n\nSee [Overview](docs/architecture/overview.md).\n',
+                encoding='utf-8',
+            )
+            (repo / 'docs' / 'orphan.md').write_text(
+                '---\ndoc_type: guide\nstatus: active\nsource_files: [src/app.py]\n---\n\n'
+                '# Orphan\n',
+                encoding='utf-8',
+            )
+            buf_dir = io.StringIO()
+            with redirect_stdout(buf_dir):
+                rc_dir = doc_gate.main(
+                    ['check', str(repo / 'docs'), '--lang', 'en', '--format', 'json']
+                )
+            self.assertEqual(rc_dir, 1)
+            dir_out = json.loads(buf_dir.getvalue())
+            self.assertEqual([f['rule_id'] for f in dir_out['findings']], ['ORPHAN_DOC'])
+
+            buf_ok = io.StringIO()
+            with redirect_stdout(buf_ok):
+                rc_ok = doc_gate.main([
+                    'check',
+                    str(repo / 'docs' / 'architecture' / 'overview.md'),
+                    '--lang',
+                    'en',
+                    '--format',
+                    'json',
+                ])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(json.loads(buf_ok.getvalue())['passed'])
+
+            buf_readme = io.StringIO()
+            with redirect_stdout(buf_readme):
+                rc_readme = doc_gate.main(
+                    ['check', str(repo / 'README.md'), '--lang', 'en', '--format', 'json']
+                )
+            self.assertEqual(rc_readme, 0)
+            self.assertTrue(json.loads(buf_readme.getvalue())['passed'])
+
+            buf_orphan = io.StringIO()
+            with redirect_stdout(buf_orphan):
+                rc_orphan = doc_gate.main([
+                    'check',
+                    str(repo / 'docs' / 'orphan.md'),
+                    '--lang',
+                    'en',
+                    '--format',
+                    'json',
+                ])
+            self.assertEqual(rc_orphan, 1)
+            orphan_out = json.loads(buf_orphan.getvalue())
+            self.assertEqual([f['rule_id'] for f in orphan_out['findings']], ['ORPHAN_DOC'])
+
+
 if __name__ == "__main__":
     unittest.main()

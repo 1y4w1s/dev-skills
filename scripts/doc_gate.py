@@ -292,7 +292,7 @@ def is_anti_pattern_doc(rel_path: Path) -> bool:
 
 
 def _resolve_link_target(doc_dir: Path, raw_target: str) -> Path:
-    return (doc_dir / unquote(raw_target)).resolve()
+    return Path(os.path.normpath(doc_dir / unquote(raw_target)))
 
 
 def _resolve_index_path(docs_root: Path) -> Path | None:
@@ -359,8 +359,9 @@ def _git_ignored_paths(repo_root: Path, candidates: set[str]) -> set[str]:
     if not candidates:
         return set()
     proc = subprocess.run(
-        ["git", "check-ignore", "--no-index", "--", *sorted(candidates)],
+        ["git", "check-ignore", "--no-index", "-z", "--stdin"],
         cwd=repo_root,
+        input="\0".join(sorted(candidates)),
         text=True,
         encoding="utf-8",
         capture_output=True,
@@ -368,7 +369,49 @@ def _git_ignored_paths(repo_root: Path, candidates: set[str]) -> set[str]:
     )
     if proc.returncode not in (0, 1):
         return set()
-    return {normalize_rel_path(line.strip()) for line in proc.stdout.splitlines() if line.strip()}
+    return {normalize_rel_path(item) for item in proc.stdout.split("\0") if item}
+
+
+def _collect_tracked_dirs(tracked_files: set[str]) -> set[str]:
+    dirs: set[str] = set()
+    for rel in tracked_files:
+        parts = rel.split("/")
+        for idx in range(1, len(parts)):
+            dirs.add("/".join(parts[:idx]))
+    return dirs
+
+
+def _prewarm_ignored_cache(
+    repo_root: Path,
+    resolved_paths: list[Path],
+    *,
+    tracked_only: bool,
+    tracked_files: set[str],
+    tracked_dirs: set[str],
+    ignore_link_prefixes: list[str],
+    ignored_cache: dict[str, bool],
+) -> None:
+    if not tracked_only or not resolved_paths:
+        return
+    to_check: set[str] = set()
+    for resolved in resolved_paths:
+        try:
+            target_rel = normalize_rel_path(resolved.relative_to(repo_root).as_posix())
+        except ValueError:
+            continue
+        if any(
+            target_rel == pref or target_rel.startswith(pref + "/")
+            for pref in ignore_link_prefixes
+        ):
+            continue
+        if target_rel in tracked_files or target_rel in tracked_dirs:
+            continue
+        if target_rel not in ignored_cache:
+            to_check.add(target_rel)
+    if to_check:
+        ignored = _git_ignored_paths(repo_root, to_check)
+        for target_rel in to_check:
+            ignored_cache[target_rel] = target_rel in ignored
 
 
 def _is_link_valid(
@@ -377,6 +420,7 @@ def _is_link_valid(
     *,
     tracked_only: bool,
     tracked_files: set[str],
+    tracked_dirs: set[str],
     ignore_link_prefixes: list[str],
     ignored_cache: dict[str, bool],
 ) -> bool:
@@ -391,7 +435,7 @@ def _is_link_valid(
         return True
     if not tracked_only:
         return resolved.exists()
-    if target_rel in tracked_files or any(t.startswith(target_rel + "/") for t in tracked_files):
+    if target_rel in tracked_files or target_rel in tracked_dirs:
         return True
     if target_rel not in ignored_cache:
         ignored = _git_ignored_paths(repo_root, {target_rel})
@@ -425,39 +469,48 @@ def check_repo(
         normalize_rel_path(p).rstrip("/") for p in ignore_link_prefixes if p and p.strip()
     ]
     tracked_files = _git_tracked_files(repo_root) if tracked_only else set()
+    tracked_dirs = _collect_tracked_dirs(tracked_files) if tracked_only else set()
     ignored_cache: dict[str, bool] = {}
+    norm_only_files = (
+        {normalize_rel_path(f) for f in only_files} if only_files is not None else None
+    )
 
     index_path = _resolve_index_path(docs_root)
     index_resolved = index_path.resolve() if index_path is not None else None
     indexed_targets: set[Path] = set()
     if index_path is None:
-        findings.append(
-            Finding(
-                "INDEX_MISSING",
-                "error",
-                f"{docs_dir}/INDEX.md",
-                1,
-                messages["INDEX_MISSING"],
-                "docs/INDEX.md",
-            )
-        )
-    else:
-        index_rel = index_path.relative_to(repo_root).as_posix()
-        index_text, index_err = _read_text_safely(index_path)
-        if index_text is None:
+        if norm_only_files is None:
             findings.append(
                 Finding(
-                    "DOC_DECODE_ERROR",
+                    "INDEX_MISSING",
                     "error",
-                    index_rel,
+                    f"{docs_dir}/INDEX.md",
                     1,
-                    messages["DOC_DECODE_ERROR"],
-                    index_err or "decode error",
+                    messages["INDEX_MISSING"],
+                    "docs/INDEX.md",
                 )
             )
+    else:
+        index_rel = index_path.relative_to(repo_root).as_posix()
+        report_index = norm_only_files is None or index_rel in norm_only_files
+        index_text, index_err = _read_text_safely(index_path)
+        if index_text is None:
+            if report_index:
+                findings.append(
+                    Finding(
+                        "DOC_DECODE_ERROR",
+                        "error",
+                        index_rel,
+                        1,
+                        messages["DOC_DECODE_ERROR"],
+                        index_err or "decode error",
+                    )
+                )
             return findings
         index_lines = index_text.splitlines()
-        if len(index_lines) > max_index_lines or len(index_text) > max_index_chars:
+        if report_index and (
+            len(index_lines) > max_index_lines or len(index_text) > max_index_chars
+        ):
             detail_len = (
                 f"{len(index_lines)} > {max_index_lines}"
                 if len(index_lines) > max_index_lines
@@ -473,21 +526,30 @@ def check_repo(
                     detail_len,
                 )
             )
-        for line_no, link_target, is_image in extract_relative_links(
-            strip_code_fences(index_lines)
-        ):
+        index_links_extracted = extract_relative_links(strip_code_fences(index_lines))
+        _prewarm_ignored_cache(
+            repo_root,
+            [_resolve_link_target(index_path.parent, lt) for _, lt, _ in index_links_extracted],
+            tracked_only=tracked_only,
+            tracked_files=tracked_files,
+            tracked_dirs=tracked_dirs,
+            ignore_link_prefixes=norm_ignore_links,
+            ignored_cache=ignored_cache,
+        )
+        for line_no, link_target, is_image in index_links_extracted:
             resolved = _resolve_link_target(index_path.parent, link_target)
             if _is_link_valid(
                 repo_root,
                 resolved,
                 tracked_only=tracked_only,
                 tracked_files=tracked_files,
+                tracked_dirs=tracked_dirs,
                 ignore_link_prefixes=norm_ignore_links,
                 ignored_cache=ignored_cache,
             ):
                 if not is_image and not resolved.is_dir():
                     indexed_targets.add(resolved)
-            else:
+            elif report_index:
                 findings.append(
                     Finding(
                         "BROKEN_LINK",
@@ -499,44 +561,70 @@ def check_repo(
                     )
                 )
 
-    if not docs_root.is_dir():
+    if norm_only_files is None and not docs_root.is_dir():
         return findings
 
     profile_matched_count = 0
+    pending_link_checks: list[tuple[str, int, str, Path]] = []
     placeholder_res = [re.compile(p, re.IGNORECASE) for p in locale.get("placeholder_patterns", [])]
     heading_res = [
         re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_heading_patterns", [])
     ]
     phrase_res = [re.compile(p, re.IGNORECASE) for p in locale.get("chronicle_phrase_patterns", [])]
 
-    if only_files is not None:
+    if norm_only_files is not None:
         md_candidates = sorted(
             repo_root / rel
-            for rel in only_files
-            if (repo_root / rel).is_file() and rel.endswith(".md")
+            for rel in norm_only_files
+            if (repo_root / rel).is_file() and rel.lower().endswith(".md")
+        )
+    elif tracked_only:
+        docs_prefix = normalize_rel_path(docs_dir).strip("/")
+        md_candidates = sorted(
+            repo_root / rel
+            for rel in tracked_files
+            if rel.lower().endswith(".md")
+            and (docs_prefix in ("", ".") or rel.startswith(docs_prefix + "/"))
+            and (repo_root / rel).is_file()
         )
     else:
+        docs_prefix = normalize_rel_path(docs_dir).strip("/")
+        docs_exclude_prefixes: list[str] = []
+        for p in exclude_prefixes:
+            if docs_prefix and docs_prefix != "." and p.startswith(docs_prefix + "/"):
+                docs_exclude_prefixes.append(p[len(docs_prefix) + 1 :])
+            else:
+                docs_exclude_prefixes.append(p)
         md_candidates = [
             p
             for p in gate_common.walk_files_pruned(
-                docs_root, {".git", "node_modules", "__pycache__"}
+                docs_root,
+                {".git", "node_modules", "__pycache__", "target", ".venv", "venv"},
+                exclude_paths=docs_exclude_prefixes,
             )
             if p.suffix.lower() == ".md"
         ]
     for md_path in md_candidates:
-        if index_resolved is not None and md_path.resolve() == index_resolved:
+        md_resolved = Path(os.path.normpath(md_path))
+        if index_resolved is not None and md_resolved == Path(os.path.normpath(index_resolved)):
             continue
         rel_to_repo = md_path.relative_to(repo_root)
         rel_str = rel_to_repo.as_posix()
         if tracked_only and rel_str not in tracked_files:
             continue
-        rel_to_docs = md_path.relative_to(docs_root).as_posix()
+        try:
+            rel_to_docs = md_path.relative_to(docs_root).as_posix()
+            in_docs_dir = True
+        except ValueError:
+            rel_to_docs = rel_str
+            in_docs_dir = False
         if _is_excluded(rel_to_docs, rel_str, exclude_prefixes):
             continue
 
         if (
-            index_resolved is not None
-            and md_path.resolve() not in indexed_targets
+            in_docs_dir
+            and index_resolved is not None
+            and md_resolved not in indexed_targets
             and "failures" not in rel_to_repo.parts[:-1]
         ):
             findings.append(
@@ -560,26 +648,10 @@ def check_repo(
         meta, body_start = parse_frontmatter(content)
         visible_lines = strip_code_fences(lines)
 
-        for line_no, link_target, _is_image in extract_relative_links(visible_lines):
+        rel_links = extract_relative_links(visible_lines)
+        for line_no, link_target, _is_image in rel_links:
             resolved = _resolve_link_target(md_path.parent, link_target)
-            if not _is_link_valid(
-                repo_root,
-                resolved,
-                tracked_only=tracked_only,
-                tracked_files=tracked_files,
-                ignore_link_prefixes=norm_ignore_links,
-                ignored_cache=ignored_cache,
-            ):
-                findings.append(
-                    Finding(
-                        "BROKEN_LINK",
-                        "error",
-                        rel_str,
-                        line_no,
-                        messages["BROKEN_LINK"],
-                        link_target,
-                    )
-                )
+            pending_link_checks.append((rel_str, line_no, link_target, resolved))
 
         is_exempt_doc = (
             md_path.name.lower() in EXEMPT_LEAF_NAMES
@@ -971,6 +1043,36 @@ def check_repo(
                     )
                 )
 
+    _prewarm_ignored_cache(
+        repo_root,
+        [resolved for _, _, _, resolved in pending_link_checks],
+        tracked_only=tracked_only,
+        tracked_files=tracked_files,
+        tracked_dirs=tracked_dirs,
+        ignore_link_prefixes=norm_ignore_links,
+        ignored_cache=ignored_cache,
+    )
+    for rel_str, line_no, link_target, resolved in pending_link_checks:
+        if not _is_link_valid(
+            repo_root,
+            resolved,
+            tracked_only=tracked_only,
+            tracked_files=tracked_files,
+            tracked_dirs=tracked_dirs,
+            ignore_link_prefixes=norm_ignore_links,
+            ignored_cache=ignored_cache,
+        ):
+            findings.append(
+                Finding(
+                    "BROKEN_LINK",
+                    "error",
+                    rel_str,
+                    line_no,
+                    messages["BROKEN_LINK"],
+                    link_target,
+                )
+            )
+
     if profile in ("prd", "adr", "architecture", "ux") and profile_matched_count == 0:
         findings.append(
             Finding(
@@ -1269,22 +1371,48 @@ def run_self_test(lang: str = "zh-CN") -> int:
         return 0 if ok else 1
 
 
+def _resolve_check_target(
+    raw_target: str, docs_dir: str
+) -> tuple[Path, str, set[str] | None]:
+    target = Path(raw_target).resolve()
+    if target.is_file():
+        repo_root: Path | None = None
+        for cur in (target.parent, *target.parent.parents):
+            if (cur / ".git").exists():
+                repo_root = cur
+                break
+        if repo_root is None:
+            for cur in (target.parent, *target.parent.parents):
+                if cur.name == docs_dir and (cur.parent / docs_dir).is_dir():
+                    repo_root = cur.parent
+                    break
+                if (cur / docs_dir).is_dir():
+                    repo_root = cur
+                    break
+        if repo_root is None:
+            repo_root = target.parent
+        return repo_root, docs_dir, {target.relative_to(repo_root).as_posix()}
+    if target.is_dir() and target.name == docs_dir and not (target / docs_dir).is_dir():
+        return target.parent, target.name, None
+    return target, docs_dir, None
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
     if args.command == "self-test":
         return run_self_test()
-    repo_root = Path(args.repo_root).resolve()
 
     if args.command == "check":
+        repo_root, docs_dir, only_files = _resolve_check_target(args.repo_root, args.docs_dir)
         if not repo_root.is_dir():
             print(f"[ERROR] Repo root not found: {repo_root}", file=sys.stderr)
             return 2
         try:
             findings = check_repo(
                 repo_root=repo_root,
-                docs_dir=args.docs_dir,
+                docs_dir=docs_dir,
                 lang=args.lang,
                 max_index_lines=args.max_index_lines,
                 max_index_chars=args.max_index_chars,
@@ -1295,6 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile=args.profile,
                 baseline_path=args.baseline,
                 no_suppress=args.no_suppress,
+                only_files=only_files,
             )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)
@@ -1331,6 +1460,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Total findings: {len(findings)}")
         return 0 if not findings else 1
 
+    repo_root = Path(args.repo_root).resolve()
     if args.command == "affected":
         docs = find_affected_docs(
             repo_root=repo_root,
