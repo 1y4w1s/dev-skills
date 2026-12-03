@@ -111,6 +111,7 @@
     "CONTRACT_API_PATH_MISMATCH": "前端请求的 API 路径在后端路由定义中不存在，存在跨层契约漂移",
     "CONTRACT_DECODE_ERROR": "契约扫描目标文件不是有效的 UTF-8 编码，无法解析",
     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE": "禁止使用无超时的默认 http.Get/Post/Head 或在循环内无界启动 go func()",
-    "BE_RUST_UNWRAP_IN_PROD": "禁止在非测试 Rust 代码中使用 .unwrap()/.expect()，请使用 ? 或 match 显式处理错误"
+    "BE_RUST_UNWRAP_IN_PROD": "禁止在非测试 Rust 代码中使用 .unwrap()/.expect()，请使用 ? 或 match 显式处理错误",
+    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "函数超出可读性预算（>80 行、>4 层嵌套或 >6 个参数），建议提前返回或按职责拆出内聚辅助函数"
   }
 }

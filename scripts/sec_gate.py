@@ -265,6 +265,20 @@ def _iter_unconditional_nodes(node: ast.AST):
                 stack.append(child)
 
 
+_IP_PROP_TOKENS = (
+    "is_private",
+    "is_loopback",
+    "is_link_local",
+    "is_global",
+    "is_reserved",
+    "is_multicast",
+)
+
+
+def _has_any_ip_prop_token(text: str) -> bool:
+    return any(tok in text for tok in _IP_PROP_TOKENS)
+
+
 def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> bool:
     if not isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return False
@@ -273,6 +287,8 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
     }
     if not params:
         return False
+    has_ip_prop = False
+    has_reject = False
     for sub in ast.walk(fn_node):
         if isinstance(sub, ast.Try) and any(
             isinstance(h_st, (ast.Pass, ast.Continue, ast.Return))
@@ -290,28 +306,24 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
             for it in sub.items
         ):
             return False
-    has_ip_prop = any(
-        isinstance(nd, ast.Attribute)
-        and nd.attr
-        in {
+        if not has_ip_prop and isinstance(sub, ast.Attribute) and sub.attr in {
             "is_private",
             "is_loopback",
             "is_link_local",
             "is_global",
             "is_reserved",
             "is_multicast",
-        }
-        for nd in ast.walk(fn_node)
-    )
-    has_reject = any(
-        isinstance(nd, ast.Raise)
-        or (
-            isinstance(nd, ast.Return)
-            and isinstance(nd.value, ast.Constant)
-            and nd.value.value in (False, None)
-        )
-        for nd in ast.walk(fn_node)
-    )
+        }:
+            has_ip_prop = True
+        if not has_reject and (
+            isinstance(sub, ast.Raise)
+            or (
+                isinstance(sub, ast.Return)
+                and isinstance(sub.value, ast.Constant)
+                and sub.value.value in (False, None)
+            )
+        ):
+            has_reject = True
     if not (has_ip_prop and has_reject):
         return False
     derived: set[str] = set()
@@ -342,7 +354,11 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
     return False
 
 
-def _build_python_repo_index(py_files: list[Path], target: Path) -> tuple[set[str], set[str]]:
+def _build_python_repo_index(
+    py_files: list[Path],
+    target: Path,
+    parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] | None = None,
+) -> tuple[set[str], set[str]]:
     raw_factories: dict[str, set[str]] = {}
     raw_sanitizers: dict[str, set[str]] = {}
     defined_counts: dict[str, int] = {}
@@ -356,16 +372,20 @@ def _build_python_repo_index(py_files: list[Path], target: Path) -> tuple[set[st
         except SyntaxError:
             continue
         aliases = _collect_import_aliases(tree)
+        if parsed_cache is not None:
+            parsed_cache[p] = (text, tree, aliases)
         mod_dotted = ""
         if is_dir:
             parts = list(p.relative_to(target).with_suffix("").parts)
             if parts and parts[-1] == "__init__":
                 parts = parts[:-1]
             mod_dotted = ".".join(parts)
+        has_ip_token = _has_any_ip_prop_token(text)
+        has_session_token = "Session" in text or "Client" in text
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defined_counts[stmt.name] = defined_counts.get(stmt.name, 0) + 1
-                is_fac = any(
+                is_fac = has_session_token and any(
                     isinstance(sub, ast.Return)
                     and isinstance(sub.value, ast.Call)
                     and _is_session_ctor_name(_resolve_dotted_name(sub.value.func, aliases))
@@ -373,7 +393,7 @@ def _build_python_repo_index(py_files: list[Path], target: Path) -> tuple[set[st
                 )
                 if is_fac and mod_dotted:
                     raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
-                if _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
+                if has_ip_token and _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
                     raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
     ambiguous = {name for name, cnt in defined_counts.items() if cnt > 1}
     factories = {fqn for fqns in raw_factories.values() for fqn in fqns}
@@ -463,23 +483,26 @@ def _scan_python(
     messages: dict[str, str],
     repo_session_factories: set[str] | frozenset[str] = frozenset(),
     repo_url_sanitizers: set[str] | frozenset[str] = frozenset(),
+    preparsed: tuple[ast.Module, dict[str, str]] | None = None,
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
-    try:
-        tree = gate_common.parse_python_ast(text, filename=rel)
-    except SyntaxError as exc:
-        unknowns.append(
-            UnknownItem(
-                "SEC_SYNTAX_ERROR",
-                rel,
-                exc.lineno or 1,
-                f"SyntaxError: {exc.msg}",
+    if preparsed is not None:
+        tree, aliases = preparsed
+    else:
+        try:
+            tree = gate_common.parse_python_ast(text, filename=rel)
+        except SyntaxError as exc:
+            unknowns.append(
+                UnknownItem(
+                    "SEC_SYNTAX_ERROR",
+                    rel,
+                    exc.lineno or 1,
+                    f"SyntaxError: {exc.msg}",
+                )
             )
-        )
-        return findings, unknowns
-
-    aliases = _collect_import_aliases(tree)
+            return findings, unknowns
+        aliases = _collect_import_aliases(tree)
 
     def add(rule_id: str, line: int, detail: str) -> None:
         findings.append(
@@ -497,7 +520,11 @@ def _scan_python(
     http_calls: list[tuple[int, str, dict[str, ast.AST], ast.AST | None, bool, bool]] = []
     tainted_vars: set[str] = set()
     module_mcp_vars: set[str] = set()
-    middleware_prefixes = _collect_middleware_auth_prefixes(tree, aliases)
+    middleware_prefixes = (
+        _collect_middleware_auth_prefixes(tree, aliases)
+        if (".middleware" in text or ".before_request" in text)
+        else set()
+    )
     loader_vars: dict[str, str] = {}
     bool_vars: dict[str, bool] = {}
     dict_vars: dict[str, ast.Dict] = {}
@@ -519,14 +546,19 @@ def _scan_python(
             return True
         return False
 
+    has_ip_token = _has_any_ip_prop_token(text)
+    has_ip_token = _has_any_ip_prop_token(text)
+    has_random_token = "random" in text
+    has_session_token = "Session" in text or "Client" in text or bool(session_factory_funcs)
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for sub in ast.walk(stmt):
-                if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call):
-                    if _is_http_session_call(sub.value):
-                        session_factory_funcs.add(stmt.name)
-                        break
-            if _is_verified_url_sanitizer(stmt, aliases):
+            if has_session_token:
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call):
+                        if _is_http_session_call(sub.value):
+                            session_factory_funcs.add(stmt.name)
+                            break
+            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases):
                 url_sanitizers.add(stmt.name)
 
     for sub in ast.walk(tree):
@@ -572,35 +604,47 @@ def _scan_python(
                     ):
                         http_session_vars.add(item.optional_vars.id)
 
-    def _collect_ip_checked_vars(scope_node: ast.AST) -> dict[str, int]:
+    def _walk_non_scope(node_root: ast.AST):
+        stack = [node_root]
+        while stack:
+            cur = stack.pop()
+            yield cur
+            for ch in reversed(list(ast.iter_child_nodes(cur))):
+                if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    stack.append(ch)
+
+    def _collect_ip_checked_vars(
+        scope_node: ast.AST, scope_nodes: list[ast.AST]
+    ) -> dict[str, int]:
         checked: dict[str, int] = {}
         body_stmts = getattr(scope_node, "body", [scope_node])
-        has_ip_prop = any(
-            isinstance(nd, ast.Attribute)
-            and nd.attr
-            in {
+        has_ip_prop = False
+        has_reject = False
+        for nd in scope_nodes:
+            if not has_ip_prop and isinstance(nd, ast.Attribute) and nd.attr in {
                 "is_private",
                 "is_loopback",
                 "is_link_local",
                 "is_global",
                 "is_reserved",
                 "is_multicast",
-            }
-            for nd in ast.walk(scope_node)
-        )
-        has_reject = any(
-            isinstance(nd, ast.Raise)
-            or (
-                isinstance(nd, ast.Return)
-                and isinstance(nd.value, ast.Constant)
-                and nd.value.value in (False, None)
-            )
-            or (
-                isinstance(nd, ast.Call)
-                and _resolve_dotted_name(nd.func, aliases).endswith("abort")
-            )
-            for nd in ast.walk(scope_node)
-        )
+            }:
+                has_ip_prop = True
+            if not has_reject and (
+                isinstance(nd, ast.Raise)
+                or (
+                    isinstance(nd, ast.Return)
+                    and isinstance(nd.value, ast.Constant)
+                    and nd.value.value in (False, None)
+                )
+                or (
+                    isinstance(nd, ast.Call)
+                    and _resolve_dotted_name(nd.func, aliases).endswith("abort")
+                )
+            ):
+                has_reject = True
+            if has_ip_prop and has_reject:
+                break
         has_ip_guard = has_ip_prop and has_reject
         assign_srcs: dict[str, set[str]] = {}
         for b_stmt in body_stmts:
@@ -647,36 +691,39 @@ def _scan_python(
                                 checked.setdefault(tgt.id, sub.lineno)
         return checked
 
-    def _iter_leaf_scopes(stmts: list[ast.stmt]) -> list[ast.AST]:
+    def _iter_scope_containers(stmts: list[ast.stmt]) -> list[ast.AST]:
         out: list[ast.AST] = []
         for st in stmts:
             if isinstance(st, ast.ClassDef):
-                out.extend(_iter_leaf_scopes(st.body))
+                out.extend(_iter_scope_containers(st.body))
             elif isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 out.append(st)
-                out.extend(_iter_leaf_scopes(st.body))
-            else:
-                out.append(st)
+                out.extend(_iter_scope_containers(st.body))
         return out
 
     ip_checked_calls: set[tuple[int, int]] = set()
-    for stmt in _iter_leaf_scopes(tree.body):
-        scope_has_urlparse = any(
-            isinstance(sub, ast.Call)
-            and _resolve_dotted_name(sub.func, aliases) in {"urlparse", "urllib.parse.urlparse"}
-            for sub in ast.walk(stmt)
-        )
-        if scope_has_urlparse:
-            for sub in ast.walk(stmt):
-                if isinstance(sub, ast.Call) and not isinstance(
-                    sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-                ):
+    has_urlparse_token = "urlparse" in text
+    if has_urlparse_token or url_sanitizers or has_ip_token:
+        for stmt in [tree, *_iter_scope_containers(tree.body)]:
+            scope_nodes = list(_walk_non_scope(stmt))
+            scope_calls = [
+                sub
+                for sub in scope_nodes
+                if isinstance(sub, ast.Call)
+                and not isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            ]
+            if has_urlparse_token and any(
+                _resolve_dotted_name(sub.func, aliases) in {"urlparse", "urllib.parse.urlparse"}
+                for sub in scope_calls
+            ):
+                for sub in scope_calls:
                     urlparse_calls.add((sub.lineno, sub.col_offset))
-        scope_vars = _collect_ip_checked_vars(stmt)
-        if not scope_vars:
-            continue
-        for sub in ast.walk(stmt):
-            if isinstance(sub, ast.Call):
+            if not (url_sanitizers or has_ip_token):
+                continue
+            scope_vars = _collect_ip_checked_vars(stmt, scope_nodes)
+            if not scope_vars:
+                continue
+            for sub in scope_calls:
                 sub_kw = _kwarg_map(sub)
                 sub_fn = _resolve_dotted_name(sub.func, aliases)
                 url_node = (
@@ -774,7 +821,7 @@ def _scan_python(
                                 f"Module-level MCP server singleton leaked/reused in '{st.name}'",
                             )
                             break
-                if SECRET_NAME_RE.search(st.name):
+                if has_random_token and SECRET_NAME_RE.search(st.name):
                     for sub in ast.walk(st):
                         if isinstance(sub, ast.Return) and sub.value is not None:
                             for rv in ast.walk(sub.value):
@@ -794,7 +841,7 @@ def _scan_python(
                     for a in (*st.args.posonlyargs, *st.args.args, *st.args.kwonlyargs)
                     if PATH_NAME_RE.search(a.arg)
                 }
-                has_pc = any(
+                has_pc = bool(p_names) and any(
                     isinstance(nd, ast.Call)
                     and _resolve_dotted_name(nd.func, aliases).endswith(
                         ("is_relative_to", "commonpath", "realpath")
@@ -828,7 +875,7 @@ def _scan_python(
                                     f"Module-level MCP server singleton leaked in '{node.name}'",
                                 )
                                 break
-                    if SECRET_NAME_RE.search(node.name):
+                    if has_random_token and SECRET_NAME_RE.search(node.name):
                         for sub in ast.walk(node):
                             if isinstance(sub, ast.Return) and sub.value is not None:
                                 for rv in ast.walk(sub.value):
@@ -2100,12 +2147,16 @@ def check_path_report(
         )
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
-    repo_factories, repo_sanitizers = _build_python_repo_index(py_candidates, target)
+    parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
+    repo_factories, repo_sanitizers = _build_python_repo_index(
+        py_candidates, target, parsed_cache=parsed_cache
+    )
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
     for p in candidates:
         rel = p.name if is_single else p.relative_to(target).as_posix()
-        text = _read_text_safely(p)
+        cached = parsed_cache.get(p)
+        text = cached[0] if cached is not None else _read_text_safely(p)
         if text is None:
             unknowns.append(
                 UnknownItem(
@@ -2116,7 +2167,10 @@ def check_path_report(
         ext = p.suffix.lower()
         is_gen = not is_single and gate_common.is_generated_file(p)
         if ext in PY_EXTS:
-            f_py, u_py = _scan_python(text, rel, messages, repo_factories, repo_sanitizers)
+            preparsed = (cached[1], dict(cached[2])) if cached is not None else None
+            f_py, u_py = _scan_python(
+                text, rel, messages, repo_factories, repo_sanitizers, preparsed=preparsed
+            )
             if is_gen:
                 f_py = [
                     Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_py

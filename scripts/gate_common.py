@@ -205,10 +205,14 @@ def parse_python_ast(source: str, filename: str = "<unknown>") -> ast.Module:
 def walk_files_pruned(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[Path]:
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
-        dirnames[:] = sorted(
-            d for d in dirnames if d not in skip_dirs and not d.startswith("dist-")
-        )
         dp = Path(dirpath)
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in skip_dirs
+            and not d.startswith("dist-")
+            and not (dp / d / "CACHEDIR.TAG").is_file()
+        )
         for fn in sorted(filenames):
             if fn.endswith((".min.js", ".min.css")):
                 continue

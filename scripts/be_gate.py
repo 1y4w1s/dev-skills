@@ -23,6 +23,7 @@ BE_RULE_IDS = (
     "BE_FOREACH_ASYNC",
     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
     "BE_RUST_UNWRAP_IN_PROD",
+    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
 )
 
 HTTP_VERBS = {
@@ -1010,7 +1011,90 @@ def _scan_python_file(
                         )
 
     _walk_scope_stmts(tree.body, mod_binds, False)
+    if not is_test:
+        findings.extend(_scan_py_readability_warnings(tree, rel_str, messages))
     return findings, unknowns
+
+
+_CONTROL_FLOW_NODES = (
+    ast.If,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.With,
+    ast.AsyncWith,
+    ast.Try,
+    ast.Match,
+)
+
+
+def _max_control_nesting(stmts: list[ast.stmt], depth: int = 0) -> int:
+    peak = depth
+    for st in stmts:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(st, _CONTROL_FLOW_NODES):
+            inner_depth = depth + 1
+            peak = max(peak, inner_depth)
+            for child_attr in ("body", "finalbody"):
+                child_list = getattr(st, child_attr, None)
+                if isinstance(child_list, list):
+                    peak = max(peak, _max_control_nesting(child_list, inner_depth))
+            if isinstance(st, ast.If) and st.orelse:
+                is_elif = (
+                    len(st.orelse) == 1
+                    and isinstance(st.orelse[0], ast.If)
+                    and st.orelse[0].col_offset == st.col_offset
+                )
+                peak = max(peak, _max_control_nesting(st.orelse, depth if is_elif else inner_depth))
+            elif hasattr(st, "orelse") and isinstance(st.orelse, list) and st.orelse:
+                peak = max(peak, _max_control_nesting(st.orelse, inner_depth))
+            if isinstance(st, ast.Try):
+                for h in st.handlers:
+                    peak = max(peak, _max_control_nesting(h.body, inner_depth))
+            elif isinstance(st, ast.Match):
+                for case in st.cases:
+                    peak = max(peak, _max_control_nesting(case.body, inner_depth))
+    return peak
+
+
+def _scan_py_readability_warnings(
+    tree: ast.Module, rel_str: str, messages: dict[str, str]
+) -> list[Finding]:
+    warnings: list[Finding] = []
+    msg = messages.get(
+        "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+        "Function exceeds readability budget; simplify nesting or extract cohesive helpers",
+    )
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        span = (node.end_lineno or node.lineno) - node.lineno + 1
+        nesting = _max_control_nesting(node.body)
+        params = [
+            a.arg
+            for a in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+            if a.arg not in {"self", "cls"}
+        ]
+        reasons: list[str] = []
+        if span > 80:
+            reasons.append(f"{span} lines > 80")
+        if nesting > 4:
+            reasons.append(f"nesting {nesting} > 4")
+        if len(params) > 6:
+            reasons.append(f"{len(params)} params > 6")
+        if reasons:
+            warnings.append(
+                Finding(
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "warning",
+                    rel_str,
+                    node.lineno,
+                    msg,
+                    f"{node.name}(): {', '.join(reasons)}",
+                )
+            )
+    return warnings
 
 
 def _norm_rel_prefix(raw: str) -> str:
@@ -1375,11 +1459,34 @@ def _is_rust_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
     return name.endswith("_test.rs") or name in {"tests.rs", "build.rs"}
 
 
+def _is_rust_cfg_test_expr(expr: str) -> bool:
+    stripped = re.sub(r"\bnot\s*\([^()]*\)", " ", expr)
+    return re.search(r"\btest\b", stripped) is not None
+
+
 def _mask_rust_cfg_test(cleaned: str) -> str:
     chars = list(cleaned)
     n = len(chars)
-    for m in re.finditer(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", cleaned):
-        i = m.end()
+    for m in re.finditer(r"#\s*\[\s*cfg\s*\(", cleaned):
+        p_idx = m.end() - 1
+        p_depth = 0
+        cfg_end = -1
+        while p_idx < n:
+            ch = chars[p_idx]
+            if ch == "(":
+                p_depth += 1
+            elif ch == ")":
+                p_depth -= 1
+                if p_depth == 0:
+                    cfg_end = p_idx
+                    break
+            p_idx += 1
+        if cfg_end < 0:
+            continue
+        cfg_expr = cleaned[m.end() : cfg_end]
+        if not _is_rust_cfg_test_expr(cfg_expr):
+            continue
+        i = cfg_end + 1
         while i < n and chars[i] != "{":
             if chars[i] == ";":
                 break

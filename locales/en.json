@@ -106,6 +106,7 @@
     "CONTRACT_API_PATH_MISMATCH": "Frontend API request path has no matching backend route definition",
     "CONTRACT_DECODE_ERROR": "Contract scan target file is not valid UTF-8 and could not be decoded",
     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE": "Avoid default http.Get/Post/Head (no timeout) or unbounded go func() inside loops",
-    "BE_RUST_UNWRAP_IN_PROD": "Avoid .unwrap()/.expect() in non-test Rust code; propagate errors with ? or match"
+    "BE_RUST_UNWRAP_IN_PROD": "Avoid .unwrap()/.expect() in non-test Rust code; propagate errors with ? or match",
+    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "Function exceeds readability budget (>80 lines, >4 nesting, or >6 params); simplify flow or extract cohesive helpers"
   }
 }

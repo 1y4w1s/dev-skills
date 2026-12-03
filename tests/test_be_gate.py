@@ -44,6 +44,7 @@ class TestBeGate(unittest.TestCase):
                     "BE_FOREACH_ASYNC",
                     "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
                     "BE_RUST_UNWRAP_IN_PROD",
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
                 },
             )
 
@@ -668,14 +669,20 @@ class TestBeGate(unittest.TestCase):
                 "mod tests {\n"
                 "    #[test]\n"
                 "    fn ok() { let _ = Some(1).unwrap(); }\n"
-                "}\n",
+                "}\n"
+                "#[cfg(all(test, windows))]\n"
+                "mod win_tests {\n"
+                "    fn ok_win() { let _ = Some(1).unwrap(); }\n"
+                "}\n"
+                "#[cfg(not(test))]\n"
+                "fn prod_after_cfg_not_test() { let _ = Some(1).unwrap(); }\n",
                 encoding="utf-8",
             )
             rep = be_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "FAIL")
             rule_ids = [f.rule_id for f in rep.findings]
             self.assertEqual(rule_ids.count("BE_GO_UNHANDLED_ERR_OR_GOROUTINE"), 2)
-            self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 2)
+            self.assertEqual(rule_ids.count("BE_RUST_UNWRAP_IN_PROD"), 3)
 
     def test_ts_retry_loop_not_flagged_as_n_plus_one(self) -> None:
         code = (
@@ -692,6 +699,30 @@ class TestBeGate(unittest.TestCase):
             rep = be_gate.check_path_report(fp, lang='en')
             n1 = [f for f in rep.findings if f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO']
             self.assertEqual(n1, [])
+
+    def test_readability_complexity_warning_non_blocking(self) -> None:
+        code = (
+            "def flat_elif(x: int) -> int:\n"
+            "    if x == 1: return 1\n"
+            "    elif x == 2: return 2\n"
+            "    elif x == 3: return 3\n"
+            "    elif x == 4: return 4\n"
+            "    elif x == 5: return 5\n"
+            "    return 0\n\n"
+            "def deep_fn(a, b, c, d, e, f, g):\n"
+            "    if a:\n        for i in b:\n            if c:\n                while d:\n                    if e:\n                        return f + g\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "mod.py"
+            target.write_text(code, encoding="utf-8")
+            rep = be_gate.check_path_report(target, lang="en")
+            self.assertEqual(rep.status, "PASS")
+            self.assertEqual(rep.findings, [])
+            self.assertEqual(len(rep.warnings), 1)
+            self.assertEqual(rep.warnings[0].rule_id, "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING")
+            self.assertIn("nesting 5 > 4", rep.warnings[0].detail)
+            self.assertIn("7 params > 6", rep.warnings[0].detail)
+
 
 if __name__ == "__main__":
     unittest.main()
