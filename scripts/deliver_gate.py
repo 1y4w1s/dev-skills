@@ -1047,6 +1047,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="Unified pre-delivery gate and BND-01 host hook boundary.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    ai_p = sub.add_parser("audit-ignores", help="Audit expiring gate-ignore exemptions.")
+    ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
+    ai_p.add_argument("--days", type=int, default=14)
+    ai_p.add_argument("--format", choices=["text", "json"], default="text")
     for name in ("check", "hook"):
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
@@ -1937,6 +1941,19 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = target
     stop_run_tests = False
     cursor_mode = False
+    if args.command == "audit-ignores":
+        ign = gate_common.scan_expiring_ignores(target, within_days=args.days)
+        if args.format == "json":
+            print(json.dumps(ign, ensure_ascii=False, indent=2))
+        else:
+            exp, soon = ign["expired"], ign["expiring_soon"]
+            print(f"[audit-ignores] expired={len(exp)} expiring_within_{args.days}d={len(soon)}")
+            for rec in exp + soon:
+                tag = "EXPIRED" if rec["days_left"] < 0 else "EXPIRING"
+                print(
+                    f"  - {tag} {rec['file']}:{rec['line']} (expires={rec['expires']})"
+                )
+        return 1 if ign["expired"] else 0
     if args.command == "hook":
         try:
             if not sys.stdin.isatty():

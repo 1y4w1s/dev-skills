@@ -240,3 +240,39 @@ def walk_files_pruned(root: Path, skip_dirs: set[str] | frozenset[str]) -> list[
                 continue
             out.append(dp / fn)
     return out
+
+
+def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any]:
+    skip = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+    today = date.today()
+    expired: list[dict[str, Any]] = []
+    expiring_soon: list[dict[str, Any]] = []
+    files = [root] if root.is_file() else walk_files_pruned(root, skip)
+    for fp in files:
+        if fp.suffix.lower() not in {
+            ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".go", ".sql", ".md",
+        }:
+            continue
+        try:
+            lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        rel = fp.name if root.is_file() else fp.relative_to(root).as_posix()
+        for idx, line in enumerate(lines, start=1):
+            s = line.lstrip()
+            if not s.startswith(("#", "//", "/*", "--", "<!--")) or not GATE_IGNORE_RE.search(s):
+                continue
+            em = _GATE_EXPIRES_RE.search(line)
+            if not em:
+                continue
+            try:
+                exp_d = date.fromisoformat(em.group(1))
+            except ValueError:
+                continue
+            delta = (exp_d - today).days
+            rec = {"file": rel, "line": idx, "expires": em.group(1), "days_left": delta}
+            if delta < 0:
+                expired.append(rec)
+            elif delta <= within_days:
+                expiring_soon.append(rec)
+    return {"expired": expired, "expiring_soon": expiring_soon, "within_days": within_days}

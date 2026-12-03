@@ -1073,5 +1073,27 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(hrc, 0)
             self.assertIn("HISTORICAL_FAILURE_HINT", hbuf.getvalue())
 
+
+    def test_scan_expiring_ignores_and_audit_ignores_subcommand(self) -> None:
+        from datetime import date, timedelta
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            soon_d = (date.today() + timedelta(days=5)).isoformat()
+            (repo / "a.py").write_text(
+                f"# gate-ignore: BE_BARE_OR_SILENT_EXCEPT expires=2020-01-01\n"
+                f"# gate-ignore: BE_BARE_OR_SILENT_EXCEPT expires={soon_d}\n",
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = deliver_gate.main([
+                    "audit-ignores", str(repo), "--days", "14", "--format", "json"
+                ])
+            self.assertEqual(rc, 1)
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(len(rep["expired"]), 1)
+            self.assertEqual(len(rep["expiring_soon"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
