@@ -1415,15 +1415,7 @@ def _scan_js_ts_file(
                 'Array.forEach(async ...) does not await callbacks; use for..of or Promise.all',
             )
         )
-    js_depth = 0
-    js_peak = 0
-    for ch in cleaned:
-        if ch == "{":
-            js_depth += 1
-            if js_depth > js_peak:
-                js_peak = js_depth
-        elif ch == "}":
-            js_depth = max(0, js_depth - 1)
+    js_peak = _max_brace_nesting(cleaned)
     if js_peak > 6:
         findings.append(
             Finding(
@@ -1582,6 +1574,36 @@ def _mask_rust_cfg_test(cleaned: str) -> str:
     return "".join(chars)
 
 
+def _max_brace_nesting(cleaned: str) -> int:
+    depth = 0
+    peak = 0
+    quote: str | None = None
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        ch = cleaned[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+            if depth > peak:
+                peak = depth
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        i += 1
+    return peak
+
+
 def _scan_go_file(
     go_path: Path,
     rel_path: Path,
@@ -1641,6 +1663,21 @@ def _scan_go_file(
                     "unbounded go func() spawned inside loop",
                 )
             )
+    go_peak = _max_brace_nesting(cleaned)
+    if go_peak > 6:
+        findings.append(
+            Finding(
+                "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                "warning",
+                rel_str,
+                1,
+                messages.get(
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "High nesting depth in Go module; simplify control flow",
+                ),
+                f"max brace nesting {go_peak} > 6",
+            )
+        )
     return findings, []
 
 
@@ -1730,6 +1767,21 @@ def _scan_rust_file(
                 cleaned[: m.start()].count("\n") + 1,
                 msg,
                 f".{m.group(1)}() in non-test Rust code can panic in production",
+            )
+        )
+    rs_peak = _max_brace_nesting(cleaned)
+    if rs_peak > 6:
+        findings.append(
+            Finding(
+                "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                "warning",
+                rel_str,
+                1,
+                messages.get(
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "High nesting depth in Rust module; simplify control flow",
+                ),
+                f"max brace nesting {rs_peak} > 6",
             )
         )
     return findings, []

@@ -212,6 +212,78 @@ class TestHandoffGate(unittest.TestCase):
             self.assertEqual(rep_err["status"], "ERROR")
             self.assertEqual(rep_err["findings"][0]["rule_id"], "HANDOFF_READ_ERROR")
 
+    def test_inv_semantic_boundary_and_cross_role_signoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            test_file = base / "test_billing.py"
+            arch.write_text("# Arch\n- CAP-01 -> Billing\n", encoding="utf-8")
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Refund\n"
+                "| INV-ID | Scope | Trigger | Expected | Boundary | Cross-Role Sign-off |\n"
+                "|---|---|---|---|---|---|\n"
+                "| INV-01 | Money | refund > paid_cents or amount <= 0 | "
+                "Reject refund | Negative/over-refund raises ValueError | "
+                "Finance (pending) |\n",
+                encoding="utf-8",
+            )
+            rep_signoff = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_signoff["status"], "FAIL")
+            self.assertIn(
+                "HANDOFF_SIGNOFF_BLOCKED",
+                {f["rule_id"] for f in rep_signoff["findings"]},
+            )
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Refund\n"
+                "| INV-ID | Scope | Trigger | Expected | Boundary | Cross-Role Sign-off |\n"
+                "|---|---|---|---|---|---|\n"
+                "| INV-01 | Money | refund > paid_cents or amount <= 0 | "
+                "Reject refund | Negative/over-refund raises ValueError | "
+                "Product + Finance (approved) |\n",
+                encoding="utf-8",
+            )
+            test_file.write_text("def test_other():\n    assert 2 + 2 == 4\n", encoding="utf-8")
+            rep_untested = handoff_gate.check_handoff(prd, arch, test_paths=[test_file])
+            self.assertIn(
+                "HANDOFF_UNTESTED_INV",
+                {f["rule_id"] for f in rep_untested["findings"]},
+            )
+
+            test_file.write_text(
+                "# INV-01\ndef test_vacuous():\n    assert True\n", encoding="utf-8"
+            )
+            rep_vac = handoff_gate.check_handoff(prd, arch, test_paths=[test_file])
+            self.assertIn(
+                "HANDOFF_INV_NO_ASSERTION",
+                {f["rule_id"] for f in rep_vac["findings"]},
+            )
+
+            test_file.write_text(
+                "# INV-01\ndef test_happy_only():\n    assert refund(100, 40) == 60\n",
+                encoding="utf-8",
+            )
+            rep_shallow = handoff_gate.check_handoff(prd, arch, test_paths=[test_file])
+            self.assertIn(
+                "HANDOFF_INV_MISSING_BOUNDARY",
+                {f["rule_id"] for f in rep_shallow["findings"]},
+            )
+
+            test_file.write_text(
+                "# INV-01\nimport pytest\n"
+                "def test_refund_invariant():\n"
+                "    assert refund(100, 40) == 60\n"
+                "    with pytest.raises(ValueError):\n"
+                "        refund(100, 150)\n"
+                "    with pytest.raises(ValueError):\n"
+                "        refund(100, 0)\n",
+                encoding="utf-8",
+            )
+            rep_ok = handoff_gate.check_handoff(prd, arch, test_paths=[test_file])
+            self.assertEqual(rep_ok["status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

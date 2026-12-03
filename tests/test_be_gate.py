@@ -736,6 +736,44 @@ class TestBeGate(unittest.TestCase):
             self.assertIn("nesting 5 > 4", rep.warnings[0].detail)
             self.assertIn("7 params > 6", rep.warnings[0].detail)
 
+    def test_go_and_rust_deep_nesting_positive_and_negative(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            go_bad = base / "deep.go"
+            go_bad.write_text(
+                "package main\nfunc f(a bool) {\n  if a {\n    for {\n      if a {\n"
+                "        for {\n          if a {\n            if a {\n              _ = 1\n"
+                "            }\n          }\n        }\n      }\n    }\n  }\n}\n",
+                encoding="utf-8",
+            )
+            go_ok = base / "ok.go"
+            go_ok.write_text(
+                'package main\nfunc g() string { return "{{{{{{}}" }\n',
+                encoding="utf-8",
+            )
+            rs_bad = base / "deep.rs"
+            rs_bad.write_text(
+                "fn f(a: bool) {\n  if a {\n    loop {\n      if a {\n"
+                "        loop {\n          if a {\n            if a {\n              let _ = 1;\n"
+                "            }\n          }\n        }\n      }\n    }\n  }\n}\n",
+                encoding="utf-8",
+            )
+            rs_ok = base / "ok.rs"
+            rs_ok.write_text(
+                'fn g() -> &str { "{{{{{{}}" }\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [w.rule_id for w in be_gate.check_path_report(go_bad, lang="en").warnings],
+                ["BE_HIGH_COMPLEXITY_OR_DEEP_NESTING"],
+            )
+            self.assertEqual(be_gate.check_path_report(go_ok, lang="en").warnings, [])
+            self.assertEqual(
+                [w.rule_id for w in be_gate.check_path_report(rs_bad, lang="en").warnings],
+                ["BE_HIGH_COMPLEXITY_OR_DEEP_NESTING"],
+            )
+            self.assertEqual(be_gate.check_path_report(rs_ok, lang="en").warnings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

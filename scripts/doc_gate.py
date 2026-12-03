@@ -744,7 +744,7 @@ def check_repo(
                         "profile=prd requires >=3-column markdown table",
                     )
                 )
-            for marker in ("Non-Goals", "CAP-", "PRD-", "Open Questions"):
+            for marker in ("Non-Goals", "CAP-", "PRD-", "INV-", "Open Questions"):
                 if marker.lower() not in body_text.lower():
                     findings.append(
                         Finding(
@@ -756,8 +756,10 @@ def check_repo(
                             f"profile=prd missing={marker}",
                         )
                     )
-            if not re.search(r"\bCAP-\d{2,}\b", body_text) or not re.search(
-                r"\bPRD-\d{2,}\b", body_text
+            if (
+                not re.search(r"\bCAP-\d{2,}\b", body_text)
+                or not re.search(r"\bPRD-\d{2,}\b", body_text)
+                or not re.search(r"\bINV-\d{2,}\b", body_text)
             ):
                 findings.append(
                     Finding(
@@ -766,7 +768,25 @@ def check_repo(
                         rel_str,
                         1,
                         messages["DOC_PROFILE_MISSING"],
-                        "profile=prd requires numbered CAP-xx and PRD-xx IDs",
+                        "profile=prd requires numbered CAP-xx, PRD-xx, and INV-xx IDs",
+                    )
+                )
+            inv_rows = [
+                ln
+                for _, ln in body_visible
+                if chr(124) in ln and re.search(r"\bINV-\d{2,}\b", ln)
+            ]
+            if inv_rows and not any(
+                len([c for c in ln.split(chr(124)) if c.strip()]) >= 4 for ln in inv_rows
+            ):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=prd requires >=4-column INV-xx table row",
                     )
                 )
             if re.search(r"\|\s*OQ-\d+[^|]*\|[^|]*\|\s*(?:pending|open|tbd)\s*\|", body_text, re.I):
@@ -778,6 +798,21 @@ def check_repo(
                         1,
                         messages["DOC_PROFILE_MISSING"],
                         "profile=prd has unresolved OQ-xx row (pending/open)",
+                    )
+                )
+            if re.search(
+                r"\|\s*(?:SIGNOFF|INV)-\d+[^|]*\|.*\|\s*(?:pending|open|blocked|unapproved|rejected|待签核|未签核)\s*\|",
+                body_text,
+                re.I,
+            ):
+                findings.append(
+                    Finding(
+                        "DOC_PROFILE_MISSING",
+                        "error",
+                        rel_str,
+                        1,
+                        messages["DOC_PROFILE_MISSING"],
+                        "profile=prd has blocked cross-role sign-off row",
                     )
                 )
         elif profile == "adr" and not is_exempt_doc and is_adr_doc:

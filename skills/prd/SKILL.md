@@ -1,12 +1,12 @@
 ---
 name: prd
-description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC policy, product module capability map (CAP-xx), and observable Expected Behavior Matrices (PRD-xx) with a strict Zero-Fabrication gate.
+description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC policy, product module capability map (CAP-xx), observable Expected Behavior Matrices (PRD-xx), and Business Invariants (INV-xx) with a strict Zero-Fabrication gate.
 ---
 
 # Product & PRD Skill (`prd`)
 
 ## Ownership & Precedence
-- **Owns**: Problem statement, release cut, explicit Non-Goals, actor/multi-tenant RBAC policy matrix, Product Module Capability Map (`CAP-xx`, business owner only), Observable Expected Behavior Matrix (`PRD-xx`), and traceable acceptance criteria.
+- **Owns**: Problem statement, release cut, explicit Non-Goals, actor/multi-tenant RBAC policy matrix, Product Module Capability Map (`CAP-xx`, business owner only), Observable Expected Behavior Matrix (`PRD-xx`), Business Invariants / State / Permission / Money Matrix (`INV-xx`), cross-role sign-off, and traceable acceptance criteria.
 - **Does NOT own**: Tech stack ADRs, C4 component topology, database schema or table-level single-writer ownership, or transport retry/circuit-breaker mechanics (hand off to `arch`).
 - **Precedence & Conflicts**: Follows `skills/router/SKILL.md` §5; genuine `prd`/`arch` conflicts log an `OQ-xx` and escalate to the human Owner.
 
@@ -20,7 +20,7 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 |---|---|
 | Ambiguous requirements or unresolved blocking `OQ-xx` (iterative grill loop) | `skills/prd/references/interview-grill.md` |
 | Problem, Non-Goals, `Open Questions` schema, `CAP-xx` map, multi-tenant RBAC & uniqueness | `skills/prd/references/scope-and-modules.md` |
-| `PRD-xx` Expected Behavior Matrix, 4 negative columns, `L3C-PRD-01..05` | `skills/prd/references/behavior-matrix.md` |
+| `PRD-xx` Expected Behavior Matrix, `INV-xx` Invariants & Sign-off Matrix, `L3C-PRD-01..05` | `skills/prd/references/behavior-matrix.md` |
 
 ## Persistence & Verification
 - `prd` is the sole content author for `docs/plans/<slug>-prd.md` (`doc_type: plan`, `status: draft | proposed | active`, `lang`, `source_files: []` for greenfield or baseline paths for brownfield).

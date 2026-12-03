@@ -1068,5 +1068,30 @@ class TestUiGate(unittest.TestCase):
                 ["UI_GIANT_COMPONENT_OR_MIXED_CONCERNS"],
             )
 
+    def test_giant_vue_component_positive_and_clean_negative(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            giant = Path(td) / "Giant.vue"
+            giant.write_text(
+                "<script setup>\nconst items = ref([]);\nawait fetch('/api/items');\n"
+                + ("const n = 1;\n" * 255)
+                + "</script>\n<template><div>ok</div></template>\n",
+                encoding="utf-8",
+            )
+            rep_giant = ui_gate.check_path_report(giant, lang="en")
+            self.assertEqual(rep_giant.status, "PASS")
+            self.assertEqual(
+                [w.rule_id for w in rep_giant.warnings],
+                ["UI_GIANT_COMPONENT_OR_MIXED_CONCERNS"],
+            )
+            clean = Path(td) / "Clean.vue"
+            clean.write_text(
+                "<script setup>\nconst title = ref('ok');\n</script>\n"
+                "<template><div>{{ title }}</div></template>\n",
+                encoding="utf-8",
+            )
+            rep_clean = ui_gate.check_path_report(clean, lang="en")
+            self.assertEqual(rep_clean.status, "PASS")
+            self.assertEqual(list(rep_clean.warnings), [])
+
 if __name__ == "__main__":
     unittest.main()

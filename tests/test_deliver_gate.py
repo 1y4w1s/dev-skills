@@ -17,6 +17,7 @@ import deliver_gate  # noqa: E402
 
 
 class TestDeliverGate(unittest.TestCase):
+    # INV-01: check exits 1 on failure, hook returns deny/block exit 2, READ_ONLY_TOOLS exit 0
     def test_check_and_hook_block_on_gate_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

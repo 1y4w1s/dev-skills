@@ -30,7 +30,13 @@ source_files:
 |---|---|---|---|
 | PRD-01 | 任一底层门禁返回 `FAIL` 或严格模式下返回 `UNKNOWN` | `check` 退出码 `1`，`hook` 返回 `decision: block`（`Stop`）或 `permissionDecision: deny`（`PreToolUse`，退出码 `2`） | 命中 `--exclude` 前缀的负向夹具目录不计入阻断 |
 
-## 4. Open Questions
+## 4. 业务不变量与跨角色签核（`INV-xx`）
+
+| INV-ID | 规则域 | 触发条件 | 期望结果 | 负向边界 | 跨角色签核 |
+|---|---|---|---|---|---|
+| INV-01 | 门禁阻断与只读豁免 | `deliver_gate` 任一门禁失败或 `PreToolUse` 非只读工具违规 | `check` 退出码 `1`，`hook` 返回 `permissionDecision: deny` 或 `decision: block` 且退出码 `2` | `READ_ONLY_TOOLS` 或 `stop_hook_active=true` 必须放行（退出码 `0`），不得误阻断 | Product + Eng (approved) |
+
+## 5. Open Questions
 
 | ID | 问题 | Status | 结论 |
 |---|---|---|---|

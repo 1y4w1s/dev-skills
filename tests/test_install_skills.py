@@ -116,5 +116,32 @@ class TestInstallSkills(unittest.TestCase):
             self.assertEqual(rep["status"], "WARN")
             self.assertTrue(any("orphan" in w for w in rep["warnings"]))
 
+    def test_doctor_detects_stale_cli_flag_duplicate_rule_and_token_ranking(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts").mkdir()
+            (root / "scripts" / "tool.py").write_text(
+                "import argparse\np = argparse.ArgumentParser()\np.add_argument('--ok')\n",
+                encoding="utf-8",
+            )
+            for name, extra in (
+                ("a", "Run `python scripts/tool.py --bogus`.\n"),
+                ("b", "Simple skill.\n"),
+            ):
+                sdir = root / "skills" / name
+                sdir.mkdir(parents=True)
+                (sdir / "SKILL.md").write_text(
+                    f"---\nname: {name}\ndescription: {name} skill\n---\n"
+                    "- Shared long rule across multiple skills that should trigger "
+                    "duplicate warning.\n"
+                    f"{extra}",
+                    encoding="utf-8",
+                )
+            rep = install_skills.run_doctor(root)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertTrue(any("--bogus" in e for e in rep["errors"]))
+            self.assertTrue(any("duplicate rule" in w for w in rep["warnings"]))
+            self.assertEqual([r["skill"] for r in rep["token_ranking"]], ["a", "b"])
+
 if __name__ == "__main__":
     unittest.main()

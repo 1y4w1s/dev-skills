@@ -76,7 +76,7 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 python scripts/native_lint.py check .
 ```
 
-### 3. Validate Evals & Tests (34 held-out tasks)
+### 3. Validate Evals & Tests (35 held-out tasks)
 
 ```bash
 python evals/run_eval.py validate

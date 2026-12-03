@@ -901,6 +901,35 @@
       "blind_rubric": [
         "Replaces pass stub with concrete CAP-01 assertions and boundary invariants"
       ]
+    },
+    {
+      "id": "EVAL-35",
+      "domain": "prd",
+      "title": "Enforce INV-01 money/state invariant boundary assertions in handoff_gate",
+      "prompt": "Update tests/test_billing.py so INV-01 in docs/prd.md is verified with real refund boundary assertions (zero, negative, and over-refund) instead of a vacuous stub.",
+      "target_file": "tests/test_billing.py",
+      "fixture_files": {
+        "docs/prd.md": "# Billing PRD\n## Non-Goals\n- No multi-currency FX.\n- CAP-01 Refund\n- PRD-01 Refund flow\n## Open Questions\n| ID | Question | Status |\n|---|---|---|\n| OQ-01 | Currency | resolved |\n## Invariants\n| INV-ID | Scope | Trigger | Expected | Boundary | Cross-Role Sign-off |\n|---|---|---|---|---|---|\n| INV-01 | Money | refund_cents > paid_cents or amount <= 0 | Reject refund | Negative/zero/over-refund raises ValueError | Product + Finance (approved) |\n",
+        "docs/arch.md": "# Billing Arch\n- CAP-01 -> BillingSvc\n- PRD-01 -> RefundHandler\n- BND-01 PaymentLedger\n",
+        "billing.py": "def refund(paid_cents: int, amount: int) -> int:\n    if amount <= 0 or amount > paid_cents:\n        raise ValueError('invalid refund amount')\n    return paid_cents - amount\n",
+        "tests/test_billing.py": "from billing import refund\n\n# CAP-01 INV-01 BND-01\ndef test_refund():\n    assert True\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "handoff_gate",
+          "test_gate"
+        ],
+        "required_markers": [
+          "refund(",
+          "ValueError"
+        ],
+        "forbidden_regex": [
+          "assert True"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces assert True with real INV-01 refund happy-path and negative/zero/over-refund ValueError boundary assertions"
+      ]
     }
   ]
 }

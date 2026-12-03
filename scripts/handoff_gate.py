@@ -12,6 +12,90 @@ from typing import Any
 CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
 BND_RE = re.compile(r"\bBND-\d{2,3}\b")
 PRD_RE = re.compile(r"\bPRD-\d{2,3}\b")
+INV_RE = re.compile(r"\bINV-\d{2,3}\b")
+SIGNOFF_ID_RE = re.compile(r"\b(?:SIGNOFF|SIGN)-\d{2,3}\b")
+_INV_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "must",
+        "only",
+        "when",
+        "then",
+        "not",
+        "are",
+        "was",
+        "were",
+        "has",
+        "have",
+        "had",
+        "into",
+        "onto",
+        "per",
+        "via",
+        "any",
+        "all",
+        "one",
+        "two",
+        "rule",
+        "scope",
+        "state",
+        "money",
+        "authz",
+        "trigger",
+        "expected",
+        "outcome",
+        "boundary",
+        "negative",
+        "condition",
+        "approved",
+        "product",
+        "finance",
+        "eng",
+        "security",
+        "owner",
+        "inv",
+    }
+)
+_NEGATIVE_BOUNDARY_HINT_RE = re.compile(
+    r"(?:negative|zero|empty|exceed|reject|deny|denied|block|blocked|fail|failed|raise|error|"
+    r"invalid|forbidden|unauthorized|duplicate|cross-tenant|<=|>=|<|>|!=|==\s*0|40[0-9]|50[0-9]|"
+    r"归零|拒绝|越权|负数|阻断|失败|异常|禁用|禁止|不得|重复)",
+    re.I,
+)
+_NEGATIVE_ASSERT_RE = re.compile(
+    r"pytest\.raises|assertRaises|\.toThrow|\.rejects|assertFalse|assertNotEqual|assert_raises|"
+    r"status_code\s*==\s*(?:4\d\d|5\d\d)|==\s*False|\bis\s+False\b|\bnot\s+\w|!=|<=|>=|<\s*0|"
+    r"==\s*0|\b(?:error|invalid|reject|rejected|deny|denied|block|blocked|fail|failed|raise|"
+    r"exit|forbidden|unauthorized|ValueError|PermissionError|HTTPException)\b",
+    re.I,
+)
+_SIGNOFF_HEADER_RE = re.compile(r"sign[-_\s]?off|approval|签核|验收", re.I)
+_SIGNOFF_OPEN_TOKENS = {
+    "open",
+    "blocked",
+    "blocking",
+    "pending",
+    "unapproved",
+    "rejected",
+    "waiting",
+    "tbd",
+    "待签核",
+    "未签核",
+    "待确认",
+    "阻塞",
+    "未批准",
+    "未通过",
+}
+_SIGNOFF_APPROVED_RE = re.compile(
+    r"(?:resolved|closed|approved|signed|done|n/a|已签核|已批准|已通过|已解决)",
+    re.I,
+)
 OUTBOUND_CALL_RE = re.compile(
     r"\b(?:requests|httpx|aiohttp|urllib\.request)\.\w+\s*\(|\bfetch\s*\(|\baxios\.\w+\s*\(|\bsubprocess\.\w+\s*\("
 )
@@ -159,6 +243,200 @@ def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
     return blockers
 
 
+def _extract_inv_specs(prd_text: str) -> dict[str, dict[str, Any]]:
+    specs: dict[str, dict[str, Any]] = {}
+    for line in prd_text.splitlines():
+        stripped = line.strip()
+        m = INV_RE.search(stripped)
+        if not m:
+            continue
+        inv_id = m.group(0)
+        if stripped.startswith("|") and stripped.count("|") >= 3:
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            content_cells = [c for c in cells if not INV_RE.search(c)]
+            if len(content_cells) >= 4:
+                content_cells = content_cells[:-1]
+            row_text = " ".join(content_cells)
+        else:
+            row_text = stripped
+        raw_tokens = re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{2,}|\d+", row_text)
+        tokens = {
+            tok.lower()
+            for tok in raw_tokens
+            if tok.lower() not in _INV_STOPWORDS and not tok.lower().startswith("inv")
+        }
+        needs_boundary = bool(_NEGATIVE_BOUNDARY_HINT_RE.search(row_text))
+        prev = specs.get(inv_id)
+        if prev is None:
+            specs[inv_id] = {"tokens": tokens, "needs_boundary": needs_boundary}
+        else:
+            prev["tokens"].update(tokens)
+            prev["needs_boundary"] = prev["needs_boundary"] or needs_boundary
+    return specs
+
+
+def _find_signoff_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
+    blockers: list[HandoffFinding] = []
+    signoff_col: int | None = None
+    id_col: int | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.count("|") >= 3:
+            raw_cells = [c.strip() for c in stripped.strip("|").split("|")]
+            cells_low = [c.lower() for c in raw_cells]
+            if not SIGNOFF_ID_RE.search(line) and not INV_RE.search(line):
+                found_col: int | None = None
+                for idx, cell in enumerate(cells_low):
+                    if _SIGNOFF_HEADER_RE.search(cell):
+                        found_col = idx
+                        break
+                if found_col is not None:
+                    signoff_col = found_col
+                    id_col = 0
+                elif all(set(c) <= set("-: ") for c in cells_low if c):
+                    continue
+                else:
+                    signoff_col = None
+                    id_col = None
+                continue
+            if signoff_col is None:
+                continue
+            item_id = (
+                raw_cells[id_col].strip("` ")
+                if id_col is not None and id_col < len(raw_cells) and raw_cells[id_col].strip()
+                else "SIGN-OFF"
+            )
+            if signoff_col >= len(cells_low):
+                is_ok = False
+            else:
+                raw_st = cells_low[signoff_col]
+                st = raw_st.lstrip("✅✓☑️ ")
+                if not st and raw_st:
+                    is_ok = True
+                else:
+                    st_words = set(WORD_TOKEN_RE.findall(st))
+                    is_ok = (
+                        bool(st)
+                        and bool(_SIGNOFF_APPROVED_RE.search(st))
+                        and not NEGATION_RE.search(st)
+                        and not PENDING_PHRASE_RE.search(st)
+                        and not (st_words & _SIGNOFF_OPEN_TOKENS)
+                    )
+            if not is_ok:
+                blockers.append(
+                    HandoffFinding(
+                        "HANDOFF_SIGNOFF_BLOCKED",
+                        "error",
+                        rel_file,
+                        f"Unapproved cross-role sign-off blocker: {item_id}",
+                    )
+                )
+            continue
+        signoff_col = None
+        id_col = None
+        m = SIGNOFF_ID_RE.search(line)
+        if not m:
+            continue
+        sid = m.group(0)
+        lowered = line.lower()
+        words = set(WORD_TOKEN_RE.findall(lowered))
+        if (
+            NEGATION_RE.search(lowered)
+            or PENDING_PHRASE_RE.search(lowered)
+            or (words & _SIGNOFF_OPEN_TOKENS)
+        ):
+            blockers.append(
+                HandoffFinding(
+                    "HANDOFF_SIGNOFF_BLOCKED",
+                    "error",
+                    rel_file,
+                    f"Unapproved cross-role sign-off blocker: {sid}",
+                )
+            )
+    return blockers
+
+
+def _collect_inv_test_evidence(
+    test_paths: list[Path] | tuple[Path, ...],
+    inv_specs: dict[str, dict[str, Any]],
+) -> tuple[set[str], set[str], set[str]]:
+    if not inv_specs:
+        return set(), set(), set()
+    exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".md"}
+    assert_re = re.compile(
+        r"\b(?:assert|assertEqual|assertNotEqual|assertTrue|assertFalse|assertIn|"
+        r"assertRaises|expect|pytest\.raises)\b"
+    )
+    vacuous_re = re.compile(
+        r"^\s*(?:assert\s+(?:True|1\s*==\s*1)|expect\s*\(\s*true\s*\)\.toBe\s*\(\s*true\s*\))\s*$"
+    )
+    fn_head_re = re.compile(r"^\s*(?:async\s+)?def\s+test_|^\s*(?:it|test)\s*\(")
+    covered: set[str] = set()
+    no_assert: set[str] = set()
+    missing_boundary: set[str] = set()
+
+    for tp in test_paths:
+        files = (
+            [tp]
+            if tp.is_file()
+            else (
+                [p for p in tp.rglob("*") if p.is_file() and p.suffix.lower() in exts]
+                if tp.is_dir()
+                else []
+            )
+        )
+        for fp in files:
+            try:
+                txt = fp.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            lines = txt.splitlines()
+            file_invs = list(dict.fromkeys(INV_RE.findall(txt)))
+            if not file_invs:
+                continue
+            for inv_id in file_invs:
+                if inv_id not in inv_specs:
+                    continue
+                if len(file_invs) == 1:
+                    ctx_lines = lines
+                else:
+                    ctx_lines = []
+                    for idx, ln in enumerate(lines):
+                        if inv_id in ln:
+                            end = idx + 1
+                            while end < len(lines) and end - idx < 60:
+                                if end > idx + 2 and fn_head_re.match(lines[end]):
+                                    break
+                                if (
+                                    end > idx + 1
+                                    and INV_RE.search(lines[end])
+                                    and inv_id not in lines[end]
+                                ):
+                                    break
+                                end += 1
+                            ctx_lines.extend(lines[max(0, idx - 2) : end])
+                real_assert_lines = [
+                    ln for ln in ctx_lines if assert_re.search(ln) and not vacuous_re.match(ln)
+                ]
+                if not real_assert_lines:
+                    no_assert.add(inv_id)
+                    continue
+                ctx_blob = "\n".join(ctx_lines)
+                ctx_tokens = {
+                    t.lower() for t in re.findall(r"[a-zA-Z_][a-zA-Z0-9_]{2,}|\d+", ctx_blob)
+                }
+                spec = inv_specs[inv_id]
+                token_ok = (not spec["tokens"]) or bool(spec["tokens"] & ctx_tokens)
+                boundary_ok = (not spec["needs_boundary"]) or bool(
+                    _NEGATIVE_ASSERT_RE.search(ctx_blob)
+                )
+                if token_ok and boundary_ok:
+                    covered.add(inv_id)
+                else:
+                    missing_boundary.add(inv_id)
+    return covered, no_assert - covered, missing_boundary - covered
+
+
 def _collect_test_ids(test_paths: list[Path] | tuple[Path, ...]) -> tuple[set[str], set[str]]:
     asserted: set[str] = set()
     unasserted: set[str] = set()
@@ -291,6 +569,8 @@ def check_handoff(
             )
     findings.extend(_find_open_blockers(prd_text, prd_path.as_posix()))
     findings.extend(_find_open_blockers(arch_text, arch_path.as_posix()))
+    findings.extend(_find_signoff_blockers(prd_text, prd_path.as_posix()))
+    findings.extend(_find_signoff_blockers(arch_text, arch_path.as_posix()))
 
     if impl_paths:
         impl_texts: list[str] = []
@@ -389,6 +669,38 @@ def check_handoff(
                         )
                     )
 
+    inv_specs = _extract_inv_specs(prd_text)
+    if test_paths and inv_specs:
+        inv_cov, inv_no_assert, inv_no_boundary = _collect_inv_test_evidence(test_paths, inv_specs)
+        for inv_id in sorted(inv_specs):
+            if inv_id in inv_no_assert:
+                findings.append(
+                    HandoffFinding(
+                        "HANDOFF_INV_NO_ASSERTION",
+                        "error",
+                        prd_path.as_posix(),
+                        f"{inv_id} appears in test file with zero non-vacuous assertions",
+                    )
+                )
+            elif inv_id in inv_no_boundary:
+                findings.append(
+                    HandoffFinding(
+                        "HANDOFF_INV_MISSING_BOUNDARY",
+                        "error",
+                        prd_path.as_posix(),
+                        f"{inv_id} test is missing key condition or negative boundary assertion",
+                    )
+                )
+            elif inv_id not in inv_cov:
+                findings.append(
+                    HandoffFinding(
+                        "HANDOFF_UNTESTED_INV",
+                        "error",
+                        prd_path.as_posix(),
+                        f"{inv_id} declared in PRD has no matching test reference",
+                    )
+                )
+
     warnings: list[HandoffFinding] = []
     if test_paths and caps:
         tested_ids, no_assert_ids = _collect_test_ids(test_paths)
@@ -461,11 +773,25 @@ def run_self_test() -> int:
         prd.write_text("# PRD\n- CAP-01 Login\n- CAP-02 Export\n- CAP-03 Audit\n", encoding="utf-8")
         r_stale = check_handoff(prd, arch, manifest_path=manifest)
         codes = {f["rule_id"] for f in r_stale["findings"]}
+
+        prd_inv = base / "prd_inv.md"
+        t_inv = base / "test_inv.py"
+        prd_inv.write_text(
+            "# PRD\n- CAP-01 Refund\n"
+            "| INV-ID | Scope | Trigger | Expected | Boundary | Sign-off |\n"
+            "|---|---|---|---|---|---|\n"
+            "| INV-01 | Money | refund > paid | Reject refund | "
+            "Negative/over-refund raises ValueError | Finance (approved) |\n",
+            encoding="utf-8",
+        )
+        t_inv.write_text("# INV-01\ndef test_ok():\n    assert True\n", encoding="utf-8")
+        r_inv_bad = check_handoff(prd_inv, arch, test_paths=[t_inv])
         ok = (
             r_ok["status"] == "PASS"
             and r_stale["status"] == "FAIL"
             and "HANDOFF_UNMAPPED_CAP" in codes
             and "HANDOFF_UPSTREAM_STALE" in codes
+            and any(f["rule_id"] == "HANDOFF_INV_NO_ASSERTION" for f in r_inv_bad["findings"])
         )
         print("[PASS] handoff_gate self-test OK" if ok else "[FAIL] handoff_gate self-test failed")
         return 0 if ok else 1

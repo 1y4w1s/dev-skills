@@ -76,7 +76,7 @@ python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format js
 python scripts/native_lint.py check .
 ```
 
-### 3. 运行评测校验与单测（34 条独立盲测任务）
+### 3. 运行评测校验与单测（35 条独立盲测任务）
 
 ```bash
 python evals/run_eval.py validate

@@ -1664,6 +1664,26 @@ def _check_vue_file(
         )
         findings.extend(f_css)
         unknowns.extend(u_css)
+    if (
+        len(text.splitlines()) > 250
+        and re.search(r"<script\b", text, re.I)
+        and re.search(r"<template\b", text, re.I)
+        and any(tok in text for tok in ("fetch(", "axios.", "useFetch(", "$fetch("))
+        and any(tok in text for tok in ("ref(", "reactive(", "onMounted(", "watch(", "data()"))
+    ):
+        findings.append(
+            UiFinding(
+                "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+                "warning",
+                rel_file,
+                1,
+                messages.get(
+                    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+                    "Component >250 lines mixes fetch, state hooks, and JSX",
+                ),
+                f"{len(text.splitlines())} lines mixing fetch, state, and Vue template",
+            )
+        )
     return findings, unknowns
 
 

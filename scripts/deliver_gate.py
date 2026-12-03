@@ -162,6 +162,12 @@ def _collect_git_diff_hunks(
         "backups",
         "benchmark_results",
         "uploads",
+        "research",
+        "experiments",
+        "runtime-deps",
+        "site-packages",
+        "source-snapshot",
+        "checkpoints",
         "__pycache__",
         ".pytest_cache",
         "node_modules",
@@ -419,7 +425,11 @@ def run_deliver_gate(
         return scanned, _keep(collected), had_error
 
     if (root / "docs").is_dir() and (
-        not diff_active or any(r.endswith(".md") for r in changed_rel_files)
+        not diff_active
+        or any(
+            (r == "docs" or r.startswith("docs/")) and r.endswith(".md")
+            for r in changed_rel_files
+        )
     ):
         checked.append("doc_gate")
         doc_findings = _keep(
@@ -701,26 +711,44 @@ def run_deliver_gate(
         for r in changed_rel_files
     ):
         checked.append("contract_gate")
-        contract_rep = contract_gate.check_path_report(
-            root,
-            lang=lang,
-            exclude_paths=exclude_paths,
-            baseline_path=baseline_path,
-            no_suppress=no_suppress,
-        )
-        total_scanned += contract_rep.scanned_files
-        contract_findings = _keep(contract_rep.findings)
-        all_findings.extend(_finding_to_dict("contract_gate", f, root) for f in contract_findings)
-        if contract_rep.status == "ERROR":
-            failures.append("contract_gate: ERROR")
-        elif contract_rep.scanned_files > 0 and (
-            contract_findings or (not diff_active and strict_unknown and contract_rep.unknowns)
-        ):
-            failures.append(
-                f"contract_gate: {len(contract_findings)} finding(s), "
-                f"{0 if diff_active else len(contract_rep.unknowns)} unknown(s)"
-                f"{_fmt_sample(contract_findings)}"
+        if diff_active:
+            c_scanned, contract_findings, c_err = _scan_diff_gate(
+                contract_gate,
+                exts={".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"},
             )
+            total_scanned += c_scanned
+            all_findings.extend(
+                _finding_to_dict("contract_gate", f, root) for f in contract_findings
+            )
+            if c_err:
+                failures.append("contract_gate: ERROR")
+            elif contract_findings:
+                failures.append(
+                    f"contract_gate: {len(contract_findings)} finding(s), 0 unknown(s)"
+                    f"{_fmt_sample(contract_findings)}"
+                )
+        else:
+            contract_rep = contract_gate.check_path_report(
+                root,
+                lang=lang,
+                exclude_paths=exclude_paths,
+                baseline_path=baseline_path,
+                no_suppress=no_suppress,
+            )
+            total_scanned += contract_rep.scanned_files
+            contract_findings = _keep(contract_rep.findings)
+            all_findings.extend(
+                _finding_to_dict("contract_gate", f, root) for f in contract_findings
+            )
+            if contract_rep.status == "ERROR":
+                failures.append("contract_gate: ERROR")
+            elif contract_rep.scanned_files > 0 and (
+                contract_findings or (strict_unknown and contract_rep.unknowns)
+            ):
+                failures.append(
+                    f"contract_gate: {len(contract_findings)} finding(s), "
+                    f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_findings)}"
+                )
 
     if prd is None and arch is None:
         auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
@@ -736,8 +764,20 @@ def run_deliver_gate(
         failures.append("handoff_gate: --prd and --arch must both be provided")
     elif prd is not None and arch is not None:
         checked.append("handoff_gate")
-        t_paths = [root / "tests"] if (root / "tests").is_dir() else ()
+        t_paths = [d for d in (root / "tests", root / "test") if d.is_dir()]
         hf = handoff_gate.check_handoff(prd, arch, impl or [], manifest, test_paths=t_paths)
+        for h_item in hf.get("findings", []):
+            all_findings.append(
+                {
+                    "gate": "handoff_gate",
+                    "rule_id": str(h_item.get("rule_id", "HANDOFF_GATE")),
+                    "severity": str(h_item.get("severity", "error")).upper(),
+                    "file": _norm_rel_file(str(h_item.get("file", "")), root),
+                    "line": 1,
+                    "message": str(h_item.get("detail", "")),
+                    "detail": str(h_item.get("detail", "")),
+                }
+            )
         if not hf.get("passed"):
             failures.append(
                 f"handoff_gate: {hf.get('status')} ({len(hf.get('findings', []))} finding(s))"

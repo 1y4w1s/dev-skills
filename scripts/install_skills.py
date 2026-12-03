@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import re
@@ -168,6 +169,65 @@ _DOCTOR_STOPWORDS = {
 }
 
 
+def _collect_script_cli_flags(source_root: Path) -> dict[str, set[str]]:
+    flag_map: dict[str, set[str]] = {}
+    for folder in ("scripts", "evals"):
+        d = source_root / folder
+        if not d.is_dir():
+            continue
+        for py in sorted(d.glob("*.py")):
+            rel = f"{folder}/{py.name}"
+            flags: set[str] = {"--help", "--version"}
+            try:
+                tree = ast.parse(py.read_text(encoding="utf-8-sig"))
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "add_argument"
+                    ):
+                        for arg in node.args:
+                            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                                if arg.value.startswith("--"):
+                                    flags.add(arg.value)
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                pass
+            flag_map[rel] = flags
+            flag_map[py.name] = flags
+    return flag_map
+
+
+def _scan_skill_cli_flags(
+    txt: str, rel_file: str, flag_map: dict[str, set[str]], errors: list[str]
+) -> None:
+    if not flag_map:
+        return
+    inv_re = re.compile(r"\b((?:scripts|evals)/[A-Za-z0-9_]+\.py)\b([^\n;|&`]*)")
+    for line_no, line in enumerate(txt.splitlines(), start=1):
+        for m in inv_re.finditer(line):
+            script_ref = m.group(1)
+            rest = m.group(2).split("#", 1)[0]
+            if script_ref not in flag_map:
+                errors.append(f"{rel_file}:{line_no}: missing script reference {script_ref}")
+                continue
+            valid = flag_map[script_ref]
+            for fl in re.findall(r"(?<![A-Za-z0-9_-])(--[a-z0-9][a-z0-9-]*)", rest):
+                if fl not in valid:
+                    errors.append(
+                        f"{rel_file}:{line_no}: stale/unknown CLI flag {fl} for {script_ref}"
+                    )
+
+
+def _norm_rule_bullet(line: str) -> str:
+    s = line.strip()
+    if not (s.startswith("- ") or s.startswith("* ")):
+        return ""
+    s = s[2:].strip()
+    s = re.sub(r"[`*_]", "", s)
+    s = re.sub(r"\s+", " ", s).lower()
+    return s
+
+
 def run_doctor(source_root: Path) -> dict[str, Any]:
     skills_dir = source_root / "skills"
     if not skills_dir.is_dir():
@@ -176,19 +236,24 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     desc_tokens: dict[str, set[str]] = {}
+    rule_owners: dict[str, list[tuple[str, str]]] = {}
+    footprint: list[dict[str, Any]] = []
+    flag_map = _collect_script_cli_flags(source_root)
     skill_files = sorted(skills_dir.glob("*/SKILL.md"))
     refs_checked = 0
 
     for sm in skill_files:
+        skill_name = sm.parent.name
         rel = sm.relative_to(source_root).as_posix()
         txt = sm.read_text(encoding="utf-8")
         lines = txt.splitlines()
+        skill_chars = len(txt)
         if len(lines) > 80:
             errors.append(f"{rel}: {len(lines)} lines > 80")
-        if len(txt) > 4500:
-            errors.append(f"{rel}: {len(txt)} chars > 4500")
+        if skill_chars > 4500:
+            errors.append(f"{rel}: {skill_chars} chars > 4500")
         m_name = re.search(r"^name:\s*(.+)$", txt, re.MULTILINE)
-        if not m_name or m_name.group(1).strip() != sm.parent.name:
+        if not m_name or m_name.group(1).strip() != skill_name:
             errors.append(f"{rel}: name frontmatter mismatch")
         m_desc = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
         if m_desc:
@@ -197,14 +262,22 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
                 for t in re.findall(r"[a-z0-9_+-]+", m_desc.group(1).lower())
                 if len(t) > 1 and t not in _DOCTOR_STOPWORDS
             }
-            desc_tokens[sm.parent.name] = toks
+            desc_tokens[skill_name] = toks
+        _scan_skill_cli_flags(txt, rel, flag_map, errors)
+        if skill_name != "router":
+            for ln in lines:
+                norm_b = _norm_rule_bullet(ln)
+                if len(norm_b) >= 48:
+                    rule_owners.setdefault(norm_b, []).append((skill_name, rel))
 
+        refs_chars = 0
         refs_dir = sm.parent / "references"
         if refs_dir.is_dir():
             for ref in sorted(refs_dir.glob("*.md")):
                 refs_checked += 1
                 r_rel = ref.relative_to(source_root).as_posix()
                 r_txt = ref.read_text(encoding="utf-8")
+                refs_chars += len(r_txt)
                 r_lines = r_txt.splitlines()
                 if len(r_lines) > 150:
                     errors.append(f"{r_rel}: {len(r_lines)} lines > 150")
@@ -214,6 +287,33 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
                     errors.append(f"{r_rel}: missing Load when header")
                 if ref.name not in txt:
                     warnings.append(f"{r_rel}: orphan reference not linked from {rel}")
+                _scan_skill_cli_flags(r_txt, r_rel, flag_map, errors)
+                if skill_name != "router":
+                    for r_ln in r_lines:
+                        norm_b = _norm_rule_bullet(r_ln)
+                        if len(norm_b) >= 48:
+                            rule_owners.setdefault(norm_b, []).append((skill_name, r_rel))
+
+        if skill_chars > 3800:
+            warnings.append(
+                f"{rel}: high context footprint {skill_chars} chars (~{skill_chars // 4} tok)"
+            )
+        footprint.append(
+            {
+                "skill": skill_name,
+                "skill_chars": skill_chars,
+                "skill_est_tokens": max(1, skill_chars // 4),
+                "refs_chars": refs_chars,
+                "total_est_tokens": max(1, (skill_chars + refs_chars) // 4),
+            }
+        )
+
+    for norm_b, owners in sorted(rule_owners.items()):
+        distinct_skills = sorted({sk for sk, _ in owners})
+        if len(distinct_skills) >= 2:
+            warnings.append(
+                f"duplicate rule across {', '.join(distinct_skills)}: {norm_b[:64]}"
+            )
 
     names = sorted(desc_tokens)
     for i in range(len(names)):
@@ -225,6 +325,7 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
             if jacc >= 0.5:
                 warnings.append(f"skills/{a} <-> skills/{b}: description overlap {jacc:.2f}")
 
+    footprint.sort(key=lambda r: (-r["skill_chars"], -r["refs_chars"], r["skill"]))
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     return {
         "status": status,
@@ -233,6 +334,7 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
         "refs_checked": refs_checked,
         "errors": errors,
         "warnings": warnings,
+        "token_ranking": footprint,
     }
 
 
@@ -263,6 +365,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         for item in (*doc["errors"], *doc["warnings"]):
             print(f"  - {item}")
+        top = doc.get("token_ranking", [])[:5]
+        if top:
+            summary = ", ".join(
+                f"{r['skill']}={r['skill_chars']}c(~{r['skill_est_tokens']}t)" for r in top
+            )
+            print(f"  top context footprint: {summary}")
         return 0 if doc["passed"] else 1
     if args.write_claude_hooks is not None:
         out = write_claude_hooks(args.write_claude_hooks)

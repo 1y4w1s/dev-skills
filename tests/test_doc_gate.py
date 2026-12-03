@@ -663,6 +663,7 @@ class TestDocGate(unittest.TestCase):
             prd_f = doc_gate.check_repo(base, lang="en", profile="prd")
             self.assertTrue(any("OQ-xx" in f.detail for f in prd_f))
             self.assertTrue(any("CAP-xx" in f.detail for f in prd_f))
+            self.assertTrue(any("INV-" in f.detail for f in prd_f))
             ux_f = doc_gate.check_repo(base, lang="en", profile="ux")
             self.assertEqual(ux_f, [])
 

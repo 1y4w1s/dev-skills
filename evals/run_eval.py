@@ -427,10 +427,16 @@ def grade_arm(
             if findings:
                 reasons.append(f"doc_gate({profile})=FAIL ({len(findings)} findings)")
         elif gate_name == "handoff_gate":
+            t_paths = (
+                [arm_dir / "tests"]
+                if (arm_dir / "tests").is_dir()
+                else ([target] if "test_" in target.name else [])
+            )
             rep_h = handoff_gate.check_handoff(
                 arm_dir / "docs" / "prd.md",
                 arm_dir / "docs" / "arch.md",
                 [target],
+                test_paths=t_paths,
             )
             if not rep_h["passed"]:
                 reasons.append(
