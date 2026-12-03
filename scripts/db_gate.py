@@ -197,7 +197,13 @@ def _scan_sql_file(
     cleaned = _strip_sql_comments_keep_lines(raw)
     stmts = _split_sql_statements(cleaned)
     findings: list[Finding] = []
-    is_sqlite = any(re.match(r"^PRAGMA\b", st, re.I) for _, st in stmts)
+    rel_low = f"/{rel_str.lower()}"
+    is_sqlite = "/sqlite/" in rel_low or any(
+        re.match(r"^PRAGMA\b", st, re.I) for _, st in stmts
+    )
+    is_mysql = "/mysql/" in rel_low or any(
+        re.search(r"\b(?:ENGINE\s*=|AUTO_INCREMENT)\b", st, re.I) for _, st in stmts
+    )
     has_lock_timeout = False
     created_tables: set[str] = set()
 
@@ -295,7 +301,7 @@ def _scan_sql_file(
                 )
 
         if re.match(r"^ALTER\s+TABLE\b", low, re.I):
-            if not has_lock_timeout and not is_sqlite:
+            if not has_lock_timeout and not is_sqlite and not is_mysql:
                 findings.append(
                     Finding(
                         "DB_DDL_MISSING_LOCK_TIMEOUT",
@@ -349,7 +355,7 @@ def _scan_sql_file(
             low,
             re.I,
         )
-        if m_idx and not is_sqlite:
+        if m_idx and not is_sqlite and not is_mysql:
             tbl = _norm_table_name(m_idx.group(1))
             if tbl not in created_tables:
                 findings.append(

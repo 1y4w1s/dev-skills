@@ -116,6 +116,21 @@ class TestDbGate(unittest.TestCase):
             conftest.write_text("Base.metadata.drop_all(engine)\n", encoding="utf-8")
             self.assertEqual(db_gate.check_path_report(conftest, lang="en").status, "PASS")
 
+    def test_mysql_and_sqlite_create_index_without_concurrently_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mysql_dir = base / "migration" / "mysql"
+            sqlite_dir = base / "migration" / "sqlite"
+            mysql_dir.mkdir(parents=True)
+            sqlite_dir.mkdir(parents=True)
+            (mysql_dir / "01_idx.sql").write_text(
+                "CREATE INDEX idx_memo_creator ON memo (creator_id);\n", encoding="utf-8"
+            )
+            (sqlite_dir / "01_idx.sql").write_text(
+                "CREATE INDEX idx_memo_creator ON memo (creator_id);\n", encoding="utf-8"
+            )
+            self.assertEqual(db_gate.check_path_report(base, lang="en").status, "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()
