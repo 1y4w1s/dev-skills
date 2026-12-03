@@ -14,9 +14,9 @@
 - [5 域全局深度审计复盘（v2 `603866f`）](research/audit-global-5domains.md) — 安全、前端/UX、后端/底座、路由/文档与评测/CI 全量 P0/P1 缺陷与代差清单。
 
 ## 规划与架构决策
-- [v0.6 外部优先接入闭环计划](plans/v0.6-external-adoption.md) — `--diff-base` 增量行级门禁、SARIF 2.1.0 + `action.yml` 与 `uvx` CLI 入口。
-- [v0.5 跨层契约与生命周期防漏计划](plans/v0.5-contract-and-lifecycle.md) — `contract_gate.py`、Diff 绑定 `Stop` 单测、非空迁移回放、Go/Rust 门禁与 `/compact` 恢复。
-- [v0.4 生产环境与 Harness 痛点防护强化计划](plans/v0.4-production-hardening.md) — Bash 破坏性命令拦截、Slopsquatting 校验、隐形后门审计、Doom-Loop 熔断与生产门禁。
-- [v0.3 超一线强化路线图与待办清单](plans/v0.3-tier1-roadmap.md) — Hook 状态机、规则消融减法、多语言深度与 Skill 安全审计待办。
+- [v0.6 外部优先接入闭环计划](plans/done/v0.6-external-adoption.md) — `--diff-base` 增量行级门禁、SARIF 2.1.0 + `action.yml` 与 `uvx` CLI 入口。
+- [v0.5 跨层契约与生命周期防漏计划](plans/done/v0.5-contract-and-lifecycle.md) — `contract_gate.py`、Diff 绑定 `Stop` 单测、非空迁移回放、Go/Rust 门禁与 `/compact` 恢复。
+- [v0.4 生产环境与 Harness 痛点防护强化计划](plans/done/v0.4-production-hardening.md) — Bash 破坏性命令拦截、Slopsquatting 校验、隐形后门审计、Doom-Loop 熔断与生产门禁。
+- [v0.3 超一线强化路线图与待办清单](plans/done/v0.3-tier1-roadmap.md) — Hook 状态机、规则消融减法、多语言深度与 Skill 安全审计待办。
 - [v1 统一交付卡口 PRD](plans/v1-deliver-gate-prd.md) — `deliver_gate.py` 的 CAP-01/02 能力与 Hook 契约。
 - [ADR-001：零第三方依赖标准库门禁](decisions/001-zero-dep-gates.md) — 核心门禁采用零依赖 Python 标准库实现的技术决策。

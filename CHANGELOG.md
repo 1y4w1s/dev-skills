@@ -5,16 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-03
 
 ### Added
+- **Cross-domain business correctness contract**: Added `INV-xx` Business Invariants, State, Permission & Money Matrix + Cross-Role Sign-off to `skills/prd/` and `scripts/doc_gate.py --profile prd`; implemented semantic `INV-xx` boundary-assertion reconciliation and `HANDOFF_SIGNOFF_BLOCKED` in `scripts/handoff_gate.py`, wired into `scripts/deliver_gate.py` and `EVAL-35`.
+- **Upper-funnel legacy refactoring & hotspot analysis**: Added `scripts/hotspot_scan.py` and `skills/legacy-refactor/`, plus `BE_HIGH_COMPLEXITY_OR_DEEP_NESTING` (Python/JS/TS/Go/Rust), `BE_COMMENTED_DEAD_CODE`, `UI_GIANT_COMPONENT_OR_MIXED_CONCERNS` (TSX/JSX/Vue), `CONTRACT_ARCH_BOUNDARY_VIOLATION`, `DIFF_BLOAT_WARNING`, and `EVAL-32..34`.
+- **Deep skill tech-debt doctor (`scripts/install_skills.py --doctor`)**: Added AST-based CLI flag validation, cross-skill duplicate rule detection, and per-skill char/token footprint ranking.
+- **`v0.6` external adoption**: Added `deliver_gate.py --diff-base <ref>`, SARIF 2.1.0 output (`--format sarif`, `--sarif-out`), composite `action.yml`, and `pyproject.toml` CLI entry points.
 - `v0.5` cross-layer contract & lifecycle hardening (`CAP-19..23`): `contract_gate.py` (`CONTRACT_ENV_UNDECLARED`, `CONTRACT_API_PATH_MISMATCH`, `CONTRACT_DECODE_ERROR`), diff-bound `Stop` associated pytest gate (`DEV_SKILLS_STOP_TESTS=1`), non-empty SQLite upgrade migration replay in `l3b_runner.py`, Go/Rust native checks in `be_gate.py` (`BE_GO_UNHANDLED_ERR_OR_GOROUTINE`, `BE_RUST_UNWRAP_IN_PROD`), `SessionStart`/`UserPromptSubmit` compact invariant recovery & `CONCURRENT_SESSION_WARNING` in `deliver_gate.py` + `install_skills.py` (92 declared rules).
 - `v0.4` production & harness hardening: `deliver_gate.py` `PreToolUse > Bash` guard (destructive DB/infra/git commands, unbound/out-of-scope `rm -rf`, `.env` stdout leak, `DEV_SKILLS_PKG_CHECK=1` slopsquatting 404 block) + cross-turn `DOOM_LOOP_DETECTED` circuit breaker; `sec_gate.py` Unicode Tag/Bidi/offscreen comment scan across `CLAUDE.md`/`AGENTS.md`/`.cursorrules`; `be_gate.py` `BE_FOREACH_ASYNC`; `rel_gate.py` `REL_LOCKFILE_OUT_OF_SYNC`; `install_skills.py --host all` (87 declared rules).
 - `deliver_gate.py` `PostToolUse` 2-failure `STOP_LOSS_TRIGGERED` state machine (`P0-1`) and `PreToolUse` high-blast `CHANGE_IMPACT_HINT` non-blocking context injection (`P0-2`), with regression tests in `tests/test_deliver_gate.py`.
 - `sec_gate.py` `SEC_SKILL_INJECTION_OR_EXFIL` rule auditing `SKILL.md` and `skills/**/*.md` for prompt injection, hidden control chars, pipe-to-shell, and credential exfiltration (`P1-2`), plus bilingual locale entries (`locales/{en,zh-CN}.json`) and `tests/test_sec_gate.py`.
 - `l3b_runner.py` non-Python Tier 1 adapters (`tsc --noEmit`, `golangci-lint run`, `cargo clippy`) (`P1-1`) and `scripts/install_skills.py` cross-host skill sync with `sec_gate` pre-audit (`P1-3`).
-- `docs/plans/v0.3-tier1-roadmap.md` indexed in `docs/INDEX.md` and `skills/router/SKILL.md` tightened to 51 lines / 4752 chars.
+- `docs/plans/done/v0.3-tier1-roadmap.md` indexed in `docs/INDEX.md` and `skills/router/SKILL.md` tightened to 51 lines / 4752 chars.
 - Upper-funnel cross-cutting workflows (`skills/systematic-debugging/`, `skills/change-impact/`), `skills/router/SKILL.md` pre-domain triage table, routing collision/funnel tests in `tests/test_routing.py`, and brownfield `EVAL-27..28` in `evals/tasks.json`.
+
+### Changed
+- Scoped `deliver_gate.py --diff-base` to skip full-repo `doc_gate`/`contract_gate` walks and prune untracked scratch/vendored dirs (`vemrel-mainline` `--diff-base HEAD` reduced from `>10s` to `1.09s`), deduplicated `skills/arch/SKILL.md` precedence line, and archived `v0.3..v0.6` plans under `docs/plans/done/`.
 
 ## [0.2.0] - 2026-12-02
 
