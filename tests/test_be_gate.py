@@ -46,6 +46,10 @@ class TestBeGate(unittest.TestCase):
                     "BE_RUST_UNWRAP_IN_PROD",
                     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
                     "BE_COMMENTED_DEAD_CODE",
+                    "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                    "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                    "BE_SILENT_EXCEPTION_FALLBACK",
+                    "BE_AUTH_DEV_BYPASS",
                 },
             )
 
@@ -773,6 +777,62 @@ class TestBeGate(unittest.TestCase):
                 ["BE_HIGH_COMPLEXITY_OR_DEEP_NESTING"],
             )
             self.assertEqual(be_gate.check_path_report(rs_ok, lang="en").warnings, [])
+
+    def test_prod_boundary_rules_positive_and_negative(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            src = base / "src"
+            src.mkdir()
+            (src / "bad_mock.py").write_text(
+                "from tests.fixtures import seed_user\n", encoding="utf-8"
+            )
+            (src / "bad_loopback.py").write_text(
+                'import os\nAPI_URL = os.getenv("API_URL", "http://localhost:8000/v1")\n',
+                encoding="utf-8",
+            )
+            (src / "bad_silent.py").write_text(
+                'def load_user(uid: str):\n    """Load user.\n\n'
+                '    Raises:\n        OSError: on I/O failure.\n    """\n'
+                "    try:\n        return fetch(uid)\n"
+                "    except OSError:\n        return None\n",
+                encoding="utf-8",
+            )
+            (src / "bad_auth.py").write_text(
+                'ALL_SCOPES = ["read", "admin"]\n', encoding="utf-8"
+            )
+            (src / "bad_tls.ts").write_text(
+                'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\n', encoding="utf-8"
+            )
+            rep_bad = be_gate.check_path_report(base, lang="en")
+            rule_ids = {f.rule_id for f in rep_bad.findings}
+            self.assertTrue(
+                {
+                    "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                    "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                    "BE_SILENT_EXCEPTION_FALLBACK",
+                    "BE_AUTH_DEV_BYPASS",
+                }.issubset(rule_ids),
+                rule_ids,
+            )
+
+            ok_dir = base / "clean"
+            tests_dir = ok_dir / "tests"
+            clean_src = ok_dir / "src"
+            tests_dir.mkdir(parents=True)
+            clean_src.mkdir(parents=True)
+            (tests_dir / "test_ok.py").write_text(
+                "from tests.fixtures import seed_user\n"
+                'URL = "http://localhost:8000"\nALL_SCOPES = ["*"]\n',
+                encoding="utf-8",
+            )
+            (clean_src / "good.py").write_text(
+                "import os\nAPI_URL = os.environ['API_URL']\n"
+                "def load(u):\n    try:\n        return fetch(u)\n"
+                "    except OSError:\n        raise\n",
+                encoding="utf-8",
+            )
+            rep_ok = be_gate.check_path_report(ok_dir, lang="en")
+            self.assertEqual(rep_ok.findings, [])
 
 
 if __name__ == "__main__":

@@ -143,5 +143,26 @@ class TestInstallSkills(unittest.TestCase):
             self.assertTrue(any("duplicate rule" in w for w in rep["warnings"]))
             self.assertEqual([r["skill"] for r in rep["token_ranking"]], ["a", "b"])
 
+    def test_doctor_flags_unignored_claude_settings_local(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "skills" / "demo").mkdir(parents=True)
+            (root / "skills" / "demo" / "SKILL.md").write_text(
+                "---\nname: demo\ndescription: demo\n---\n# Demo\n", encoding="utf-8"
+            )
+            (root / ".claude").mkdir()
+            rep_warn = install_skills.run_doctor(root)
+            self.assertEqual(rep_warn["status"], "WARN")
+            self.assertTrue(any("settings.local.json" in w for w in rep_warn["warnings"]))
+
+            (root / ".claude" / "settings.local.json").write_text("{}\n", encoding="utf-8")
+            rep_err = install_skills.run_doctor(root)
+            self.assertEqual(rep_err["status"], "FAIL")
+            self.assertTrue(any("settings.local.json" in e for e in rep_err["errors"]))
+
+            (root / ".gitignore").write_text(".claude/settings.local.json\n", encoding="utf-8")
+            rep_ok = install_skills.run_doctor(root)
+            self.assertEqual(rep_ok["status"], "PASS")
+
 if __name__ == "__main__":
     unittest.main()

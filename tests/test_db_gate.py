@@ -28,7 +28,7 @@ class TestDbGate(unittest.TestCase):
             p.write_text(bad_sql, encoding="utf-8")
             rep = db_gate.check_path_report(p, lang="en")
             self.assertEqual(rep.status, "FAIL")
-            expected = set(db_gate.DB_RULE_IDS) - {"DB_DECODE_ERROR"}
+            expected = set(db_gate.DB_RULE_IDS) - {"DB_DECODE_ERROR", "DB_UNSAFE_RLS_OR_DROP_ALL"}
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
 
     def test_clean_migration_and_sqlite_exemptions(self) -> None:
@@ -88,6 +88,33 @@ class TestDbGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(db_gate.check_path_report(p, lang="en").status, "PASS")
+
+    def test_unsafe_rls_and_non_test_drop_all(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bad_sql = base / "004_rls.sql"
+            bad_sql.write_text(
+                "CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT)" + chr(59) + "\n"
+                "ALTER TABLE posts ENABLE ROW LEVEL SECURITY" + chr(59) + "\n"
+                "CREATE POLICY allow_all ON posts USING (true)" + chr(59) + "\n",
+                encoding="utf-8",
+            )
+            rep_sql = db_gate.check_path_report(bad_sql, lang="en")
+            self.assertEqual(rep_sql.status, "FAIL")
+            rls_findings = [f for f in rep_sql.findings if f.rule_id == "DB_UNSAFE_RLS_OR_DROP_ALL"]
+            self.assertEqual(len(rls_findings), 2)
+
+            app_py = base / "app.py"
+            app_py.write_text("Base.metadata.drop_all(engine)\n", encoding="utf-8")
+            rep_py = db_gate.check_path_report(app_py, lang="en")
+            self.assertEqual(rep_py.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_py.findings], ["DB_UNSAFE_RLS_OR_DROP_ALL"])
+
+            tests_dir = base / "tests"
+            tests_dir.mkdir()
+            conftest = tests_dir / "conftest.py"
+            conftest.write_text("Base.metadata.drop_all(engine)\n", encoding="utf-8")
+            self.assertEqual(db_gate.check_path_report(conftest, lang="en").status, "PASS")
 
 
 if __name__ == "__main__":

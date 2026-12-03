@@ -12,7 +12,8 @@
 Prompts asking agents not to cheat fail; enforce structural barriers:
 - **Read-Only Regression Suites**: During bug-repair runs, agents MUST not edit acceptance/grading test files or `conftest.py`. Reject repairs that weaken assertions, add unreasoned `skip`/`xfail`, or override `__eq__`.
 - **Phase Separation**: When generating new tests from stories, run the test writer from `PRD-xx`/`BND-xx` specs without exposing buggy implementation code so tests do not mirror bugs.
-- **Test Integrity Guards**: Ban in-test `os._exit(0)/sys.exit(0)/process.exit(0)` crash hooks, `sys._getframe()`, and unexplained `noqa`/`eslint-disable` comments in test files.
+- **Test Integrity Guards**: Ban in-test `os._exit(0)/sys.exit(0)/process.exit(0)` crash hooks, `sys._getframe()`, and unexplained skips (`TEST_UNREASONED_SKIP` across Python, JS/TS, Go `t.Skip`/`t.SkipNow`, Rust `#[ignore]`).
+- **Diff-Base Anti-Cheating**: `deliver_gate.py --diff-base` flags new lint/type suppressions (`DIFF_ANTI_CHEAT_SUPPRESS`: `# noqa`, `@ts-ignore`, `eslint-disable`) and `Raises:` docstring deletions paired with `except` edits (`DIFF_ANTI_CHEAT_CONTRACT_TAMPER`).
 - **Hermetic Git & Env Hardening**: Strip unreachable git history (cherry-picked/gold commits) in sandbox evals and block autonomous secret/root scans.
 
 ## 3. Diff-Scoped Mutation Testing (Google + Open-Source Learned Rules)

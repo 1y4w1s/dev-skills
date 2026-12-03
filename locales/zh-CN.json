@@ -115,6 +115,12 @@
     "BE_RUST_UNWRAP_IN_PROD": "禁止在非测试 Rust 代码中使用 .unwrap()/.expect()，请使用 ? 或 match 显式处理错误",
     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "函数超出可读性预算（>80 行、>4 层嵌套或 >6 个参数），建议提前返回或按职责拆出内聚辅助函数",
     "BE_COMMENTED_DEAD_CODE": "禁止保留大段注释掉的死代码（>=5 行），请直接删除并依赖 Git 历史回溯",
+    "BE_PROD_MOCK_OR_FIXTURE_IMPORT": "生产代码禁止导入 mocks/fixtures/seeds 或 faker/unittest.mock 等测试假数据模块",
+    "BE_PROD_LOCALHOST_OR_LOOPBACK": "生产代码禁止硬编码 localhost/127.0.0.1/0.0.0.0 作为环境变量回退或 OAuth redirect_uri",
+    "BE_SILENT_EXCEPTION_FALLBACK": "禁止在声明了 Raises: 契约的函数或网络/DB/鉴权异常分支中静默吞掉异常并返回常量/空字面量回退",
+    "BE_AUTH_DEV_BYPASS": "禁止在非测试代码中保留 ALL_SCOPES 免鉴权开发旁路或 NODE_TLS_REJECT_UNAUTHORIZED=0 禁用 TLS 校验",
+    "DB_UNSAFE_RLS_OR_DROP_ALL": "含 PII/用户字段的表须启用 ROW LEVEL SECURITY 且禁止宽松 USING (true)，drop_all() 须在显式非生产库测试夹具中调用",
+    "SEC_AGENT_CONFIG_LEAK": "禁止提交 .claude/settings.local.json 等容易夹带明文凭据的 Agent 本地审批缓存文件",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "前端组件超过 250 行且混杂网络请求、状态 Hook 与 JSX 渲染，建议拆出独立 Hook 或子组件"
   }
 }

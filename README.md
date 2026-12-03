@@ -24,7 +24,7 @@
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  下漏斗（deliver_gate.py 统一确定性收口）
-   ├─ Tier 0：9 个零依赖 Python AST/词法门禁（locales/ 共 96 条已声明规则：12 条文档 + 14 条 UI + 13 条后端 + 19 条安全 + 8 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约）
+   ├─ Tier 0：9 个零依赖 Python AST/词法门禁（locales/ 共 102 条已声明规则：12 条文档 + 14 条 UI + 17 条后端 + 20 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约）
    ├─ Tier 1：l3b_runner.py（semgrep / squawk / zizmor / actionlint / hadolint / tsc / golangci-lint / cargo clippy）
    └─ Tier 2：Playwright 4 视口真实 DOM 探针 · SQLite 迁移升级回放 · /readyz HTTP 故障注入
 ```
@@ -99,11 +99,11 @@ pytest -q
 | **2. UI / UX 设计** | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | **3. 系统架构** | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
 | **4. 前端工程** | `skills/frontend/` | `scripts/ui_gate.py`（13 条）· `scripts/ui_runtime_probe.py`（4 视口） |
-| **5. 后端与并发** | `skills/backend/` | `scripts/be_gate.py`（Python/JS/TS/Go/Rust）· `scripts/contract_gate.py` |
-| **6. 数据库与存储** | `skills/storage/` | `scripts/db_gate.py`（8 条）· `scripts/l3b_runner.py`（SQLite 迁移回放 / `squawk`） |
+| **5. 后端与并发** | `skills/backend/` | `scripts/be_gate.py`（17 条，Python/JS/TS/Go/Rust）· `scripts/contract_gate.py` |
+| **6. 数据库与存储** | `skills/storage/` | `scripts/db_gate.py`（9 条含 RLS/`drop_all()`）· `scripts/l3b_runner.py`（SQLite 迁移回放 / `squawk`） |
 | **7. AI / RAG 工程** | `skills/ai/` | `scripts/ai_gate.py`（8 条） |
-| **8. 安全与 AppSec** | `skills/security/` | `scripts/sec_gate.py`（18 条含 Skill 注入审计）· `zizmor` · `semgrep` |
-| **9. QA 与测试** | `skills/testing/` | `scripts/test_gate.py`（8 条防作弊静态门禁） |
+| **8. 安全与 AppSec** | `skills/security/` | `scripts/sec_gate.py`（20 条含 Skill/agent 配置泄露审计）· `zizmor` · `semgrep` |
+| **9. QA 与测试** | `skills/testing/` | `scripts/test_gate.py`（9 条防作弊静态门禁）· `deliver_gate.py --diff-base` |
 | **10. DevOps 与发布** | `skills/release/` | `scripts/rel_gate.py`（8 条）· `hadolint` · `actionlint` · `/readyz` 探针 |
 | **11. 文档与知识治理** | `skills/docs-*` | `scripts/doc_gate.py`（12 条 + `docs/failures.md` 失败台账） |
 

@@ -110,6 +110,12 @@
     "BE_RUST_UNWRAP_IN_PROD": "Avoid .unwrap()/.expect() in non-test Rust code; propagate errors with ? or match",
     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING": "Function exceeds readability budget (>80 lines, >4 nesting, or >6 params); simplify flow or extract cohesive helpers",
     "BE_COMMENTED_DEAD_CODE": "Remove large commented-out dead code blocks (>=5 lines); rely on git history instead",
+    "BE_PROD_MOCK_OR_FIXTURE_IMPORT": "Production code must not import test/mock/fixture/seed modules or fake-data libraries",
+    "BE_PROD_LOCALHOST_OR_LOOPBACK": "Production code must not use hardcoded localhost/127.0.0.1/0.0.0.0 env fallbacks or OAuth redirect URIs",
+    "BE_SILENT_EXCEPTION_FALLBACK": "Do not silently swallow documented Raises: or network/DB/auth exceptions by returning constant/empty fallback literals",
+    "BE_AUTH_DEV_BYPASS": "Avoid unauthenticated dev auth-bypass branches (ALL_SCOPES) or disabling TLS verification (NODE_TLS_REJECT_UNAUTHORIZED=0) in production code",
+    "DB_UNSAFE_RLS_OR_DROP_ALL": "PII/user tables require ENABLE ROW LEVEL SECURITY without permissive USING (true), and drop_all() requires explicit test-DB guards",
+    "SEC_AGENT_CONFIG_LEAK": "Never commit .claude/settings.local.json or agent local approval caches that can embed plaintext secrets",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "Component >250 lines mixes network fetch, state hooks, and JSX; extract hooks or subcomponents"
   }
 }

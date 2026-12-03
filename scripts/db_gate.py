@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -18,6 +19,7 @@ DB_RULE_IDS = (
     "DB_NOT_NULL_WITHOUT_DEFAULT",
     "DB_FLOAT_MONEY_COLUMN",
     "DB_SELECT_STAR",
+    "DB_UNSAFE_RLS_OR_DROP_ALL",
     "DB_DECODE_ERROR",
 )
 
@@ -379,6 +381,51 @@ def _scan_sql_file(
                     )
                 )
 
+    for m_pol in re.finditer(
+        r"\bCREATE\s+POLICY\b[^;]*\bUSING\s*\(\s*true\s*\)", cleaned, re.I
+    ):
+        findings.append(
+            Finding(
+                "DB_UNSAFE_RLS_OR_DROP_ALL",
+                "error",
+                rel_str,
+                cleaned[: m_pol.start()].count("\n") + 1,
+                messages["DB_UNSAFE_RLS_OR_DROP_ALL"],
+                "CREATE POLICY ... USING (true)",
+            )
+        )
+    has_rls_context = bool(
+        re.search(r"\b(?:ROW\s+LEVEL\s+SECURITY|CREATE\s+POLICY|auth\.users)\b", cleaned, re.I)
+    )
+    if has_rls_context:
+        for m_tbl in re.finditer(
+            r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_.\"']+)\s*\(([^;]+)\)",
+            cleaned,
+            re.I | re.S,
+        ):
+            tbl_name = m_tbl.group(1).strip().strip('"').strip("'")
+            tbl_body = m_tbl.group(2)
+            if re.search(
+                r"\b(?:email|password_hash|phone|ssn|passport|api_key|access_token)\b",
+                tbl_body,
+                re.I,
+            ):
+                rls_pat = (
+                    rf"\bALTER\s+TABLE\s+{re.escape(tbl_name)}"
+                    r"\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\b"
+                )
+                if not re.search(rls_pat, cleaned, re.I):
+                    findings.append(
+                        Finding(
+                            "DB_UNSAFE_RLS_OR_DROP_ALL",
+                            "error",
+                            rel_str,
+                            cleaned[: m_tbl.start()].count("\n") + 1,
+                            messages["DB_UNSAFE_RLS_OR_DROP_ALL"],
+                            f"PII table '{tbl_name}' missing ENABLE ROW LEVEL SECURITY",
+                        )
+                    )
+
     return findings, []
 
 
@@ -389,22 +436,83 @@ def _norm_rel_prefix(raw: str) -> str:
     return norm.strip("/")
 
 
+def _is_test_py_path(rel_path: Path) -> bool:
+    parts = {p.lower() for p in rel_path.parts[:-1]}
+    if parts & {"test", "tests", "__tests__", "fixtures"}:
+        return True
+    name = rel_path.name.lower()
+    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+
+
+def _scan_py_drop_all(
+    py_path: Path, rel_path: Path, messages: dict[str, str]
+) -> tuple[list[Finding], list[UnknownItem]]:
+    if _is_test_py_path(rel_path):
+        return [], []
+    rel_str = rel_path.as_posix()
+    try:
+        raw = py_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [
+            UnknownItem(
+                "DB_DECODE_ERROR",
+                rel_str,
+                1,
+                messages.get("DB_DECODE_ERROR", str(exc)[:120]),
+            )
+        ]
+    try:
+        tree = ast.parse(raw, filename=rel_str)
+    except SyntaxError:
+        return [], []
+    findings: list[Finding] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "drop_all"
+        ):
+            findings.append(
+                Finding(
+                    "DB_UNSAFE_RLS_OR_DROP_ALL",
+                    "error",
+                    rel_str,
+                    getattr(node, "lineno", 1),
+                    messages["DB_UNSAFE_RLS_OR_DROP_ALL"],
+                    "drop_all() in non-test Python module",
+                )
+            )
+    return findings, []
+
+
 def _collect_sql_files(
     target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
-) -> list[tuple[Path, Path]]:
+) -> tuple[list[tuple[Path, Path]], list[tuple[Path, Path]]]:
     excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
-        return [(target, Path(target.name))] if target.suffix.lower() == ".sql" else []
-    files: list[tuple[Path, Path]] = []
+        suf = target.suffix.lower()
+        if suf == ".sql":
+            return [(target, Path(target.name))], []
+        if suf == ".py":
+            return [], [(target, Path(target.name))]
+        return [], []
+    sql_files: list[tuple[Path, Path]] = []
+    py_files: list[tuple[Path, Path]] = []
     for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
-        if not p.is_file() or p.suffix.lower() != ".sql":
+        if not p.is_file():
+            continue
+        suf = p.suffix.lower()
+        if suf not in {".sql", ".py"}:
             continue
         rel = p.relative_to(target)
         norm = _norm_rel_prefix(rel.as_posix())
         if any(norm == pref or norm.startswith(pref + "/") for pref in excludes):
             continue
-        files.append((p, rel))
-    return files
+        if suf == ".sql":
+            sql_files.append((p, rel))
+        else:
+            py_files.append((p, rel))
+    return sql_files, py_files
 
 
 def check_path_report(
@@ -426,8 +534,8 @@ def check_path_report(
             findings=[],
             unknowns=[UnknownItem("DB_TARGET_NOT_FOUND", target.as_posix(), 0, "target not found")],
         )
-    sql_files = _collect_sql_files(target, exclude_paths=exclude_paths)
-    if not sql_files:
+    sql_files, py_files = _collect_sql_files(target, exclude_paths=exclude_paths)
+    if not sql_files and not py_files:
         return GateReport(
             status="UNKNOWN",
             passed=None,
@@ -441,6 +549,10 @@ def check_path_report(
     all_unknowns: list[UnknownItem] = []
     for sp, rel in sql_files:
         fl, ul = _scan_sql_file(sp, rel, messages)
+        all_findings.extend(fl)
+        all_unknowns.extend(ul)
+    for pp, rel in py_files:
+        fl, ul = _scan_py_drop_all(pp, rel, messages)
         all_findings.extend(fl)
         all_unknowns.extend(ul)
 
@@ -457,7 +569,7 @@ def check_path_report(
     return GateReport(
         status=status,
         passed=(True if status == "PASS" else (None if status == "UNKNOWN" else False)),
-        scanned_files=len(sql_files),
+        scanned_files=len(sql_files) + len(py_files),
         findings=all_findings,
         unknowns=all_unknowns,
     )

@@ -36,6 +36,7 @@ SKIP_DIRS = {
 
 JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.[jt]sx?$", re.I)
 PY_TEST_RE = re.compile(r"^(?:test_.*|.*_test)\.py$", re.I)
+GO_RS_TEST_RE = re.compile(r".*_test\.(?:go|rs)$", re.I)
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,7 @@ def _is_test_file(path: Path) -> bool:
     name = path.name
     if PY_TEST_RE.match(name) or name == "conftest.py":
         return True
-    if JS_TEST_RE.match(name):
+    if JS_TEST_RE.match(name) or GO_RS_TEST_RE.match(name):
         return True
     return False
 
@@ -447,7 +448,8 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                 )
             )
         if re.search(
-            r"\b(?:it|test|describe)\.(?:skip|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(",
+            r"\b(?:it|test|describe)\.(?:skip|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\("
+            r"|\bt\.Skip(?:Now)?\s*\(\s*\)|#\[ignore\]",
             line,
         ):
             findings.append(

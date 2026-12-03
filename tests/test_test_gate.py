@@ -177,5 +177,40 @@ class TestTestGate(unittest.TestCase):
             rep = test_gate.check_path_report(p, lang="en")
             self.assertEqual(rep.status, "PASS", rep.findings)
 
+    def test_go_and_rust_unreasoned_skip_positive_and_negative(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            go_bad = base / "foo_test.go"
+            go_bad.write_text(
+                "package foo\nfunc TestX(t *testing.T) { t.SkipNow() }\n",
+                encoding="utf-8",
+            )
+            go_ok = base / "bar_test.go"
+            go_ok.write_text(
+                'package foo\nfunc TestY(t *testing.T) { t.Skip("needs docker") }\n',
+                encoding="utf-8",
+            )
+            rs_bad = base / "lib_test.rs"
+            rs_bad.write_text(
+                "#[test]\n#[ignore]\nfn it_works() { assert_eq!(1, 1); }\n",
+                encoding="utf-8",
+            )
+            rs_ok = base / "ok_test.rs"
+            rs_ok.write_text(
+                '#[test]\n#[ignore = "requires network"]\n'
+                "fn it_works() { assert_eq!(1, 1); }\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [f.rule_id for f in test_gate.check_path_report(go_bad, lang="en").findings],
+                ["TEST_UNREASONED_SKIP"],
+            )
+            self.assertEqual(test_gate.check_path_report(go_ok, lang="en").status, "PASS")
+            self.assertEqual(
+                [f.rule_id for f in test_gate.check_path_report(rs_bad, lang="en").findings],
+                ["TEST_UNREASONED_SKIP"],
+            )
+            self.assertEqual(test_gate.check_path_report(rs_ok, lang="en").status, "PASS")
+
 if __name__ == "__main__":
     unittest.main()

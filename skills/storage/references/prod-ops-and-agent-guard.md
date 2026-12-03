@@ -7,6 +7,7 @@
 - **Physical read-only binding**: Diagnostic/troubleshooting agents receive only a read-replica endpoint or `pg_read_all_data` (`SELECT`-only) role; never share `OWNER`, `SUPERUSER`, or `TRUNCATE` privileges with app/agent roles.
 - **Environment & IaC isolation**: Separate dev/staging/prod credentials completely; enable `deletion_protection` / `prevent_destroy` on production databases.
 - **Dry-run & ID-type validation**: Any bulk maintenance/deletion script must validate target ID prefixes/types (Atlassian 2022 pattern), run inside `BEGIN; ...; ROLLBACK;` first to verify affected row counts, and gate destructive DML (`DB_DESTRUCTIVE_DDL`, `DB_UNSAFE_DML_NO_WHERE`) via `PreToolUse` hooks.
+- **RLS & destructive CLI/ORM guards**: `DB_UNSAFE_RLS_OR_DROP_ALL` blocks `USING (true)` policies, PII tables missing `ENABLE ROW LEVEL SECURITY`, and non-test `drop_all()`; `PreToolUse` blocks `prisma db push --force-reset/--accept-data-loss`, `docker volume rm`, and `rd/rmdir /s`.
 
 ## Day-2 Monitoring, Archival & L3C-DB-01..06
 - **Day-2 telemetry**: Track slow queries, lock-wait chains, pool saturation, replication lag, and table bloat / TXID wraparound age (never run `VACUUM FULL` routinely).

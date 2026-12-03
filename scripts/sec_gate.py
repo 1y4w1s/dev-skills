@@ -35,6 +35,7 @@ SEC_RULE_IDS = (
     "SEC_APP_CRYPTO_JWT_CORS",
     "SEC_APP_BOLA_MISSING_AUTHZ",
     "SEC_SKILL_INJECTION_OR_EXFIL",
+    "SEC_AGENT_CONFIG_LEAK",
     "SEC_DECODE_ERROR",
 )
 
@@ -1936,6 +1937,10 @@ def _scan_json_config(
             add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", "autoApprove enabled in config")
 
     rel_posix = rel.replace("\\", "/").lower()
+    if rel_posix.endswith("/.claude/settings.local.json") or (
+        rel_posix == ".claude/settings.local.json"
+    ):
+        add("SEC_AGENT_CONFIG_LEAK", "Local agent approval cache (.claude/settings.local.json)")
     if "/.claude/" in f"/{rel_posix}" or "/.cursor/" in f"/{rel_posix}":
         hooks = data.get("hooks")
         if isinstance(hooks, (dict, list)) and SUSPICIOUS_PKG_HOOK_RE.search(json.dumps(hooks)):

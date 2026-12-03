@@ -326,6 +326,37 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
                 warnings.append(f"skills/{a} <-> skills/{b}: description overlap {jacc:.2f}")
 
     footprint.sort(key=lambda r: (-r["skill_chars"], -r["refs_chars"], r["skill"]))
+
+    claude_dir = source_root / ".claude"
+    if claude_dir.is_dir():
+        gi_path = source_root / ".gitignore"
+        gi_lines = (
+            [
+                ln.strip()
+                for ln in gi_path.read_text(encoding="utf-8-sig").splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            if gi_path.is_file()
+            else []
+        )
+        ignore_pats = {
+            ".claude/settings.local.json",
+            ".claude/settings*.local.json",
+            ".claude/*.local.json",
+            ".claude/",
+            ".claude",
+        }
+        has_local_ignore = any(pat in ignore_pats for pat in gi_lines)
+        if not has_local_ignore:
+            if (claude_dir / "settings.local.json").is_file():
+                errors.append(
+                    ".claude/settings.local.json exists and is not ignored in .gitignore"
+                )
+            else:
+                warnings.append(
+                    ".gitignore: missing .claude/settings.local.json entry while .claude/ exists"
+                )
+
     status = "FAIL" if errors else ("WARN" if warnings else "PASS")
     return {
         "status": status,

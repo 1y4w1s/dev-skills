@@ -624,5 +624,94 @@ class TestDeliverGate(unittest.TestCase):
             w_ids = [w["rule_id"] for w in rep.get("warnings", [])]
             self.assertEqual(w_ids, ["HANDOFF_CAP_NO_ASSERTION"])
 
+    def test_pretooluse_blocks_destructive_cli_and_path_escape(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            blocked_cmds = [
+                "npx prisma db push --force-reset",
+                "docker volume rm prod_pgdata",
+                "git -c core.hookspath=/dev/null commit -m bypass",
+                r"rd /s /q C:\important",
+            ]
+            for cmd in blocked_cmds:
+                ev = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "cwd": str(repo),
+                    "tool_input": {"command": cmd},
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2, cmd)
+
+            for bad_path in (
+                ".claude/settings.local.json",
+                str(repo.parent / "outside.py"),
+            ):
+                ev = {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Write",
+                    "cwd": str(repo),
+                    "tool_input": {"file_path": bad_path},
+                }
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2, bad_path)
+
+    def test_diff_base_anti_cheat_flags_suppress_and_contract_tamper(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            for cmd in (
+                ("git", "init"),
+                ("git", "config", "user.email", "a@b.c"),
+                ("git", "config", "user.name", "T"),
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            mod = repo / "mod.py"
+            mod.write_text(
+                'def parse(x):\n    """Parse x.\n'
+                '    Raises:\n        ValueError: bad input\n    """\n'
+                "    try:\n        return int(x)\n"
+                "    except ValueError:\n        raise\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                ["git", "add", "mod.py"], cwd=repo, check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
+            )
+            mod.write_text(
+                'def parse(x):\n    """Parse x.\n    """\n'
+                "    try:\n        return int(x)  # noqa: E501\n"
+                "    except ValueError:\n        return 0\n",
+                encoding="utf-8",
+            )
+            res = deliver_gate.run_deliver_gate(repo, diff_base="HEAD")
+            self.assertFalse(res["passed"])
+            rule_ids = {f["rule_id"] for f in res["findings"]}
+            self.assertIn("DIFF_ANTI_CHEAT_SUPPRESS", rule_ids)
+            self.assertIn("DIFF_ANTI_CHEAT_CONTRACT_TAMPER", rule_ids)
+
+            reg = repo / "models_reg.py"
+            reg.write_text("import app.models.user  # noqa: F401\n", encoding="utf-8")
+            res_reg = deliver_gate.run_deliver_gate(repo, diff_base="HEAD")
+            reg_rules = [
+                f["rule_id"] for f in res_reg["findings"] if f["file"] == "models_reg.py"
+            ]
+            self.assertEqual(reg_rules, [])
+
 if __name__ == "__main__":
     unittest.main()

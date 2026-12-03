@@ -24,7 +24,7 @@ User Request
    └─ ai · security · testing · release · docs-{init,orchestrator,worker,reviewer,audit}
    │
    ▼  Lower Verification Funnel (deliver_gate.py)
-   ├─ Tier 0: 9 zero-dep Python AST/lexer gates (96 declared rules in locales/: 12 docs + 14 UI + 13 Python backend + 19 security + 8 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)
+   ├─ Tier 0: 9 zero-dep Python AST/lexer gates (102 declared rules in locales/: 12 docs + 14 UI + 17 Python backend + 20 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)
    ├─ Tier 1: l3b_runner.py (semgrep, squawk, zizmor, actionlint, hadolint, tsc, golangci-lint, cargo clippy)
    └─ Tier 2: Playwright DOM probe (4 viewports) · SQLite migration replay · /readyz HTTP probe
 ```
@@ -99,11 +99,11 @@ pytest -q
 | **2. UI / UX Design** | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | **3. System Architecture** | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
 | **4. Frontend** | `skills/frontend/` | `scripts/ui_gate.py` (13 rules) · `scripts/ui_runtime_probe.py` (4 viewports) |
-| **5. Backend & Concurrency** | `skills/backend/` | `scripts/be_gate.py` (Python/JS/TS/Go/Rust) · `scripts/contract_gate.py` |
-| **6. Database & Storage** | `skills/storage/` | `scripts/db_gate.py` (8 rules) · `scripts/l3b_runner.py` (SQLite replay, `squawk`) |
+| **5. Backend & Concurrency** | `skills/backend/` | `scripts/be_gate.py` (17 rules, Python/JS/TS/Go/Rust) · `scripts/contract_gate.py` |
+| **6. Database & Storage** | `skills/storage/` | `scripts/db_gate.py` (9 rules incl. RLS/`drop_all()`) · `scripts/l3b_runner.py` (SQLite replay, `squawk`) |
 | **7. AI / RAG Engineering** | `skills/ai/` | `scripts/ai_gate.py` (8 rules) |
-| **8. Security & AppSec** | `skills/security/` | `scripts/sec_gate.py` (18 rules incl. Skill injection audit) · `zizmor` · `semgrep` |
-| **9. QA & Testing** | `skills/testing/` | `scripts/test_gate.py` (8 anti-cheating rules) |
+| **8. Security & AppSec** | `skills/security/` | `scripts/sec_gate.py` (20 rules incl. Skill/agent config leak audit) · `zizmor` · `semgrep` |
+| **9. QA & Testing** | `skills/testing/` | `scripts/test_gate.py` (9 anti-cheating rules) · `deliver_gate.py --diff-base` |
 | **10. DevOps & Release** | `skills/release/` | `scripts/rel_gate.py` (8 rules) · `hadolint` · `actionlint` · `/readyz` probe |
 | **11. Docs & Knowledge Ops** | `skills/docs-*` | `scripts/doc_gate.py` (12 rules + `docs/failures.md` ledger) |
 

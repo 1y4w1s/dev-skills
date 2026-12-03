@@ -25,6 +25,10 @@ BE_RULE_IDS = (
     "BE_RUST_UNWRAP_IN_PROD",
     "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
     "BE_COMMENTED_DEAD_CODE",
+    "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+    "BE_PROD_LOCALHOST_OR_LOOPBACK",
+    "BE_SILENT_EXCEPTION_FALLBACK",
+    "BE_AUTH_DEV_BYPASS",
 )
 
 HTTP_VERBS = {
@@ -579,6 +583,129 @@ def _scan_py_resource_leaks(
             )
 
 
+_PROD_MOCK_MOD_RE = re.compile(
+    r"(?:^|\.)(?:mocks|__mocks__|fixtures|seeds|faker|factory_boy|pytest)(?:\.|$)"
+    r"|^unittest\.mock(?:\.|$)",
+    re.I,
+)
+_LOOPBACK_URL_RE = re.compile(
+    r"^https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b", re.I
+)
+_IO_AUTH_EXC_NAMES = {
+    "RequestException",
+    "HTTPError",
+    "TimeoutError",
+    "ConnectionError",
+    "SQLAlchemyError",
+    "PermissionError",
+}
+
+
+def _is_io_auth_exception(exc_node: ast.expr | None, aliases: dict[str, str]) -> bool:
+    if exc_node is None:
+        return False
+    elts = exc_node.elts if isinstance(exc_node, ast.Tuple) else [exc_node]
+    for el in elts:
+        name = _resolve_dotted(el, aliases)
+        if name.split(".")[-1] in _IO_AUTH_EXC_NAMES:
+            return True
+    return False
+
+
+def _scan_py_prod_boundary(
+    tree: ast.Module,
+    source: str,
+    rel_str: str,
+    aliases: dict[str, str],
+    messages: dict[str, str],
+    findings: list[Finding],
+) -> None:
+    if rel_str.startswith(("scripts/", "examples/", "evals/")) or Path(rel_str).name in {
+        "be_gate.py",
+        "sec_gate.py",
+        "db_gate.py",
+        "test_gate.py",
+        "deliver_gate.py",
+    }:
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for al in node.names:
+                if _PROD_MOCK_MOD_RE.search(al.name):
+                    findings.append(
+                        Finding(
+                            "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                            "error",
+                            rel_str,
+                            node.lineno,
+                            messages["BE_PROD_MOCK_OR_FIXTURE_IMPORT"],
+                            al.name,
+                        )
+                    )
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if _PROD_MOCK_MOD_RE.search(node.module):
+                findings.append(
+                    Finding(
+                        "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                        "error",
+                        rel_str,
+                        node.lineno,
+                        messages["BE_PROD_MOCK_OR_FIXTURE_IMPORT"],
+                        node.module,
+                    )
+                )
+        elif isinstance(node, ast.Call):
+            cname = _resolve_dotted(node.func, aliases)
+            if cname in {"os.getenv", "os.environ.get"} and len(node.args) >= 2:
+                dflt = node.args[1]
+                if isinstance(dflt, ast.Constant) and isinstance(dflt.value, str):
+                    if _LOOPBACK_URL_RE.match(dflt.value):
+                        findings.append(
+                            Finding(
+                                "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_PROD_LOCALHOST_OR_LOOPBACK"],
+                                dflt.value[:60],
+                            )
+                        )
+        elif isinstance(node, ast.Assign):
+            if (
+                isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+                and _LOOPBACK_URL_RE.match(node.value.value)
+            ):
+                for tgt in node.targets:
+                    tname = _resolve_dotted(tgt, aliases).lower()
+                    if any(k in tname for k in ("redirect_uri", "callback_url")):
+                        findings.append(
+                            Finding(
+                                "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_PROD_LOCALHOST_OR_LOOPBACK"],
+                                node.value.value[:60],
+                            )
+                        )
+    if re.search(r"\bALL_SCOPES\b", source) and (
+        re.search(r"\b(?:get_current_user|bypass|allow_dev)\b", source, re.I)
+        or "auth" in rel_str.lower()
+    ):
+        for m in re.finditer(r"\bALL_SCOPES\b", source):
+            findings.append(
+                Finding(
+                    "BE_AUTH_DEV_BYPASS",
+                    "error",
+                    rel_str,
+                    source[: m.start()].count("\n") + 1,
+                    messages["BE_AUTH_DEV_BYPASS"],
+                    "ALL_SCOPES in auth path",
+                )
+            )
+
+
 def _scan_python_file(
     path: Path,
     rel_path: Path,
@@ -600,9 +727,13 @@ def _scan_python_file(
     mod_binds = _collect_bindings(tree.body, aliases)
     if not is_test:
         _scan_py_resource_leaks(tree.body, aliases, rel_str, messages, findings)
+        _scan_py_prod_boundary(tree, source, rel_str, aliases, messages, findings)
 
     def _walk_scope_stmts(
-        stmts_in: list[ast.stmt], cur_binds: tuple[Any, ...], in_loop: bool
+        stmts_in: list[ast.stmt],
+        cur_binds: tuple[Any, ...],
+        in_loop: bool,
+        in_raises_doc: bool = False,
     ) -> None:
         (
             http_clients,
@@ -645,7 +776,9 @@ def _scan_python_file(
                     dynamic_transport_clients | loc_b[4],
                     unlisted_http_clients | loc_b[5],
                 )
-                _walk_scope_stmts(st_in.body, merged, False)
+                doc_str = ast.get_docstring(st_in) or ""
+                fn_raises_doc = bool(re.search(r"\bRaises\s*:", doc_str, re.I))
+                _walk_scope_stmts(st_in.body, merged, False, fn_raises_doc)
                 continue
             if isinstance(st_in, ast.ClassDef):
                 cls_http = dict(http_clients)
@@ -684,6 +817,21 @@ def _scan_python_file(
                                 node.lineno,
                                 messages["BE_BARE_OR_SILENT_EXCEPT"],
                                 detail,
+                            )
+                        )
+                    elif (
+                        not is_test
+                        and _is_silent_swallow_body(node.body)
+                        and (in_raises_doc or _is_io_auth_exception(node.type, aliases))
+                    ):
+                        findings.append(
+                            Finding(
+                                "BE_SILENT_EXCEPTION_FALLBACK",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                messages["BE_SILENT_EXCEPTION_FALLBACK"],
+                                "silent exception fallback",
                             )
                         )
 
@@ -1500,6 +1648,47 @@ def _scan_js_ts_file(
                 raw[: m_tm.start()].count("\n") + 1,
                 messages["BE_PROD_TEST_MODE_BRANCH"],
                 "NODE_ENV === test branch",
+            )
+        )
+    for m_imp in re.finditer(
+        r"^\s*import\s+[^\n;]*\bfrom\s+[\x27\x22]([^\x27\x22]+)[\x27\x22]", raw, re.M
+    ):
+        mod = m_imp.group(1).lower()
+        if re.search(r"(?:^|/)(?:mocks|__mocks__|fixtures|seeds)(?:/|$)|@faker-js/faker", mod):
+            findings.append(
+                Finding(
+                    "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+                    "error",
+                    rel_str,
+                    raw[: m_imp.start()].count("\n") + 1,
+                    messages["BE_PROD_MOCK_OR_FIXTURE_IMPORT"],
+                    m_imp.group(1),
+                )
+            )
+    for m_lh in re.finditer(
+        r"(?:process\.env\.[A-Z0-9_]+\s*(?:\|\||\?\?)|redirect_uri\s*:)\s*"
+        r"[\x27\x22](https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)[^\x27\x22]*)[\x27\x22]",
+        raw,
+    ):
+        findings.append(
+            Finding(
+                "BE_PROD_LOCALHOST_OR_LOOPBACK",
+                "error",
+                rel_str,
+                raw[: m_lh.start()].count("\n") + 1,
+                messages["BE_PROD_LOCALHOST_OR_LOOPBACK"],
+                m_lh.group(1)[:60],
+            )
+        )
+    for m_tls in re.finditer(r"NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*[\x27\x22]?0\b", raw):
+        findings.append(
+            Finding(
+                "BE_AUTH_DEV_BYPASS",
+                "error",
+                rel_str,
+                raw[: m_tls.start()].count("\n") + 1,
+                messages["BE_AUTH_DEV_BYPASS"],
+                "NODE_TLS_REJECT_UNAUTHORIZED=0",
             )
         )
     return findings, []

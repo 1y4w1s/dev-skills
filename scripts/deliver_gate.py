@@ -98,6 +98,7 @@ def _collect_git_diff_hunks(
     *,
     diff_tracked_only: bool = False,
     excludes: tuple[str, ...] = (),
+    anti_cheat_out: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, set[int]], set[str], str | None]:
     base_spec = diff_base.strip()
     if ".." in base_spec or base_spec == "HEAD":
@@ -129,6 +130,9 @@ def _collect_git_diff_hunks(
     cur_file: str | None = None
     added_lines = 0
     deleted_lines = 0
+    cur_line = 0
+    deleted_raises: set[str] = set()
+    touched_except: set[str] = set()
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
     for raw in proc.stdout.splitlines():
         if raw.startswith("+++ "):
@@ -147,14 +151,61 @@ def _collect_git_diff_hunks(
         if cur_file:
             if raw.startswith("+") and not raw.startswith("+++ "):
                 added_lines += 1
+                body = raw[1:]
+                if anti_cheat_out is not None:
+                    is_reg_import = bool(
+                        re.search(r"^\s*(?:import|from)\b.*#\s*noqa:\s*F401\b", body)
+                    )
+                    if not is_reg_import and re.search(
+                        r"(?:#\s*noqa\b|//\s*@ts-ignore\b|/\*\s*eslint-disable\b"
+                        r"|^\s*@pytest\.mark\.skip\s*(?:\(\s*\))?\s*$|^\s*#\[ignore\]\s*$)",
+                        body,
+                    ):
+                        anti_cheat_out.append(
+                            {
+                                "gate": "diff_anti_cheat",
+                                "rule_id": "DIFF_ANTI_CHEAT_SUPPRESS",
+                                "severity": "ERROR",
+                                "file": cur_file,
+                                "line": cur_line or 1,
+                                "message": "Diff adds lint suppression or unreasoned test skip",
+                                "detail": body.strip()[:80],
+                            }
+                        )
+                    if cur_file.endswith(".py") and (
+                        re.search(r"^\s*except\b", body)
+                        or re.search(r"^\s*return\s+(?:None|0|\[\]|\{\})\b", body)
+                    ):
+                        touched_except.add(cur_file)
+                cur_line += 1
             elif raw.startswith("-") and not raw.startswith("--- "):
                 deleted_lines += 1
+                body = raw[1:]
+                if cur_file.endswith(".py"):
+                    if re.search(r"\bRaises\s*:", body, re.I):
+                        deleted_raises.add(cur_file)
+                    if re.search(r"^\s*except\b", body):
+                        touched_except.add(cur_file)
             m = hunk_re.match(raw)
             if m:
                 start = int(m.group(1))
                 count = int(m.group(2)) if m.group(2) is not None else 1
+                cur_line = start
                 if count > 0:
                     changed_lines[cur_file].update(range(start, start + count))
+    if anti_cheat_out is not None:
+        for rf in sorted(deleted_raises & touched_except):
+            anti_cheat_out.append(
+                {
+                    "gate": "diff_anti_cheat",
+                    "rule_id": "DIFF_ANTI_CHEAT_CONTRACT_TAMPER",
+                    "severity": "ERROR",
+                    "file": rf,
+                    "line": 1,
+                    "message": "Diff deletes Raises: docstring contract alongside except change",
+                    "detail": f"{rf}: deleted Raises: while modifying except",
+                }
+            )
     if stats_out is not None:
         stats_out["added_lines"] = added_lines
         stats_out["deleted_lines"] = deleted_lines
@@ -353,6 +404,7 @@ def run_deliver_gate(
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
     diff_stats: dict[str, int] = {"added_lines": 0, "deleted_lines": 0}
+    anti_cheat_findings: list[dict[str, Any]] = []
     if diff_active and diff_base is not None:
         changed_lines, untracked_files, diff_err = _collect_git_diff_hunks(
             root,
@@ -360,6 +412,7 @@ def run_deliver_gate(
             stats_out=diff_stats,
             diff_tracked_only=diff_tracked_only,
             excludes=excludes,
+            anti_cheat_out=anti_cheat_findings,
         )
         if diff_err:
             return {
@@ -404,6 +457,12 @@ def run_deliver_gate(
                 "findings": [],
                 "diff_base": diff_base,
             }
+        if anti_cheat_findings:
+            checked.append("diff_anti_cheat")
+            all_findings.extend(anti_cheat_findings)
+            failures.append(
+                f"diff_anti_cheat: {len(anti_cheat_findings)} finding(s)"
+            )
 
     def _scan_diff_gate(
         gate_mod: Any,
@@ -1003,6 +1062,12 @@ _BASH_BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         'BASH_DESTRUCTIVE_DB: prisma migrate reset is blocked; use an explicit forward migration',
     ),
     (
+        re.compile(
+            r'\bprisma\s+db\s+push\b[^\n;|&]*(?:--force-reset\b|--accept-data-loss\b)', re.I
+        ),
+        'BASH_DESTRUCTIVE_DB: prisma db push --force-reset/--accept-data-loss is blocked',
+    ),
+    (
         re.compile(r'\bdrizzle-kit\s+push\b[^\n;|&]*--force\b', re.I),
         'BASH_DESTRUCTIVE_DB: drizzle-kit push --force is blocked; use reviewed SQL migrations',
     ),
@@ -1011,12 +1076,22 @@ _BASH_BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         'BASH_DESTRUCTIVE_INFRA: terraform destroy is blocked; require explicit human execution',
     ),
     (
-        re.compile(r'\bdocker\s+(?:volume|system)\s+prune\b', re.I),
-        'BASH_DESTRUCTIVE_INFRA: docker volume/system prune is blocked to protect unowned volumes',
+        re.compile(
+            r"\bdocker\s+(?:volume|system)\s+prune\b|\bdocker\s+volume\s+(?:rm|remove)\b", re.I
+        ),
+        "BASH_DESTRUCTIVE_INFRA: docker volume rm/prune is blocked to protect unowned volumes",
     ),
     (
-        re.compile(r'\bgit\s+commit\b[^\n;|&]*(?:--no-verify\b|-n\b)', re.I),
-        'BASH_GATE_BYPASS: git commit --no-verify is blocked; fix hooks instead of bypassing',
+        re.compile(
+            r"\bgit\s+commit\b[^\n;|&]*(?:--no-verify\b|-n\b)"
+            r"|\bgit\b[^\n;|&]*core\.hookspath\s*=",
+            re.I,
+        ),
+        "BASH_GATE_BYPASS: git hook bypass (--no-verify/core.hooksPath) is blocked",
+    ),
+    (
+        re.compile(r'(?:^|[;&|]\s*|cmd\s+/c\s+)(?:rd|rmdir)\b[^\n;|&]*/s\b', re.I),
+        'BASH_UNSAFE_DELETE: recursive Windows rd/rmdir /s is blocked',
     ),
     (
         re.compile(r'\bgit\s+push\b[^\n;|&]*(?:--force(?!-with-lease)\b|(?<!\w)-f\b)', re.I),
@@ -1138,6 +1213,29 @@ def _registry_package_exists(registry: str, pkg: str) -> bool | None:
         return None
     finally:
         conn.close()
+
+
+def _inspect_tool_path(cand_fp: Path, repo_root: Path, tool_name: str) -> str | None:
+    if tool_name.lower() not in {
+        "edit",
+        "write",
+        "multiedit",
+        "aki__edit_file",
+        "aki__write_file",
+        "aki__move_file",
+    }:
+        return None
+    posix = cand_fp.as_posix().lower()
+    if posix.endswith("/.claude/settings.local.json") or posix == ".claude/settings.local.json":
+        return (
+            "AGENT_LOCAL_SECRET_CONFIG: autonomous edit to .claude/settings.local.json is blocked"
+        )
+    try:
+        if not cand_fp.resolve().is_relative_to(repo_root.resolve()):
+            return "PATH_OUTSIDE_WORKSPACE: write/edit outside repo root is blocked"
+    except OSError:
+        return None
+    return None
 
 
 def _inspect_bash_command(
@@ -1510,6 +1608,10 @@ def main(argv: list[str] | None = None) -> int:
                             cand_fp = Path(fp_val)
                             if not cand_fp.is_absolute():
                                 cand_fp = target / cand_fp
+                            if hook_event == "PreToolUse":
+                                path_err = _inspect_tool_path(cand_fp, repo_root, hook_tool_name)
+                                if path_err:
+                                    return _emit_hook_block(hook_event, path_err)
                             if cand_fp.is_file():
                                 target = cand_fp
                                 touched_file = cand_fp
