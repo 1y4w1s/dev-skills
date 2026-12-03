@@ -792,7 +792,7 @@ class TestDeliverGate(unittest.TestCase):
             ):
                 self.assertEqual(deliver_gate.main(["hook"]), 0)
 
-    def test_anti_laziness_secret_read_obfuscated_bash_grill_tamper_and_claim_evidence(self) -> None:
+    def test_anti_laziness_secret_read_obfuscated_bash_grill_and_claim(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             claude_dir = repo / ".claude"

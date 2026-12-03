@@ -1078,7 +1078,11 @@ def _scan_python_file(
                                 arg0 = kw.value
                             elif kw.arg == "default" and default_node is None:
                                 default_node = kw.value
-                    if dotted in {"os.getenv", "os.environ.get"} and arg0 is not None and not is_test:
+                    if (
+                        dotted in {"os.getenv", "os.environ.get"}
+                        and arg0 is not None
+                        and not is_test
+                    ):
                         if default_node is not None:
                             if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                                 if SECRET_KEY_RE.search(arg0.value):

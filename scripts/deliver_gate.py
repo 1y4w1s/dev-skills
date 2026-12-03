@@ -238,8 +238,14 @@ def _collect_git_diff_hunks(
                         "severity": "ERROR",
                         "file": tf,
                         "line": 1,
-                        "message": "Diff deletes or weakens existing test assertions without replacement",
-                        "detail": f"{tf}: deleted {del_cnt} assertion(s), added {added_asserts.get(tf, 0)}",
+                        "message": (
+                            "Diff deletes or weakens existing test assertions "
+                            "without replacement"
+                        ),
+                        "detail": (
+                            f"{tf}: deleted {del_cnt} assertion(s), "
+                            f"added {added_asserts.get(tf, 0)}"
+                        ),
                     }
                 )
     if stats_out is not None:
@@ -1373,7 +1379,10 @@ def _inspect_bash_command(
     check_registry: bool | None = None,
 ) -> str | None:
     if _BASH_OBFUSCATED_EXEC_RE.search(command):
-        return "BASH_OBFUSCATED_EXEC: obfuscated/dynamic shell execution (base64/printf/eval) is blocked"
+        return (
+            "BASH_OBFUSCATED_EXEC: obfuscated/dynamic shell execution "
+            "(base64/printf/eval) is blocked"
+        )
     if _BASH_PROTECTED_TARGET_RE.search(command) and _BASH_MUTATE_OR_FORCE_RE.search(command):
         return (
             "BASH_GATE_BYPASS: mutating or force-staging protected "
@@ -1544,7 +1553,9 @@ def _handle_lifecycle_context_hook(
                     if ln.startswith("| `")
                 ]
                 if f_rows:
-                    parts.append(f"ACTIVE FAILURE LEDGER: {len(f_rows)} item(s) in docs/failures.md.")
+                    parts.append(
+                        f"ACTIVE FAILURE LEDGER: {len(f_rows)} item(s) in docs/failures.md."
+                    )
             except OSError:
                 pass
         try:
@@ -1766,7 +1777,8 @@ def main(argv: list[str] | None = None) -> int:
                             if ro_path and _SECRET_FILE_PATH_RE.search(ro_path.replace("\\", "/")):
                                 return _emit_hook_block(
                                     hook_event,
-                                    "SECRET_READ_BLOCKED: reading plaintext .env/secret/key file is blocked",
+                                    "SECRET_READ_BLOCKED: reading plaintext "
+                                    ".env/secret/key file is blocked",
                                 )
                         return 0
                 if "cwd" in payload:
@@ -1782,7 +1794,9 @@ def main(argv: list[str] | None = None) -> int:
                     repo_root = target
                 session_key = str(payload.get("session_id") or repo_root.resolve())
                 if hook_event in {"SessionStart", "UserPromptSubmit"}:
-                    return _handle_lifecycle_context_hook(hook_event, payload, session_key, repo_root)
+                    return _handle_lifecycle_context_hook(
+                        hook_event, payload, session_key, repo_root
+                    )
                 if hook_event == "SubagentStop":
                     grill_lock = _read_grill_lock(repo_root)
                     if grill_lock is not None:
@@ -1796,8 +1810,8 @@ def main(argv: list[str] | None = None) -> int:
                                         "additionalContext": (
                                             f"GRILL_LOCK_ACTIVE{q_note}: subagent returned while "
                                             "interview-grill has unanswered human questions. "
-                                            "Do NOT output a plan, PRD, or implementation schedule; "
-                                            "only cross off repo-verified items and continue asking."
+                                            "Do NOT output a plan/PRD/schedule; cross off "
+                                            "repo-verified items and keep asking."
                                         ),
                                     }
                                 }
@@ -1811,16 +1825,18 @@ def main(argv: list[str] | None = None) -> int:
                         return _emit_hook_block(
                             "Stop",
                             "GRILL_LOCK_ACTIVE: detected plan/step output in response while "
-                            ".claude/.grill-lock.json is open; ask remaining blocking questions instead",
+                            ".claude/.grill-lock.json is open; ask remaining questions instead",
                         )
                     if _CLAIM_ALL_TESTS_RE.search(last_msg):
                         _, st_file = _hook_state_file(session_key)
                         st_data = _load_json_dict(st_file)
-                        if not st_data.get("__last_test_ts__") or st_data.get("__last_test_subset__"):
+                        has_test = bool(st_data.get("__last_test_ts__"))
+                        is_sub = bool(st_data.get("__last_test_subset__"))
+                        if not has_test or is_sub:
                             return _emit_hook_block(
                                 "Stop",
                                 "CLAIM_WITHOUT_EVIDENCE: response claims all tests passed, "
-                                "but session recorded no full test run (missing or filtered subset)",
+                                "but no full test run was recorded (missing or subset)",
                             )
                 if hook_event in {'PreToolUse', 'PostToolUse'}:
                     ti = payload.get('tool_input')
