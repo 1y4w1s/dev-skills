@@ -157,6 +157,19 @@ def _collect_git_diff_hunks(
         stats_out["deleted_lines"] = deleted_lines
 
     untracked: set[str] = set()
+    _untracked_skip = {
+        "tmp",
+        "backups",
+        "benchmark_results",
+        "uploads",
+        "__pycache__",
+        ".pytest_cache",
+        "node_modules",
+        "dist",
+        "build",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
     st = subprocess.run(
         ["git", "-C", str(root), "status", "--porcelain"],
         capture_output=True,
@@ -173,9 +186,12 @@ def _collect_git_diff_hunks(
             norm_rel = _norm_rel_file(rel, root)
             if not norm_rel:
                 continue
+            parts0 = Path(norm_rel).parts
+            if any(pt in _untracked_skip or pt.startswith((".venv", "dist-")) for pt in parts0):
+                continue
             cand = root / norm_rel
             if cand.is_dir():
-                for child in cand.rglob("*"):
+                for child in gate_common.walk_files_pruned(cand, _untracked_skip):
                     if child.is_file():
                         untracked.add(child.relative_to(root).as_posix())
             else:
@@ -720,7 +736,8 @@ def run_deliver_gate(
         failures.append("handoff_gate: --prd and --arch must both be provided")
     elif prd is not None and arch is not None:
         checked.append("handoff_gate")
-        hf = handoff_gate.check_handoff(prd, arch, impl or [], manifest)
+        t_paths = [root / "tests"] if (root / "tests").is_dir() else ()
+        hf = handoff_gate.check_handoff(prd, arch, impl or [], manifest, test_paths=t_paths)
         if not hf.get("passed"):
             failures.append(
                 f"handoff_gate: {hf.get('status')} ({len(hf.get('findings', []))} finding(s))"

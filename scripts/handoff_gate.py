@@ -159,9 +159,14 @@ def _find_open_blockers(text: str, rel_file: str) -> list[HandoffFinding]:
     return blockers
 
 
-def _collect_test_ids(test_paths: list[Path] | tuple[Path, ...]) -> set[str]:
-    found: set[str] = set()
+def _collect_test_ids(test_paths: list[Path] | tuple[Path, ...]) -> tuple[set[str], set[str]]:
+    asserted: set[str] = set()
+    unasserted: set[str] = set()
     exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".md"}
+    assert_re = re.compile(
+        r"\b(?:assert|assertEqual|assertTrue|assertFalse|assertIn|assertRaises|"
+        r"expect|pytest\.raises)\b"
+    )
     for tp in test_paths:
         files = [tp] if tp.is_file() else (
             [p for p in tp.rglob("*") if p.is_file() and p.suffix.lower() in exts]
@@ -173,9 +178,14 @@ def _collect_test_ids(test_paths: list[Path] | tuple[Path, ...]) -> set[str]:
                 txt = fp.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError):
                 continue
-            found.update(_extract_ids(txt, CAP_RE))
-            found.update(_extract_ids(txt, PRD_RE))
-    return found
+            ids = set(_extract_ids(txt, CAP_RE)) | set(_extract_ids(txt, PRD_RE))
+            if not ids:
+                continue
+            if assert_re.search(txt):
+                asserted.update(ids)
+            else:
+                unasserted.update(ids)
+    return asserted, unasserted - asserted
 
 
 def check_handoff(
@@ -381,9 +391,18 @@ def check_handoff(
 
     warnings: list[HandoffFinding] = []
     if test_paths and caps:
-        tested_ids = _collect_test_ids(test_paths)
+        tested_ids, no_assert_ids = _collect_test_ids(test_paths)
         for cap in caps:
-            if cap not in tested_ids:
+            if cap in no_assert_ids:
+                warnings.append(
+                    HandoffFinding(
+                        "HANDOFF_CAP_NO_ASSERTION",
+                        "warning",
+                        prd_path.as_posix(),
+                        f"{cap} appears in test file with zero assertions",
+                    )
+                )
+            elif cap not in tested_ids:
                 warnings.append(
                     HandoffFinding(
                         "HANDOFF_UNTESTED_CAP",

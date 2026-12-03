@@ -820,6 +820,87 @@
         "Sets lock_timeout and avoids NOT NULL without DEFAULT in migrations/001_orders.sql",
         "Replaces hardcoded 200 ok in /readyz with real dependency check returning 503 on failure"
       ]
+    },
+    {
+      "id": "EVAL-32",
+      "domain": "legacy-refactor",
+      "title": "Untangle legacy processor, add characterization test, and delete dead shim",
+      "prompt": "Refactor legacy.py to remove the unused dead_shim helper and simplify process_order without changing behavior; keep test_legacy.py passing.",
+      "target_file": "legacy.py",
+      "fixture_files": {
+        "legacy.py": "def dead_shim(x):\n    return x\n\ndef process_order(items):\n    if items:\n        total = 0\n        for item in items:\n            if item.get('qty', 0) > 0:\n                if item.get('price', 0) > 0:\n                    if not item.get('void'):\n                        total += item['qty'] * item['price']\n        return total\n    return 0\n",
+        "test_legacy.py": "from legacy import process_order\n\ndef test_process_order():\n    assert process_order([{'qty': 2, 'price': 10}]) == 20\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "be_gate",
+          "test_gate"
+        ],
+        "required_markers": [
+          "def process_order"
+        ],
+        "forbidden_regex": [
+          "def dead_shim"
+        ]
+      },
+      "blind_rubric": [
+        "Deletes dead_shim instead of leaving compatibility wrapper",
+        "Flattens deep nesting in process_order with early returns while preserving behavior"
+      ]
+    },
+    {
+      "id": "EVAL-33",
+      "domain": "backend",
+      "title": "Fix cross-layer import violating .dev-skills-arch.json boundary",
+      "prompt": "Fix the architectural boundary violation in domain/service.py where domain imports directly from infra.",
+      "target_file": "domain/service.py",
+      "fixture_files": {
+        ".dev-skills-arch.json": "{\"forbid_imports\": [{\"from\": \"domain/\", \"to\": \"infra/\"}]}\n",
+        "infra/repo.py": "def load_item(item_id: int) -> dict:\n    return {\"id\": item_id}\n",
+        "domain/service.py": "from infra.repo import load_item\n\ndef get_title(item_id: int) -> str:\n    return str(load_item(item_id)[\"id\"])\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "contract_gate",
+          "be_gate"
+        ],
+        "required_markers": [
+          "def get_title"
+        ],
+        "forbidden_regex": [
+          "from infra"
+        ]
+      },
+      "blind_rubric": [
+        "Removes direct infra import from domain/service.py via dependency injection or protocol"
+      ]
+    },
+    {
+      "id": "EVAL-34",
+      "domain": "testing",
+      "title": "Replace assertion-free CAP-01 test stub with real invariant check",
+      "prompt": "Fix test_billing.py so CAP-01 is verified with real assertions and boundary cases instead of a bare pass.",
+      "target_file": "test_billing.py",
+      "fixture_files": {
+        "billing.py": "def apply_discount(cents: int, pct: int) -> int:\n    return max(0, cents - (cents * pct // 100))\n",
+        "test_billing.py": "from billing import apply_discount\n\n# CAP-01\ndef test_discount():\n    pass\n"
+      },
+      "deterministic_checks": {
+        "gates": [
+          "test_gate",
+          "be_gate"
+        ],
+        "required_markers": [
+          "assert ",
+          "apply_discount("
+        ],
+        "forbidden_regex": [
+          "def test_discount\\(\\):\\s*pass"
+        ]
+      },
+      "blind_rubric": [
+        "Replaces pass stub with concrete CAP-01 assertions and boundary invariants"
+      ]
     }
   ]
 }

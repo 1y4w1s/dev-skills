@@ -608,5 +608,20 @@ class TestDeliverGate(unittest.TestCase):
             w_ids = [w["rule_id"] for w in rep.get("warnings", [])]
             self.assertEqual(w_ids, ["HANDOFF_UNTESTED_CAP"])
 
+
+    def test_handoff_gate_warns_cap_without_assertions(self):
+        import handoff_gate
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            tfile = base / "test_stub.py"
+            prd.write_text("# PRD\n- CAP-01 A\n", encoding="utf-8")
+            arch.write_text("# Arch\n- CAP-01\n", encoding="utf-8")
+            tfile.write_text("# CAP-01\ndef test_stub():\n    pass\n", encoding="utf-8")
+            rep = handoff_gate.check_handoff(prd, arch, test_paths=[tfile])
+            w_ids = [w["rule_id"] for w in rep.get("warnings", [])]
+            self.assertEqual(w_ids, ["HANDOFF_CAP_NO_ASSERTION"])
+
 if __name__ == "__main__":
     unittest.main()

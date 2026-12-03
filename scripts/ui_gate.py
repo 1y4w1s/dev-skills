@@ -41,6 +41,7 @@ UI_RULE_IDS = (
     "UI_JAVASCRIPT_HREF",
     "UI_ZOOM_DISABLED_VIEWPORT",
     "UI_DECODE_ERROR",
+    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
 )
 
 REFLOW_PROPS = {
@@ -1584,6 +1585,24 @@ def _check_jsx_file(
         is_wrapper = bool(base_toks & (OVERFLOW_GUARD_TW | wrappers))
         if not self_closing and tag not in VOID_TAGS:
             stack.append((tag, is_wrapper))
+    if (
+        len(text.splitlines()) > 250
+        and ("fetch(" in text or "axios." in text)
+        and ("useEffect(" in text or "useState(" in text)
+    ):
+        findings.append(
+            UiFinding(
+                "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+                "warning",
+                rel_file,
+                1,
+                messages.get(
+                    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+                    "Component >250 lines mixes fetch, state hooks, and JSX",
+                ),
+                f"{len(text.splitlines())} lines mixing fetch, state hooks, and JSX",
+            )
+        )
     return findings, unknowns
 
 
@@ -2062,7 +2081,10 @@ def check_path_report(
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=scroll_wrappers,
         )
-        warnings = tuple(_check_doctrine_file(target, target.name)) if doctrine else ()
+        file_warns = [f for f in findings if f.severity == "warning"]
+        findings = [f for f in findings if f.severity != "warning"]
+        doc_warns = _check_doctrine_file(target, target.name) if doctrine else ()
+        warnings = tuple([*file_warns, *doc_warns])
     else:
         ui_files = [
             p
@@ -2100,7 +2122,8 @@ def check_path_report(
                 wrapped_classes=wrapped_classes,
                 extra_scroll_wrappers=scroll_wrappers,
             )
-            findings.extend(f_file)
+            findings.extend(f for f in f_file if f.severity != "warning")
+            warnings_list.extend(f for f in f_file if f.severity == "warning")
             unknowns.extend(u_file)
             if doctrine:
                 warnings_list.extend(_check_doctrine_file(path, rel_str))

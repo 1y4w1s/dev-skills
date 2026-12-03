@@ -11,8 +11,8 @@ description: Upper-funnel workflow for untangling legacy spaghetti codebases ("�
 
 ## Mandatory 4-Step Untangling Protocol
 1. **Map Hotspots & Seams First (Read-Only)**:
-   - Rank candidate files by `size × caller fan-in × nesting/complexity` instead of picking by intuition.
-   - Identify zero-caller dead code first (delete before refactoring live paths) and locate the narrowest seam (I/O boundary, pure transform, or stable interface).
+   - Run `python scripts/hotspot_scan.py check . --top 15` to rank files by `lines × caller fan-in × nesting` and surface zero-caller dead files instead of guessing.
+   - Delete zero-caller dead code first and locate the narrowest seam (I/O boundary, pure transform, or stable interface).
 2. **Lock Behavior Before Splitting (Characterization First)**:
    - Never refactor structure and change business behavior in the same diff.
    - If the target lacks regression coverage, write characterization tests (input → output / snapshot / DB-state assertions) against its **public boundary** and verify green **before** moving code.

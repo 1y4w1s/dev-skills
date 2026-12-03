@@ -1415,6 +1415,29 @@ def _scan_js_ts_file(
                 'Array.forEach(async ...) does not await callbacks; use for..of or Promise.all',
             )
         )
+    js_depth = 0
+    js_peak = 0
+    for ch in cleaned:
+        if ch == "{":
+            js_depth += 1
+            if js_depth > js_peak:
+                js_peak = js_depth
+        elif ch == "}":
+            js_depth = max(0, js_depth - 1)
+    if js_peak > 6:
+        findings.append(
+            Finding(
+                "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                "warning",
+                rel_str,
+                1,
+                messages.get(
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "High nesting depth in JS/TS module; simplify control flow",
+                ),
+                f"max brace nesting {js_peak} > 6",
+            )
+        )
     js_loop_re = re.compile(r"\b(?:for|while)\s*\([^)]*\)\s*\{")
     js_io_re = re.compile(
         r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("

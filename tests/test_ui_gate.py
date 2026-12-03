@@ -194,7 +194,10 @@ class TestUiGate(unittest.TestCase):
             (base / "bad_gbk.html").write_bytes("<h1>中文</h1>".encode("gbk"))
             findings = ui_gate.check_path(base, lang="zh-CN")
             found_rules = {f.rule_id for f in findings}
-            self.assertEqual(found_rules, set(ui_gate.UI_RULE_IDS))
+            self.assertEqual(
+                found_rules,
+                set(ui_gate.UI_RULE_IDS) - {"UI_GIANT_COMPONENT_OR_MIXED_CONCERNS"},
+            )
             details = {f.detail for f in findings}
             for expected in (
                 "transform: scale(0.0)",
@@ -1048,6 +1051,22 @@ class TestUiGate(unittest.TestCase):
             rep = ui_gate.check_path_report(fp, lang='en')
             hits = [f for f in rep.findings if f.rule_id == 'UI_DIV_CLICK_NO_SEMANTICS']
             self.assertEqual(hits, [])
+
+
+    def test_giant_tsx_component_emits_non_blocking_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "Giant.tsx"
+            body = (
+                "const [x, setX] = useState(0);\nfetch('/api/x');\n"
+                + ("const k = 1;\n" * 260)
+            )
+            f.write_text(body, encoding="utf-8")
+            rep = ui_gate.check_path_report(f, lang="en")
+            self.assertEqual(rep.status, "PASS")
+            self.assertEqual(
+                [w.rule_id for w in rep.warnings],
+                ["UI_GIANT_COMPONENT_OR_MIXED_CONCERNS"],
+            )
 
 if __name__ == "__main__":
     unittest.main()

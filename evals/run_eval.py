@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
+import contract_gate  # noqa: E402
 import db_gate  # noqa: E402
 import doc_gate  # noqa: E402
 import handoff_gate  # noqa: E402
@@ -42,6 +43,7 @@ ACTIVE_DOMAINS = {
     "docs-orchestrator",
     "systematic-debugging",
     "change-impact",
+    "legacy-refactor",
 }
 VALID_GATES = {
     "db_gate",
@@ -54,6 +56,7 @@ VALID_GATES = {
     "doc_gate",
     "ui_runtime_probe",
     "handoff_gate",
+    "contract_gate",
 }
 VALID_DOC_PROFILES = {"general", "prd", "adr"}
 
@@ -432,6 +435,13 @@ def grade_arm(
             if not rep_h["passed"]:
                 reasons.append(
                     f"handoff_gate={rep_h['status']} ({len(rep_h['findings'])} findings)"
+                )
+        elif gate_name == "contract_gate":
+            rep = contract_gate.check_path_report(gate_target, lang="en", no_suppress=True)
+            if rep.findings or (strict_unknown and rep.unknowns):
+                reasons.append(
+                    f"contract_gate={rep.status} "
+                    f"({len(rep.findings)} findings, {len(rep.unknowns)} unknowns)"
                 )
     out: dict[str, Any] = {
         "passed": len(reasons) == 0,
