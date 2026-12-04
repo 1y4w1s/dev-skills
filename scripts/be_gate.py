@@ -771,24 +771,44 @@ def _scan_python_file(
             if (
                 isinstance(nd.iter, ast.Call)
                 and (_resolve_dotted(nd.iter.func, aliases) or "").rsplit(".", 1)[-1] == "range"
+                and len(nd.iter.args) == 1
+                and isinstance(nd.iter.args[0], ast.Constant)
+                and isinstance(nd.iter.args[0].value, int)
+                and 1 <= nd.iter.args[0].value <= 10
             ):
                 return True
             for sub in ast.walk(nd):
-                if isinstance(sub, ast.Try):
-                    return True
                 if (
                     isinstance(sub, ast.Call)
                     and (_resolve_dotted(sub.func, aliases) or "").rsplit(".", 1)[-1] == "sleep"
                 ):
                     return True
+                if isinstance(sub, ast.Name) and "backoff" in sub.id.lower():
+                    return True
             return False
 
         def _iter_ns(nd: ast.AST, lp: bool):
             yield nd, lp
-            next_lp = lp or (
-                isinstance(nd, (ast.For, ast.AsyncFor, ast.While, *_COMP_NODES))
-                and not _is_retry_lp(nd)
-            )
+            if isinstance(nd, (ast.For, ast.AsyncFor)):
+                yield from _iter_ns(nd.iter, lp)
+                next_lp = lp or (not _is_retry_lp(nd))
+                yield from _iter_ns(nd.target, next_lp)
+                for ch in reversed(nd.body + nd.orelse):
+                    if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        yield from _iter_ns(ch, next_lp)
+                return
+            if isinstance(nd, _COMP_NODES):
+                for idx_g, g in enumerate(nd.generators):
+                    yield from _iter_ns(g.iter, lp if idx_g == 0 else True)
+                    yield from _iter_ns(g.target, True)
+                    for if_nd in g.ifs:
+                        yield from _iter_ns(if_nd, True)
+                for fn_attr in ("elt", "key", "value"):
+                    sub_el = getattr(nd, fn_attr, None)
+                    if sub_el is not None:
+                        yield from _iter_ns(sub_el, True)
+                return
+            next_lp = lp or isinstance(nd, ast.While)
             for ch in reversed(list(ast.iter_child_nodes(nd))):
                 if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     yield from _iter_ns(ch, next_lp)
@@ -980,6 +1000,17 @@ def _scan_python_file(
                         cands = {io_cname} if io_cname else set()
                         if cur_module and io_cname and "." not in io_cname:
                             cands.add(f"{cur_module}.{io_cname}")
+                        is_dao_get = (
+                            isinstance(node.func, ast.Attribute)
+                            and io_short == "get"
+                            and bool(
+                                re.search(
+                                    r"(?:^|\.)(?:repo|db|dao|store|service|model)\b",
+                                    io_cname or "",
+                                    re.I,
+                                )
+                            )
+                        )
                         if (
                             (cands & repo_io_helpers)
                             or (
@@ -988,6 +1019,7 @@ def _scan_python_file(
                             )
                         ) and (
                             isinstance(node.func, ast.Name)
+                            or is_dao_get
                             or (
                                 isinstance(node.func, ast.Attribute)
                                 and io_short not in {

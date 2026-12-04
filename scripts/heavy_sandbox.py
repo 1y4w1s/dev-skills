@@ -282,7 +282,8 @@ def run_pg_migration_replay(
             return {"status": "PASS", "applied": alembic_cnt, "engine": "alembic-ast"}
         return {"status": "N/A", "applied": 0, "reason": "no sql migrations"}
     blob = "\n".join(sf.read_text(encoding="utf-8") for sf in sql_files)
-    m_bad = _PG_INVALID_RE.search(blob)
+    sql_no_comments = re.sub(r"/\*.*?\*/|--[^\n]*", " ", blob, flags=re.S)
+    m_bad = _PG_INVALID_RE.search(sql_no_comments)
     if m_bad:
         return {
             "status": "FAIL",

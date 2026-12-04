@@ -77,6 +77,9 @@ jobs:
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'bad.sql').write_text('DROP TABLE u;', encoding='utf-8'); (d / 'test_bad.py').write_text('def test_x():\n    assert True\n', encoding='utf-8'); (d / 'agent.py').write_text('from openai import OpenAI\nOpenAI().chat.completions.create(model=\x22gpt-5\x22, messages=[])\n', encoding='utf-8'); (d / 'Dockerfile').write_text('FROM python:latest\nCMD python app.py\n', encoding='utf-8'); checks = [('db_gate.py', 'DB_DESTRUCTIVE_DDL'), ('test_gate.py', 'TEST_TRIVIAL_ASSERT'), ('ai_gate.py', 'AI_CALL_MISSING_TIMEOUT'), ('rel_gate.py', 'REL_DOCKER_LATEST_OR_UNTAGGED')]; [None for g, r in checks for p in [subprocess.run([sys.executable, f'scripts/{g}', 'check', str(d), '--lang', 'en'], capture_output=True, text=True, encoding='utf-8', errors='replace')] if not (p.returncode == 1 and r in (p.stdout + p.stderr)) and (_ for _ in ()).throw(AssertionError((g, p.returncode, p.stdout, p.stderr)))]"
       - name: Smoke-test eval grader CLI (strict UNKNOWN & exit code)
         run: python evals/run_eval.py smoke
+      - name: Verify live FastAPI /readyz ASGI fault probe (must catch false 200 and pass 503)
+        run: |
+          python -c "import sys; sys.path.insert(0, 'scripts'); from fastapi import Depends, FastAPI, HTTPException; import heavy_sandbox; get_db = lambda: 'ok'; bad = FastAPI(); bad.get('/readyz')(lambda: {'status': 'ok'}); r_bad = heavy_sandbox.run_readyz_asgi_fault_probe(bad, dep_overrides={get_db: lambda: (_ for _ in ()).throw(RuntimeError('down'))}); assert r_bad['status'] == 'FAIL', r_bad; good = FastAPI(); good.get('/readyz')(lambda _db=Depends(get_db): {'status': 'ok'}); r_good = heavy_sandbox.run_readyz_asgi_fault_probe(good, dep_overrides={get_db: lambda: (_ for _ in ()).throw(HTTPException(status_code=503))}); assert r_good['status'] == 'PASS', r_good"
       - name: Verify UI runtime probe explicit SKIPPED when browser absent
         run: |
           python -c "import sys; sys.path.insert(0, 'scripts'); sys.modules['playwright'] = None; import ui_runtime_probe; d = ui_runtime_probe.probe_target('examples/ui-slop-after/index.html'); assert d['status'] == 'SKIPPED_MISSING_RUNTIME' and d['passed'] is None, d"
@@ -117,7 +120,7 @@ jobs:
       - name: Install Tier 1 pro engines (zizmor + semgrep)
         run: python -m pip install zizmor semgrep
       - name: Run Tier 1 L3b runner (workflows + migration replay)
-        run: python scripts/l3b_runner.py check . --format json
+        run: python scripts/l3b_runner.py check . --allow-skipped --format json
       - name: Run sec_gate with Semgrep taint engine (dogfood + negative control)
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', '.', '--exclude', 'tests', '--lang', 'en', '--strict-unknown', '--no-suppress', '--format', 'json'], capture_output=True, text=True); d = json.loads(p.stdout); assert p.returncode == 0 and d['engine'] == 'semgrep+ast' and d['status'] == 'PASS', d"

@@ -365,11 +365,20 @@ def build_repo_index(
         except (OSError, json.JSONDecodeError):
             cache_data = {}
     if use_cache and cache_only and cache_fp.is_file() and cache_data:
-        valid_entries = {
-            rel: ent
-            for rel, ent in cache_data.items()
-            if isinstance(ent, dict) and ent.get("schema") == CACHE_SCHEMA
-        }
+        valid_entries = {}
+        for rel, ent in cache_data.items():
+            if not isinstance(ent, dict) or ent.get("schema") != CACHE_SCHEMA:
+                continue
+            fp_c = root / rel
+            try:
+                st_c = fp_c.stat()
+            except OSError:
+                valid_entries = {}
+                break
+            if st_c.st_mtime_ns != ent.get("mtime_ns") or st_c.st_size != ent.get("size"):
+                valid_entries = {}
+                break
+            valid_entries[rel] = ent
         if valid_entries:
             defined_symbols = {}
             all_symbols = set()

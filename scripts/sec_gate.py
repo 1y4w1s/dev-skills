@@ -2083,7 +2083,9 @@ def _scan_js_ts(
                     )
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
-        m_destr = re.match(r"^\s*(?:const|let|var)\s+\{([^}]+)\}\s*=\s*(.+)", line)
+        m_destr = re.match(
+            r"^\s*(?:const|let|var)\s+\{([^}]+)\}(?:\s*:\s*[^=]+)?\s*=\s*(.+)", line
+        )
         if m_destr and (
             re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", raw_line)
             or m_destr.group(2).strip().rstrip(";") in tainted_js_vars
@@ -2095,7 +2097,9 @@ def _scan_js_ts(
                 vname = tok.split(":", 1)[1].strip() if ":" in tok else tok
                 if re.fullmatch(r"[A-Za-z_$][\w$]*", vname):
                     tainted_js_vars.add(vname)
-        m_assign = re.match(r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)", line)
+        m_assign = re.match(
+            r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)", line
+        )
         if m_assign:
             lhs = m_assign.group(1)
             rhs = m_assign.group(2).strip().rstrip(";")
@@ -3317,7 +3321,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(
                 f"[{status}] sec_gate ({rep.scanned_files} file(s), "
-                f"{len(findings)} finding(s), {len(rep.unknowns)} unknown(s))"
+                f"{len(findings)} finding(s), {len(rep.unknowns)} unknown(s), engine={rep.engine})"
             )
             for f in findings:
                 print(f"  - [{f.rule_id}] {f.file}:{f.line} {f.message} ({f.detail})")

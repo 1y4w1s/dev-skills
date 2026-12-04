@@ -201,5 +201,12 @@ class TestHeavySandbox(unittest.TestCase):
                 )
             self.assertEqual(rep_req["status"], "FAIL")
 
+            (mig / "001.sql").write_text(
+                "-- STRICT is used only in comment\nCREATE TABLE ok_tbl (id INT PRIMARY KEY);",
+                encoding="utf-8",
+            )
+            rep_cmt = heavy_sandbox.run_pg_migration_replay(base)
+            self.assertEqual(rep_cmt["status"], "PASS", rep_cmt)
+
 if __name__ == "__main__":
     unittest.main()

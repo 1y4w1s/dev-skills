@@ -926,5 +926,36 @@ class TestBeGate(unittest.TestCase):
             n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
             self.assertEqual(len(n1), 2, n1)
 
+    def test_loop_iter_expr_exempt_and_dao_get_and_try_attempt_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "dao.py").write_text(
+                "class Repo:\n"
+                "    def get(self, cur, k: str):\n"
+                "        return cur.execute('SELECT 1', (k,))\n"
+                "def fetch_batch(cur):\n"
+                "    return cur.fetchall()\n",
+                encoding="utf-8",
+            )
+            (base / "api.py").write_text(
+                "from dao import fetch_batch\n"
+                "def handler(repo, cur, keys: list[str], attempt_urls: list[str]):\n"
+                "    out = []\n"
+                "    for row in fetch_batch(cur):\n"
+                "        out.append(row)\n"
+                "    for k in keys:\n"
+                "        repo.get(cur, k)\n"
+                "    for attempt in attempt_urls:\n"
+                "        try:\n"
+                "            repo.get(cur, attempt)\n"
+                "        except RuntimeError:\n"
+                "            pass\n"
+                "    return out\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base / "api.py", lang="en")
+            n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
+            self.assertEqual([f.line for f in n1], [7, 10], n1)
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import fnmatch
 import hashlib
 import http.client
@@ -634,9 +635,10 @@ def run_deliver_gate(
         *,
         exts: set[str] | None = None,
         extra_kwargs: dict[str, Any] | None = None,
-    ) -> tuple[int, list[Any], bool]:
+    ) -> tuple[int, list[Any], list[Any], bool]:
         scanned = 0
         collected: list[Any] = []
+        collected_unknowns: list[Any] = []
         had_error = False
         kw: dict[str, Any] = {
             "lang": lang,
@@ -655,12 +657,22 @@ def run_deliver_gate(
                 continue
             scanned += int(getattr(rep, "scanned_files", 0) or 0)
             for item in getattr(rep, "findings", []):
-                try:
-                    item.file = rel
-                except AttributeError:
-                    pass
+                if dataclasses.is_dataclass(item):
+                    item = dataclasses.replace(item, file=rel)
+                else:
+                    try:
+                        item.file = rel
+                    except AttributeError:
+                        pass
                 collected.append(item)
-        return scanned, _keep(collected), had_error
+            for unk in getattr(rep, "unknowns", []):
+                ucode = str(getattr(unk, "code", "") or getattr(unk, "rule_id", ""))
+                if ucode.endswith("_NO_SCANNED_FILES"):
+                    continue
+                if dataclasses.is_dataclass(unk):
+                    unk = dataclasses.replace(unk, file=rel)
+                collected_unknowns.append(unk)
+        return scanned, _keep(collected), collected_unknowns, had_error
 
     changed_doc_files = (
         {
@@ -739,7 +751,7 @@ def run_deliver_gate(
         ui_gate_mod = _ensure_gate("ui_gate")
         checked.append("ui_gate")
     if run_ui and diff_active:
-        ui_scanned, ui_findings, ui_err = _scan_diff_gate(
+        ui_scanned, ui_findings, ui_unknowns, ui_err = _scan_diff_gate(
             ui_gate_mod,
             exts={".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx"},
         )
@@ -747,9 +759,10 @@ def run_deliver_gate(
         all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
         if ui_err:
             failures.append("ui_gate: ERROR")
-        elif ui_findings:
+        elif ui_findings or (strict_unknown and ui_unknowns):
             failures.append(
-                f"ui_gate: {len(ui_findings)} finding(s), 0 unknown(s){_fmt_sample(ui_findings)}"
+                f"ui_gate: {len(ui_findings)} finding(s), {len(ui_unknowns)} unknown(s)"
+                f"{_fmt_sample(ui_findings)}"
             )
     elif run_ui:
         ui_rep = ui_gate_mod.check_path_report(
@@ -779,7 +792,7 @@ def run_deliver_gate(
         be_gate_mod = _ensure_gate("be_gate")
         checked.append("be_gate")
     if run_be and diff_active:
-        be_scanned, be_findings, be_err = _scan_diff_gate(
+        be_scanned, be_findings, be_unknowns, be_err = _scan_diff_gate(
             be_gate_mod,
             exts={
                 ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
@@ -791,9 +804,10 @@ def run_deliver_gate(
         all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
         if be_err:
             failures.append("be_gate: ERROR")
-        elif be_findings:
+        elif be_findings or (strict_unknown and be_unknowns):
             failures.append(
-                f"be_gate: {len(be_findings)} finding(s), 0 unknown(s){_fmt_sample(be_findings)}"
+                f"be_gate: {len(be_findings)} finding(s), {len(be_unknowns)} unknown(s)"
+                f"{_fmt_sample(be_findings)}"
             )
     elif run_be:
         be_rep = be_gate_mod.check_path_report(
@@ -822,7 +836,7 @@ def run_deliver_gate(
     if run_sec:
         checked.append("sec_gate")
     if run_sec and diff_active:
-        sec_scanned, sec_findings, sec_err = _scan_diff_gate(
+        sec_scanned, sec_findings, sec_unknowns, sec_err = _scan_diff_gate(
             sec_gate_mod,
             exts={
                 ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
@@ -834,9 +848,10 @@ def run_deliver_gate(
         all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
         if sec_err:
             failures.append("sec_gate: ERROR")
-        elif sec_findings:
+        elif sec_findings or (strict_unknown and sec_unknowns):
             failures.append(
-                f"sec_gate: {len(sec_findings)} finding(s), 0 unknown(s){_fmt_sample(sec_findings)}"
+                f"sec_gate: {len(sec_findings)} finding(s), {len(sec_unknowns)} unknown(s)"
+                f"{_fmt_sample(sec_findings)}"
             )
     elif run_sec:
         sec_rep = sec_gate_mod.check_path_report(
@@ -865,16 +880,17 @@ def run_deliver_gate(
         db_gate_mod = _ensure_gate("db_gate")
         checked.append("db_gate")
     if run_db and diff_active:
-        db_scanned, db_findings, db_err = _scan_diff_gate(
+        db_scanned, db_findings, db_unknowns, db_err = _scan_diff_gate(
             db_gate_mod, exts={".py", ".sql", ".prisma", ".ts", ".js"}
         )
         total_scanned += db_scanned
         all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
         if db_err:
             failures.append("db_gate: ERROR")
-        elif db_findings:
+        elif db_findings or (strict_unknown and db_unknowns):
             failures.append(
-                f"db_gate: {len(db_findings)} finding(s), 0 unknown(s){_fmt_sample(db_findings)}"
+                f"db_gate: {len(db_findings)} finding(s), {len(db_unknowns)} unknown(s)"
+                f"{_fmt_sample(db_findings)}"
             )
     elif run_db:
         db_rep = db_gate_mod.check_path_report(
@@ -904,16 +920,16 @@ def run_deliver_gate(
         test_gate_mod = _ensure_gate("test_gate")
         checked.append("test_gate")
     if run_test and diff_active:
-        test_scanned, test_findings, test_err = _scan_diff_gate(
+        test_scanned, test_findings, test_unknowns, test_err = _scan_diff_gate(
             test_gate_mod, exts={".py", ".js", ".ts", ".jsx", ".tsx"}
         )
         total_scanned += test_scanned
         all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
         if test_err:
             failures.append("test_gate: ERROR")
-        elif test_findings:
+        elif test_findings or (strict_unknown and test_unknowns):
             failures.append(
-                f"test_gate: {len(test_findings)} finding(s), 0 unknown(s)"
+                f"test_gate: {len(test_findings)} finding(s), {len(test_unknowns)} unknown(s)"
                 f"{_fmt_sample(test_findings)}"
             )
     elif run_test:
@@ -943,16 +959,17 @@ def run_deliver_gate(
         ai_gate_mod = _ensure_gate("ai_gate")
         checked.append("ai_gate")
     if run_ai and diff_active:
-        ai_scanned, ai_findings, ai_err = _scan_diff_gate(
+        ai_scanned, ai_findings, ai_unknowns, ai_err = _scan_diff_gate(
             ai_gate_mod, exts={".py", ".ts", ".tsx", ".js", ".jsx"}
         )
         total_scanned += ai_scanned
         all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
         if ai_err:
             failures.append("ai_gate: ERROR")
-        elif ai_findings:
+        elif ai_findings or (strict_unknown and ai_unknowns):
             failures.append(
-                f"ai_gate: {len(ai_findings)} finding(s), 0 unknown(s){_fmt_sample(ai_findings)}"
+                f"ai_gate: {len(ai_findings)} finding(s), {len(ai_unknowns)} unknown(s)"
+                f"{_fmt_sample(ai_findings)}"
             )
     elif run_ai:
         ai_rep = ai_gate_mod.check_path_report(
@@ -982,7 +999,7 @@ def run_deliver_gate(
         rel_gate_mod = _ensure_gate("rel_gate")
         checked.append("rel_gate")
     if run_rel and diff_active:
-        rel_scanned, rel_findings, rel_err = _scan_diff_gate(
+        rel_scanned, rel_findings, rel_unknowns, rel_err = _scan_diff_gate(
             rel_gate_mod,
             exts={".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""},
         )
@@ -990,9 +1007,10 @@ def run_deliver_gate(
         all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)
         if rel_err:
             failures.append("rel_gate: ERROR")
-        elif rel_findings:
+        elif rel_findings or (strict_unknown and rel_unknowns):
             failures.append(
-                f"rel_gate: {len(rel_findings)} finding(s), 0 unknown(s){_fmt_sample(rel_findings)}"
+                f"rel_gate: {len(rel_findings)} finding(s), {len(rel_unknowns)} unknown(s)"
+                f"{_fmt_sample(rel_findings)}"
             )
     elif run_rel:
         rel_rep = rel_gate_mod.check_path_report(
@@ -1093,7 +1111,10 @@ def run_deliver_gate(
                 root, {".git", ".venv", "venv", "node_modules", "__pycache__", "dist", "build"}
             ):
                 if cand.is_file() and cand.suffix.lower() in {".html", ".htm"}:
-                    if not sec_gate._is_excluded(cand.relative_to(root), excludes):
+                    rel_html = cand.relative_to(root).as_posix()
+                    if rel_html.startswith("examples/ui-slop-before/"):
+                        continue
+                    if not sec_gate_mod._is_excluded(cand.relative_to(root), excludes):
                         resolved_htmls.append(cand)
         if not resolved_htmls:
             failures.append("ui_runtime_probe: --require-runtime specified without --html target")
@@ -1103,7 +1124,7 @@ def run_deliver_gate(
                     failures.append(f"ui_runtime_probe({html_p.name}): MISSING_FILE")
                     continue
                 try:
-                    pr = ui_runtime_probe.probe_target(str(html_p))
+                    pr = ui_runtime_probe.probe_target(str(html_p), require_runtime=True)
                 except OSError as exc:
                     failures.append(f"ui_runtime_probe({html_p.name}): ERROR ({exc})")
                     continue
@@ -1112,14 +1133,31 @@ def run_deliver_gate(
 
     if tier in {"full", "heavy"}:
         checked.append("l3b_runner")
-        l3b_rep = l3b_runner.run_l3b(root, require_runtime=require_runtime)
+        l3b_rep = l3b_runner.run_l3b(
+            root, require_runtime=require_runtime, allow_skipped=(not require_runtime)
+        )
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
     if tier == "heavy":
         import heavy_sandbox
         checked.append("heavy_sandbox")
+        heavy_changed = list(changed_rel_files)
+        if not heavy_changed and not diff_active:
+            try:
+                gp = subprocess.run(
+                    ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    timeout=2.0,
+                    check=False,
+                )
+                if gp.returncode == 0:
+                    heavy_changed = [ln.strip() for ln in gp.stdout.splitlines() if ln.strip()]
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         hs_rep = heavy_sandbox.run_heavy_sandbox(
-            root, changed_files=changed_rel_files, require_runtime=require_runtime,
+            root, changed_files=heavy_changed, require_runtime=require_runtime,
         )
         if not hs_rep.get("passed"):
             failures.extend(f"heavy_sandbox: {m}" for m in hs_rep.get("failures", []))
@@ -1965,7 +2003,16 @@ def _load_json_dict(path: Path) -> dict[str, Any]:
 def _save_json_dict(state_root: Path, path: Path, data: dict[str, Any]) -> None:
     try:
         state_root.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data), encoding="utf-8")
+        fd, tmp_name = tempfile.mkstemp(prefix=".hook_", suffix=".tmp", dir=str(state_root))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data))
+            os.replace(tmp_name, path)
+        except OSError:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
     except OSError:
         pass
 

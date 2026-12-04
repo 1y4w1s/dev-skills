@@ -1223,5 +1223,38 @@ class TestDeliverGate(unittest.TestCase):
                 rep['findings'],
             )
 
+    def test_diff_mode_subdirectory_files_not_dropped(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'app' / 'pkg').mkdir(parents=True)
+            (root / 'app' / 'client.js').write_text("export const ok = 1;\n", encoding='utf-8')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'app' / 'client.js').write_text(
+                "export function ping(req) {\n"
+                "  const q = req.query.sql;\n"
+                "  return db.query(q);\n"
+                "}\n",
+                encoding='utf-8',
+            )
+            (root / 'app' / 'pkg' / 'new_bad.py').write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            )
+            rep_diff = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
+            self.assertFalse(rep_diff['passed'], rep_diff)
+            files_hit = {f['file'] for f in rep_diff['findings']}
+            self.assertIn('app/client.js', files_hit)
+            self.assertIn('app/pkg/new_bad.py', files_hit)
+
 if __name__ == "__main__":
     unittest.main()

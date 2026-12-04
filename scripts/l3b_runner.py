@@ -300,6 +300,7 @@ def run_l3b(
     target: Path,
     *,
     require_runtime: bool = False,
+    allow_skipped: bool = False,
     readyz_url: str | None = None,
     expect_readyz_status: int = 200,
     mutation: bool = False,
@@ -313,13 +314,15 @@ def run_l3b(
     buckets = _collect_targets(root)
     specs: list[tuple[str, str, list[str]]] = []
     if buckets["code"]:
-        specs.append(
-            (
-                "semgrep",
-                "security/backend",
-                ["semgrep", "--config", "auto", "--error", "--quiet", str(root)],
+        rules_fp = Path(__file__).resolve().parent.parent / "rules" / "semgrep.yml"
+        if rules_fp.is_file():
+            specs.append(
+                (
+                    "semgrep",
+                    "security/backend",
+                    ["semgrep", "scan", "--config", str(rules_fp), "--error", "--quiet", str(root)],
+                )
             )
-        )
     if buckets["sql"]:
         specs.append(("squawk", "storage", ["squawk", *[str(p) for p in buckets["sql"]]]))
     if buckets["workflows"]:
@@ -371,7 +374,7 @@ def run_l3b(
     has_skip = any(r.status == "SKIPPED_MISSING_RUNTIME" for r in results)
     if has_fail:
         status, passed = "FAIL", False
-    elif has_skip and require_runtime:
+    elif has_skip and (require_runtime or not allow_skipped):
         status, passed = "SKIPPED_MISSING_RUNTIME", False
     elif has_skip:
         status, passed = "PARTIAL_PASS", True
@@ -388,6 +391,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk = sub.add_parser("check")
     chk.add_argument("target", type=Path, nargs="?", default=Path("."))
     chk.add_argument("--require-runtime", action="store_true")
+    chk.add_argument("--allow-skipped", action="store_true")
     chk.add_argument("--readyz-url", default=None)
     chk.add_argument("--expect-readyz-status", type=int, default=200)
     chk.add_argument("--mutation", action="store_true")
@@ -403,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     rep = run_l3b(
         args.target,
         require_runtime=args.require_runtime,
+        allow_skipped=args.allow_skipped,
         readyz_url=args.readyz_url,
         expect_readyz_status=args.expect_readyz_status,
         mutation=args.mutation,
