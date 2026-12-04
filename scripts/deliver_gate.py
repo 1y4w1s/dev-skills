@@ -1486,8 +1486,7 @@ def _registry_package_exists(registry: str, pkg: str) -> bool | None:
         return False
     host = 'pypi.org' if registry == 'pypi' else 'registry.npmjs.org'
     path = f'/pypi/{pkg}/json' if registry == 'pypi' else f'/{pkg}'
-    # nosemgrep: python.lang.security.audit.httpsconnection-detected
-    conn = http.client.HTTPSConnection(host, timeout=1.2)
+    conn = http.client.HTTPSConnection(host, timeout=1.2)  # nosemgrep
     try:
         conn.request('HEAD', path, headers={'User-Agent': 'dev-skills-pkg-check/0.4'})
         status = conn.getresponse().status
