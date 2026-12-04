@@ -28,9 +28,14 @@ class TestL3bRunner(unittest.TestCase):
             miss = l3b_runner.run_l3b(base, require_runtime=True, which_fn=lambda _b: None)
             self.assertEqual(miss["status"], "SKIPPED_MISSING_RUNTIME")
             self.assertFalse(miss["passed"])
-            part = l3b_runner.run_l3b(base, require_runtime=False, which_fn=lambda _b: None)
-            self.assertEqual(part["status"], "PARTIAL_PASS")
-            self.assertTrue(part["passed"])
+            part_default = l3b_runner.run_l3b(base, require_runtime=False, which_fn=lambda _b: None)
+            self.assertEqual(part_default["status"], "SKIPPED_MISSING_RUNTIME")
+            self.assertFalse(part_default["passed"])
+            part_allowed = l3b_runner.run_l3b(
+                base, require_runtime=False, allow_skipped=True, which_fn=lambda _b: None
+            )
+            self.assertEqual(part_allowed["status"], "PARTIAL_PASS")
+            self.assertTrue(part_allowed["passed"])
             ok = l3b_runner.run_l3b(
                 base,
                 which_fn=lambda b: b,
