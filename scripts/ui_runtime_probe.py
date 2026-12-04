@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -399,6 +400,11 @@ def _resolve_axe_source(axe_script_path: Path | None = None) -> str | None:
     for cand in cands:
         if cand.is_file():
             return cand.read_text(encoding="utf-8")
+    spec = importlib.util.find_spec("axe_playwright_python")
+    if spec and spec.origin:
+        for cand in sorted(Path(spec.origin).parent.rglob("axe*.js")):
+            if cand.is_file():
+                return cand.read_text(encoding="utf-8")
     return None
 
 def _default_playwright_loader() -> Any | None:

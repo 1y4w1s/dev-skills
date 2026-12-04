@@ -91,16 +91,11 @@ jobs:
           python-version: "3.11"
       - name: Install Playwright Chromium & axe-core
         run: |
-          python -m pip install playwright
+          python -m pip install playwright axe-playwright-python
           python -m playwright install chromium --with-deps
-          npm install --no-save --ignore-scripts axe-core
       - name: Live Chromium DOM + axe-core probe self-test (must PASS)
-        env:
-          DEV_SKILLS_AXE_JS: ./node_modules/axe-core/axe.min.js
         run: python scripts/ui_runtime_probe.py self-test
       - name: Live Chromium DOM + axe-core probe on after example (must PASS)
-        env:
-          DEV_SKILLS_AXE_JS: ./node_modules/axe-core/axe.min.js
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'examples/ui-slop-after/index.html', '--require-runtime', '--format', 'json'], capture_output=True, text=True, check=True); d = json.loads(p.stdout); assert d['status'] == 'PASS' and d['viewports'][0]['axe_engine'] == 'axe-core', d"
       - name: Live Chromium DOM probe on before example (must FAIL)
