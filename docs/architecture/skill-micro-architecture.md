@@ -40,3 +40,4 @@ source_files:
 - **按确定性硬不变量按需启用 `L3a` / `L3b`**：
   - 适合建 `L3a`/`L3b` 的域：`docs`、`frontend`、`backend`（并发锁/幂等）、`storage`（迁移/原子写）、`security`（密钥/注入/路径穿越）、`testing`、`release`。
   - 偏决策不强造脆弱脚本的域：`prd`、`ux-design`（与 `frontend` 共享探针）、`arch`。
+

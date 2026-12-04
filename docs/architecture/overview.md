@@ -44,7 +44,7 @@ source_files:
 
 # 系统架构、自动路由与防幻觉边界总览
 
-> updated 2026-12-03 · v0.3.0
+> updated 2026-12-04 · v0.3.0
 
 ## 1. 项目一句话定位
 `dev-skills` 是一套按 11 个软件工程领域模块化演进的自动路由 Agent Skills 集合包与零依赖 Python 确定性质量门禁，遵循 [Skill 4 层微架构规范](skill-micro-architecture.md)，通过渐进加载、写审分离与分层验证防止 AI 幻觉、规则互搏与文档/UI 漂移。
@@ -93,3 +93,5 @@ source_files:
 - **当前已实现（11 / 11）**：`1. 产品/PRD（prd）`、`2. UI/UX 设计（ux）`、`3. 系统架构（arch）`、`4. 前端工程（frontend）`、`5. 后端与并发（backend）`、`6. 数据与存储（storage）`、`7. AI/RAG 工程（ai）`、`8. 安全防线（security）`、`9. 测试/测开（testing）`、`10. DevOps 与发布（release）`、`11. 技术文档与知识治理（docs）`。
 - **当前尚未实现（0 / 11，均标记为 `planned`）**：无（全部 11 个领域已上线）。
 - **明确非目标**：不包含需要联网 API Key 的主观打分器、不包含自动 `git commit`/`push`、不包含静态文档站构建链或 PyPI 发行包。
+
+- Phase 2: `sec_gate` & `be_gate` consume `repo_index` (`authz_helpers` / `io_helpers`), `deliver_gate check --fix` unifies deterministic auto-fixes.

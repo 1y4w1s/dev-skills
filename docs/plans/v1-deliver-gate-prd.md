@@ -9,7 +9,7 @@ source_files:
 
 # v1 统一交付卡口（deliver_gate）PRD
 
-> updated 2026-12-03 · v0.3.0
+> updated 2026-12-04 · v0.3.0
 
 ## 1. 目标与边界
 

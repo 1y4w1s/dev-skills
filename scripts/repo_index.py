@@ -19,7 +19,8 @@ SKIP_DIRS = {
 PY_EXTS = {".py"}
 JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
 _AUTHZ_RE = re.compile(r"(user|owner|tenant|org|role|perm|auth|session|actor)", re.I)
-_IO_ATTRS = {"execute", "executemany", "query", "commit", "get", "post", "put", "delete", "urlopen"}
+_DB_IO_ATTRS = {"execute", "executemany", "query", "commit", "urlopen", "fetchall", "fetchone"}
+_HTTP_CLIENT_RE = re.compile(r"(?:requests|httpx|aiohttp|client|session|http|api|urllib)\.", re.I)
 _JS_DEF_RE = re.compile(
     r"(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|"
     r"(?:export\s+)?class\s+([A-Za-z_$][\w$]*)|"
@@ -74,7 +75,10 @@ def _index_python(text: str) -> dict[str, Any]:
                         callees.add(short)
                         if short == "abort" or "HTTPException" in cn:
                             has_reject = True
-                        if short in _IO_ATTRS:
+                        if short in _DB_IO_ATTRS or (
+                            short in {"get", "post", "put", "delete", "patch", "request"}
+                            and _HTTP_CLIENT_RE.search(cn)
+                        ):
                             has_io = True
                 elif isinstance(sub, ast.Raise):
                     has_reject = True

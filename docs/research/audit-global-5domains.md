@@ -67,3 +67,4 @@ Status: amended 2026-12-02
 - 2026-12-04 · 后续生命周期与文档联动收口：`doc_gate.find_affected_docs` 已排除 `/done/` 与 `archived`/`done`/`superseded` 文档以消除历史计划误报，`deliver_gate` 已在 `UserPromptSubmit`/`SessionStart` 增加用户约束自动锁存、压缩重注与 `SCENARIO_HINT` 情景触发。
 - 2026-12-04 · 新增 `SEC_AGENT_WEAK_ALLOWLIST`（`scripts/sec_gate.py`），补充检测 Agent/MCP 仅黑名单兜底（`not in DENY_LIST`）、通配符白名单（`*`）与无分隔符/前导点 `.startswith()`/`.endswith()` 边界校验（已同步覆盖 Python 与可选 Tree-sitter JS/TS，并补齐 `--fix` 与 `git ls-files` 剪枝加速）。
 - 2026-12-04 · Phase 1 落地：新增 `scripts/repo_index.py` 共享增量符号索引，并为 `doc_gate` 补齐 `DOC_BROKEN_SYMBOL_REF` 符号级漂移检查与 `--fix` 规则计数自动同步。
+

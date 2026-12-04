@@ -1203,5 +1203,25 @@ class TestSecGate(unittest.TestCase):
             hits = [f for f in rep.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
             self.assertEqual(len(hits), 2)
 
+    def test_cross_file_bola_helper_suppressed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'guards.py').write_text(
+                "def verify_record(actor_id: str) -> None:\n"
+                "    if not actor_id:\n"
+                "        raise PermissionError('denied')\n",
+                encoding='utf-8',
+            )
+            (base / 'routes.py').write_text(
+                "from guards import verify_record\n"
+                "@app.get('/items/{item_id}')\n"
+                "def get_item(item_id: str):\n"
+                "    verify_record(item_id)\n"
+                "    return {'id': item_id}\n",
+                encoding='utf-8',
+            )
+            rep = sec_gate.check_path_report(base, lang='en')
+            self.assertFalse(any(f.rule_id == 'SEC_APP_BOLA_MISSING_AUTHZ' for f in rep.findings))
+
 if __name__ == "__main__":
     unittest.main()

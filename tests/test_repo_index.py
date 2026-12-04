@@ -39,6 +39,16 @@ class TestRepoIndex(unittest.TestCase):
             idx2 = repo_index.build_repo_index(base, use_cache=True)
             self.assertEqual(idx2.cache_hits, 3)
 
+    def test_dict_get_not_counted_as_io_helper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'util.py').write_text(
+                "def read_cfg(d: dict) -> str:\n    return str(d.get('k', ''))\n",
+                encoding='utf-8',
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertNotIn('read_cfg', idx.io_helpers)
+
 
 if __name__ == "__main__":
     unittest.main()

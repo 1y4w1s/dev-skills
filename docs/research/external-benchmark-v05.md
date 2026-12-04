@@ -27,3 +27,4 @@ source_files:
    - **Corroborating links**: `scripts/test_gate.py`、`scripts/be_gate.py`。
 6. **Decision**:
    - **Action**: 已修复上述两处误报并在 `README.md` / `README.en.md` 展示外部实测摘要。
+

@@ -1100,6 +1100,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--baseline", type=Path, default=None)
         p.add_argument("--tier", choices=["fast", "full"], default="fast")
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
+        if name == "check":
+            p.add_argument(
+                "--fix",
+                action="store_true",
+                help="Apply deterministic safe fixes (doc_gate, sec_gate) before checking.",
+            )
     return parser
 
 
@@ -2361,6 +2367,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             return _emit_hook_block(hook_event, f"deliver_gate hook internal error: {exc}")
 
+    if getattr(args, "fix", False):
+        doc_fixed = doc_gate.sync_doc_counts(target) if target.is_dir() else 0
+        sec_fixed = sec_gate.apply_safe_fixes(target, exclude_paths=args.exclude)
+        if args.format == "text" and (doc_fixed or sec_fixed):
+            print(f"[FIX] applied safe fixes (doc_counts={doc_fixed}, sec_files={sec_fixed})")
     rep = run_deliver_gate(
         target,
         lang=args.lang,

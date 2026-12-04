@@ -1164,5 +1164,15 @@ class TestDeliverGate(unittest.TestCase):
             )
             self.assertTrue(rep_crit['passed'])
 
+    def test_deliver_gate_check_fix_repairs_safe_sec_issue(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            py_fp = Path(tmp) / 'health.py'
+            py_fp.write_text(
+                "def is_health(path: str) -> bool:\n    return path.startswith('/health')\n",
+                encoding='utf-8',
+            )
+            rc = deliver_gate.main(['check', str(py_fp), '--fix', '--lang', 'en'])
+            self.assertEqual(rc, 0)
+
 if __name__ == "__main__":
     unittest.main()

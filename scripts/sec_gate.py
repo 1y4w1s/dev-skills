@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
+import repo_index
 
 try:
     import tomllib
@@ -452,9 +453,9 @@ def _index_py_worker(
 
 
 def _scan_py_worker(
-    item: tuple[str, str, dict[str, str], frozenset[str], frozenset[str], bool],
+    item: tuple[str, str, dict[str, str], frozenset[str], frozenset[str], bool, frozenset[str]],
 ) -> tuple[list[Finding], list[UnknownItem]]:
-    p_str, rel, messages, repo_factories, repo_sanitizers, is_gen = item
+    p_str, rel, messages, repo_factories, repo_sanitizers, is_gen, repo_authz = item
     p = Path(p_str)
     text = _read_text_safely(p)
     if text is None:
@@ -464,7 +465,8 @@ def _scan_py_worker(
             )
         ]
     f_py, u_py = _scan_python(
-        text, rel, messages, repo_factories, repo_sanitizers, preparsed=None
+        text, rel, messages, repo_factories, repo_sanitizers,
+        preparsed=None, repo_authz_helpers=repo_authz,
     )
     if is_gen:
         f_py = [
@@ -512,6 +514,7 @@ def _check_py_bola_route(
     aliases: dict[str, str],
     add: Any,
     middleware_prefixes: set[str] | frozenset[str] = frozenset(),
+    repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
 ) -> None:
     route_path: str | None = None
     for dec in fn_node.decorator_list:
@@ -540,6 +543,18 @@ def _check_py_bola_route(
             return
     if BOLA_AUTHZ_RE.search(ast.dump(fn_node)):
         return
+    if repo_authz_helpers:
+        for sub in ast.walk(fn_node):
+            if isinstance(sub, ast.Call):
+                cname = _resolve_dotted_name(sub.func, aliases)
+                short = cname.rsplit(".", 1)[-1] if cname else ""
+                if short in repo_authz_helpers or cname in repo_authz_helpers:
+                    return
+                if short == "Depends" and sub.args:
+                    dname = _resolve_dotted_name(sub.args[0], aliases)
+                    dshort = dname.rsplit(".", 1)[-1] if dname else ""
+                    if dshort in repo_authz_helpers or dname in repo_authz_helpers:
+                        return
     add(
         "SEC_APP_BOLA_MISSING_AUTHZ",
         fn_node.lineno,
@@ -662,6 +677,7 @@ def _scan_python(
     repo_session_factories: set[str] | frozenset[str] = frozenset(),
     repo_url_sanitizers: set[str] | frozenset[str] = frozenset(),
     preparsed: tuple[ast.Module, dict[str, str]] | None = None,
+    repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -981,7 +997,7 @@ def _scan_python(
     ) -> None:
         for st in stmts:
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                _check_py_bola_route(st, aliases, add, middleware_prefixes)
+                _check_py_bola_route(st, aliases, add, middleware_prefixes, repo_authz_helpers)
                 if module_mcp_vars:
                     leaked_line: int | None = None
                     for sub in _walk_non_scope(st):
@@ -2560,6 +2576,11 @@ def check_path_report(
         )
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
+    repo_authz_helpers: frozenset[str] = (
+        frozenset(repo_index.build_repo_index(target, only_files=py_candidates).authz_helpers)
+        if py_candidates and not is_single
+        else frozenset()
+    )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -2607,6 +2628,7 @@ def check_path_report(
                         repo_factories,
                         repo_sanitizers,
                         gate_common.is_generated_file(p),
+                        repo_authz_helpers,
                     )
                     for p in py_candidates
                 ]
@@ -2640,7 +2662,8 @@ def check_path_report(
         if ext in PY_EXTS:
             preparsed = (cached[1], dict(cached[2])) if cached is not None else None
             f_py, u_py = _scan_python(
-                text, rel, messages, repo_factories, repo_sanitizers, preparsed=preparsed
+                text, rel, messages, repo_factories, repo_sanitizers,
+                preparsed=preparsed, repo_authz_helpers=repo_authz_helpers,
             )
             if is_gen:
                 f_py = [

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
+import repo_index
 
 BE_RULE_IDS = (
     "BE_BARE_OR_SILENT_EXCEPT",
@@ -717,6 +718,7 @@ def _scan_python_file(
     rel_path: Path,
     messages: dict[str, str],
     root_is_test_dir: bool = False,
+    repo_io_helpers: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
     findings: list[Finding] = []
@@ -938,6 +940,30 @@ def _scan_python_file(
                                 f"{http_label} inside loop",
                             )
                         )
+                    elif cur_in_loop and not is_test and repo_io_helpers:
+                        io_cname = _resolve_dotted(node.func, aliases)
+                        io_short = io_cname.rsplit(".", 1)[-1] if io_cname else ""
+                        if io_short and io_short in repo_io_helpers and (
+                            isinstance(node.func, ast.Name)
+                            or (
+                                isinstance(node.func, ast.Attribute)
+                                and io_short not in {
+                                    "get", "post", "put", "delete", "patch", "request"
+                                }
+                            )
+                        ):
+                            findings.append(
+                                Finding(
+                                    "BE_N_PLUS_ONE_LOOP_IO",
+                                    "error",
+                                    rel_str,
+                                    node.lineno,
+                                    messages.get(
+                                        "BE_N_PLUS_ONE_LOOP_IO", "N+1 I/O helper inside loop"
+                                    ),
+                                    f"{io_cname} inside loop (cross-function I/O)",
+                                )
+                            )
                     if is_http:
                         has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
                         has_pos_to = (
@@ -2051,13 +2077,15 @@ def _collect_backend_files(
 
 
 def _scan_backend_worker(
-    args: tuple[str, str, dict[str, str], bool, bool],
+    args: tuple[str, str, dict[str, str], bool, bool, frozenset[str]],
 ) -> tuple[list[Finding], list[UnknownItem]]:
-    p_str, rel_path, messages, root_is_test_dir, is_gen = args
+    p_str, rel_path, messages, root_is_test_dir, is_gen, repo_io_helpers = args
     py_path = Path(p_str)
     ext = py_path.suffix.lower()
     if ext == ".py":
-        f_list, u_list = _scan_python_file(py_path, rel_path, messages, root_is_test_dir)
+        f_list, u_list = _scan_python_file(
+            py_path, rel_path, messages, root_is_test_dir, repo_io_helpers=repo_io_helpers
+        )
     elif ext == ".go":
         f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
     elif ext == ".rs":
@@ -2115,6 +2143,12 @@ def check_path_report(
             ],
         )
 
+    py_abs = [p for p, _ in py_files if p.suffix.lower() == ".py"]
+    repo_io_helpers: frozenset[str] = (
+        frozenset(repo_index.build_repo_index(target, only_files=py_abs).io_helpers)
+        if py_abs
+        else frozenset()
+    )
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
@@ -2134,6 +2168,7 @@ def check_path_report(
                     messages,
                     root_is_test_dir,
                     gate_common.is_generated_file(py_path),
+                    repo_io_helpers,
                 )
                 for py_path, rel_path in py_files
             ]
@@ -2155,6 +2190,7 @@ def check_path_report(
                     messages,
                     root_is_test_dir,
                     is_dir_target and gate_common.is_generated_file(py_path),
+                    repo_io_helpers,
                 )
             )
             all_findings.extend(f_list)

@@ -866,5 +866,24 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(rep_ok.findings, [])
 
 
+    def test_cross_file_n_plus_one_helper_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'db_helpers.py').write_text(
+                "def fetch_user(cur, uid: str):\n    return cur.execute('SELECT 1', (uid,))\n",
+                encoding='utf-8',
+            )
+            (base / 'service.py').write_text(
+                "from db_helpers import fetch_user\n"
+                "def load_all(cur, ids):\n"
+                "    out = []\n"
+                "    for uid in ids:\n"
+                "        out.append(fetch_user(cur, uid))\n"
+                "    return out\n",
+                encoding='utf-8',
+            )
+            rep = be_gate.check_path_report(base, lang='en')
+            self.assertTrue(any(f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO' for f in rep.findings))
+
 if __name__ == "__main__":
     unittest.main()
