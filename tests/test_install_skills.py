@@ -177,8 +177,11 @@ class TestInstallSkills(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             out = install_skills.write_claude_hooks(repo, portable=True)
+            out = install_skills.write_claude_hooks(repo, portable=True)
             data = json.loads(out.read_text(encoding="utf-8"))
             self.assertIn("SubagentStop", data["hooks"])
+            self.assertIn("UserPromptSubmit", data["hooks"])
+            self.assertEqual(len(data["hooks"]["PreToolUse"]), 1)
             cmd = data["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
             self.assertTrue(cmd.startswith("uvx "))
 
@@ -199,9 +202,11 @@ class TestInstallSkills(unittest.TestCase):
             codex_data = json.loads((repo / ".codex" / "hooks.json").read_text(encoding="utf-8"))
             cursor_data = json.loads((repo / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
             self.assertIn("PreToolUse", codex_data["hooks"])
+            self.assertIn("UserPromptSubmit", codex_data["hooks"])
             self.assertEqual(cursor_data["version"], 1)
             self.assertIn("preToolUse", cursor_data["hooks"])
             self.assertIn("stop", cursor_data["hooks"])
+            self.assertIn("beforeSubmitPrompt", cursor_data["hooks"])
             (repo / ".gitignore").write_text(
                 ".claude/settings.local.json\n.claude/.grill-lock.json\n", encoding="utf-8"
             )

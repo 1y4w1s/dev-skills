@@ -38,6 +38,7 @@ SEC_RULE_IDS = (
     "SEC_APP_BOLA_MISSING_AUTHZ",
     "SEC_SKILL_INJECTION_OR_EXFIL",
     "SEC_AGENT_CONFIG_LEAK",
+    "SEC_AGENT_WEAK_ALLOWLIST",
     "SEC_DECODE_ERROR",
 )
 
@@ -544,6 +545,111 @@ def _check_py_bola_route(
         fn_node.lineno,
         f"Route '{route_path}' handler '{fn_node.name}' takes object ID without auth/tenant check",
     )
+
+
+_ALLOWLIST_NAME_RE = re.compile(
+    r"(allow(?:ed)?|white|permit(?:ted)?|safe|trusted|approved)"
+    r"(?:_?list|_?set|_?tools|_?cmds|_?commands|_?paths|_?dirs|_?roots"
+    r"|_?domains|_?hosts|_?origins|_?urls|_?actions)?$",
+    re.I,
+)
+_BLOCKLIST_NAME_RE = re.compile(
+    r"(deny|block(?:ed)?|black|forbid|banned|disallowed|excluded)"
+    r"(?:_?list|_?set|_?tools|_?cmds|_?commands|_?paths|_?dirs|_?roots"
+    r"|_?domains|_?hosts|_?origins|_?urls|_?actions)?$",
+    re.I,
+)
+_HOST_BOUNDARY_RE = re.compile(r"(host|domain|origin|hostname|netloc|endpoint|url)", re.I)
+_PATH_BOUNDARY_RE = re.compile(r"(path|dir|root|file|cwd|workspace)", re.I)
+
+
+def _iter_literal_str_elts(node: ast.AST) -> list[str]:
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [
+            elt.value
+            for elt in node.elts
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+        ]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    return []
+
+
+def _scan_python_weak_allowlist(tree: ast.Module, add: Any) -> None:
+    and_allow_nodes: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
+            has_allow = any(
+                isinstance(v, ast.Compare)
+                and any(
+                    _ALLOWLIST_NAME_RE.search(_dotted_name(c).rsplit(".", 1)[-1])
+                    for c in v.comparators
+                )
+                for v in node.values
+            )
+            if has_allow:
+                for v in node.values:
+                    and_allow_nodes.add(id(v))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.AST):
+            for tgt in node.targets:
+                tname = _dotted_name(tgt).rsplit(".", 1)[-1]
+                if tname and _ALLOWLIST_NAME_RE.search(tname):
+                    vals = [v.strip().lower() for v in _iter_literal_str_elts(node.value)]
+                    if any(v in {"*", "all", "*.*"} for v in vals):
+                        add(
+                            "SEC_AGENT_WEAK_ALLOWLIST",
+                            node.lineno,
+                            f"Wildcard allowlist {tname!r} permits unrestricted access",
+                        )
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            tname = _dotted_name(node.target).rsplit(".", 1)[-1]
+            if tname and _ALLOWLIST_NAME_RE.search(tname):
+                vals = [v.strip().lower() for v in _iter_literal_str_elts(node.value)]
+                if any(v in {"*", "all", "*.*"} for v in vals):
+                    add(
+                        "SEC_AGENT_WEAK_ALLOWLIST",
+                        node.lineno,
+                        f"Wildcard allowlist {tname!r} permits unrestricted access",
+                    )
+        elif isinstance(node, ast.Compare) and id(node) not in and_allow_nodes:
+            if isinstance(node.left, (ast.Name, ast.Attribute, ast.Subscript)):
+                for op, comp in zip(node.ops, node.comparators, strict=True):
+                    cname = _dotted_name(comp).rsplit(".", 1)[-1]
+                    if isinstance(op, ast.NotIn) and cname and _BLOCKLIST_NAME_RE.search(cname):
+                        add(
+                            "SEC_AGENT_WEAK_ALLOWLIST",
+                            node.lineno,
+                            f"Blocklist-only authorization not in {cname}; use allowlist",
+                        )
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
+            recv = _dotted_name(node.func.value)
+            arg0 = node.args[0]
+            if node.func.attr == "endswith" and _HOST_BOUNDARY_RE.search(recv):
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    val = arg0.value
+                    if "." in val and not val.startswith("."):
+                        add(
+                            "SEC_AGENT_WEAK_ALLOWLIST",
+                            node.lineno,
+                            f"Unanchored host suffix {recv}.endswith({val!r}) misses dot",
+                        )
+            elif node.func.attr == "startswith" and _PATH_BOUNDARY_RE.search(recv):
+                if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                    val = arg0.value
+                    has_sep = val.endswith(("/", "\\"))
+                    has_slash = "/" in val or "\\" in val
+                    if (
+                        len(val) > 1
+                        and val not in {"./", "../", ".\\", "..\\"}
+                        and not has_sep
+                        and has_slash
+                    ):
+                        add(
+                            "SEC_AGENT_WEAK_ALLOWLIST",
+                            node.lineno,
+                            f"Unanchored path prefix {recv}.startswith({val!r})",
+                        )
 
 
 def _scan_python(
@@ -1462,6 +1568,7 @@ def _scan_python(
                     )
                 )
 
+    _scan_python_weak_allowlist(tree, add)
     return findings, unknowns
 
 

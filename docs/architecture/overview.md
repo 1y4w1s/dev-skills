@@ -60,7 +60,7 @@ source_files:
 | `skills/frontend/SKILL.md` & `references/` | 前端工程实现：6 状态完备、URL-as-state、`AbortController` 竞态保护、频率分级动效物理、`tabular-nums` 与脏数据容错 | 仅管工程执行与验证，遵守 `ux-design` 优先级栈 |
 | `skills/backend/SKILL.md` & `references/` | 后端与并发工程：3 档体量分流（Local/Single-Service/Multi-Tenant）+ 5 正交切片（减法与测试真实性、API/BOPLA/BOLA/精度、并发/锁/队列、外部 I/O/SSRF/流式/原子写、可运维与 `L3C-BE-01..06`） | AppSec/Crypto/CI-SupplyChain/MCP 边界归 `#8 security`（冲突经 `OQ-xx` 升级）；严禁个人项目过度工程 |
 | `skills/security/SKILL.md` & `references/` | 安全防线与 AppSec：AI/Agent/MCP 信任边界、GitHub Actions/包供应链加固、SSRF/路径穿越/反序列化/注入/密码学-JWT-CORS 与 `L3C-SEC-01..06` | 与 `backend` 双加载配合；静态门禁仅覆盖语法/配置面，运行期间接提示注入与语义 BOLA 须经 L3c 独立审查披露 |
-| `scripts/sec_gate.py` | 零依赖安全静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 20 条 CI/CD、供应链、MCP、`settings.local.json` 泄露与 AppSec 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
+| `scripts/sec_gate.py` | 零依赖安全静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 21 条 CI/CD、供应链、MCP、`settings.local.json` 泄露、Agent 弱白名单/黑名单兜底与 AppSec 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
 | `skills/storage/SKILL.md` & `references/` | 数据与存储全生命周期规范：建模/类型/RLS、连接池/超时、零停机迁移/PITR 恢复演练、只读 Agent 隔离与 `L3C-DB-01..06` | 物理只读凭据与跨账号 PITR；`arch` 管表级单写入者，`security` 管凭据/SQLi |
 | `skills/testing/SKILL.md` & `references/` | QA 与测试工程规范：业务不变量追溯、`BND-xx` 契约、AI 防作弊隔离、Diff 级变异测试、有状态性质/混沌测试、Hermetic 隔离与 `L3C-TEST-01..06` | 与 `prd`/`arch`/`storage`/`security` 联动；测试集只读防篡改 |
 | `skills/ai/SKILL.md` & `references/` | AI/RAG 工程规范：Skip-RAG 阈值、混合检索与上下文检索、Pre-Retrieval ACL 过滤、蓝绿向量版本升级、Compaction 安全、有界 Agent 循环与 `L3C-AI-01..06` | 委托 `sec_gate.py` 处理通用安全、`storage` 处理数据库；策略强制外置于 LLM |
@@ -79,7 +79,7 @@ source_files:
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse`/`SessionStart`/`UserPromptSubmit` Hook | 支持 `--exclude`、防死循环、只读工具自动放行、用户输入约束自动锁存与压缩后重注，以及事件驱动 `SCENARIO_HINT` 注入 |
 | `evals/` | 35 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 3 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 102 条已声明静态门禁规则（12 条文档 + 14 条 UI + 17 条后端 + 20 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 103 条已声明静态门禁规则（12 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约

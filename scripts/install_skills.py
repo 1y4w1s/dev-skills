@@ -133,20 +133,34 @@ def write_claude_hooks(
         hooks = {}
         data["hooks"] = hooks
     entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
-    for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionStart"):
+    for ev in (
+        "PreToolUse",
+        "PostToolUse",
+        "Stop",
+        "SubagentStop",
+        "SessionStart",
+        "UserPromptSubmit",
+    ):
         arr = hooks.get(ev)
         if not isinstance(arr, list):
             arr = []
-        if not any(
-            isinstance(item, dict)
-            and any(
-                isinstance(h, dict) and "deliver_gate.py hook" in str(h.get("command", ""))
+        deduped: list[Any] = []
+        seen_gate = False
+        for item in arr:
+            is_gate = isinstance(item, dict) and any(
+                isinstance(h, dict)
+                and "deliver-gate" in str(h.get("command", "")).replace("_", "-")
                 for h in item.get("hooks", [])
             )
-            for item in arr
-        ):
-            arr.append(entry)
-        hooks[ev] = arr
+            if is_gate:
+                if not seen_gate:
+                    deduped.append(item)
+                    seen_gate = True
+            else:
+                deduped.append(item)
+        if not seen_gate:
+            deduped.append(entry)
+        hooks[ev] = deduped
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return settings_path
@@ -181,7 +195,14 @@ def write_host_hooks(
             hooks = {}
             data["hooks"] = hooks
         entry = {"matcher": "*", "hooks": [{"type": "command", "command": cmd}]}
-        for ev in ("PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionStart"):
+        for ev in (
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+            "SubagentStop",
+            "SessionStart",
+            "UserPromptSubmit",
+        ):
             arr = hooks.get(ev)
             if not isinstance(arr, list):
                 arr = []
@@ -215,6 +236,7 @@ def write_host_hooks(
             "stop": {"command": cmd},
             "subagentStop": {"command": cmd},
             "sessionStart": {"command": cmd},
+            "beforeSubmitPrompt": {"command": cmd},
         }
         for ev, item in event_entries.items():
             arr = hooks.get(ev)

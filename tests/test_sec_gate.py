@@ -127,6 +127,7 @@ class TestSecGate(unittest.TestCase):
                 "from urllib.parse import urlparse\n"
                 "from fastapi.middleware.cors import CORSMiddleware\n"
                 "API_KEY = ''.join(random.choice('ab') for _ in range(8))\n"
+                "ALLOWED_TOOLS = ['*']\n"
                 "def check_sig(sig: str, expected: str) -> bool:\n"
                 "    return sig == expected\n"
                 "def bad_ssrf(url: str):\n"
@@ -1098,6 +1099,35 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(
                 [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"], []
             )
+
+    def test_agent_weak_allowlist_rules(self) -> None:
+        safe_code = (
+            "ALLOWED_TOOLS = ['read_file', 'grep']\n"
+            "DENY_LIST = ['rm']\n"
+            "def check(tool: str, host: str, path: str) -> bool:\n"
+            "    if tool in ALLOWED_TOOLS and tool not in DENY_LIST:\n"
+            "        return (host == 'example.com' or host.endswith('.example.com'))\n"
+            "    return False\n"
+        )
+        unsafe_code = (
+            "ALLOWED_TOOLS = ['*']\n"
+            "DENY_LIST = ['rm']\n"
+            "def check(cmd: str, host: str, path: str) -> bool:\n"
+            "    if cmd not in DENY_LIST:\n"
+            "        return host.endswith('example.com') and path.startswith('/workspace')\n"
+            "    return False\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            safe_fp = Path(tmp) / "safe_allow.py"
+            safe_fp.write_text(safe_code, encoding="utf-8")
+            rep_safe = sec_gate.check_path_report(safe_fp, lang="en")
+            hits_safe = [f for f in rep_safe.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
+            self.assertEqual(hits_safe, [])
+            unsafe_fp = Path(tmp) / "unsafe_allow.py"
+            unsafe_fp.write_text(unsafe_code, encoding="utf-8")
+            rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
+            hits = [f for f in rep_unsafe.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
+            self.assertEqual(len(hits), 4)
 
 if __name__ == "__main__":
     unittest.main()

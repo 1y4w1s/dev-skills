@@ -116,6 +116,7 @@
     "BE_AUTH_DEV_BYPASS": "Avoid unauthenticated dev auth-bypass branches (ALL_SCOPES) or disabling TLS verification (NODE_TLS_REJECT_UNAUTHORIZED=0) in production code",
     "DB_UNSAFE_RLS_OR_DROP_ALL": "PII/user tables require ENABLE ROW LEVEL SECURITY without permissive USING (true), and drop_all() requires explicit test-DB guards",
     "SEC_AGENT_CONFIG_LEAK": "Never commit .claude/settings.local.json or agent local approval caches that can embed plaintext secrets",
+    "SEC_AGENT_WEAK_ALLOWLIST": "Avoid blocklist-only authorization (not in DENY_LIST), wildcard allowlists ('*'), or unanchored .startswith()/.endswith() boundary checks; enforce explicit allowlists and canonical boundary matching",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "Component >250 lines mixes network fetch, state hooks, and JSX; extract hooks or subcomponents"
   }
 }
