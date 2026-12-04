@@ -7,6 +7,7 @@ source_files:
   - scripts/doc_gate.py
   - scripts/sec_gate.py
   - scripts/be_gate.py
+  - scripts/heavy_sandbox.py
   - scripts/deliver_gate.py
 ---
 
@@ -20,5 +21,5 @@ source_files:
 ## 分阶段清单
 - [x] **Phase 1 · 共享增量索引与文档自愈**：落地 `scripts/repo_index.py`（Python AST + JS/TS 符号/鉴权/I/O 索引与哈希缓存），为 `doc_gate` 接入 `DOC_BROKEN_SYMBOL_REF` 符号漂移检查与 `--fix` 规则计数自动同步。
 - [x] **Phase 2 · 跨文件安全/后端图与统一 Fixer 总线**：`sec_gate` 与 `be_gate` 消费 `repo_index.py` 实现跨文件 BOLA 与跨函数 N+1 追踪，统一 `deliver_gate check --fix` 确定性修复入口。
-- [ ] **Phase 3 · 重型沙盒闭环**：在 `deliver_gate --tier heavy` 接入 Diff 级 AST 变异测试探针、容器化 Postgres 迁移回放与 `/readyz` 故障注入。
+- [x] **Phase 3 · 重型沙盒闭环**：在 `deliver_gate --tier heavy` 接入 `scripts/heavy_sandbox.py`（Diff 级 AST 变异测试探针、容器化 Postgres/SQLite 迁移回放与 `/readyz` 静态假仪表检测）。
 - [ ] **Phase 4 · 交互探针与多模型消融基准**：升级 Playwright 交互/WCAG 探针，补齐 30+ 跨语言任务消融基准账本。

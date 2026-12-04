@@ -95,3 +95,4 @@ source_files:
 - **明确非目标**：不包含需要联网 API Key 的主观打分器、不包含自动 `git commit`/`push`、不包含静态文档站构建链或 PyPI 发行包。
 
 - Phase 2: `sec_gate` & `be_gate` consume `repo_index` (`authz_helpers` / `io_helpers`), `deliver_gate check --fix` unifies deterministic auto-fixes.
+- Phase 3: `deliver_gate --tier heavy` runs `scripts/heavy_sandbox.py` (diff AST mutation probe, Postgres/SQLite migration replay, `/readyz` false-instrument check).

@@ -971,11 +971,19 @@ def run_deliver_gate(
                 if pr.get("status") == "SKIPPED_MISSING_RUNTIME" or not pr.get("passed"):
                     failures.append(f"ui_runtime_probe({html_p.name}): {pr.get('status')}")
 
-    if tier == "full":
+    if tier in {"full", "heavy"}:
         checked.append("l3b_runner")
         l3b_rep = l3b_runner.run_l3b(root, require_runtime=require_runtime)
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
+    if tier == "heavy":
+        import heavy_sandbox
+        checked.append("heavy_sandbox")
+        hs_rep = heavy_sandbox.run_heavy_sandbox(
+            root, changed_files=changed_rel_files, require_runtime=require_runtime,
+        )
+        if not hs_rep.get("passed"):
+            failures.extend(f"heavy_sandbox: {m}" for m in hs_rep.get("failures", []))
 
     if total_scanned == 0 and strict_unknown and not diff_active and not failures:
         failures.append("no_scannable_files: 0 files scanned across all gates")
@@ -1098,7 +1106,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--exclude", action="append", default=[])
         p.add_argument("--profile", choices=["standard", "strict"], default="strict")
         p.add_argument("--baseline", type=Path, default=None)
-        p.add_argument("--tier", choices=["fast", "full"], default="fast")
+        p.add_argument("--tier", choices=["fast", "full", "heavy"], default="fast")
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
         if name == "check":
             p.add_argument(
