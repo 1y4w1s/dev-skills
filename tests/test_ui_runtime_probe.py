@@ -308,5 +308,43 @@ class TestUiRuntimeProbe(unittest.TestCase):
         self.assertEqual(page.keyboard.keys, ["Tab", "Escape"])
 
 
+    def test_axe_core_violations_trigger_fail(self) -> None:
+        class _AxePage(_FakePage):
+            def __init__(self) -> None:
+                super().__init__(CLEAN_METRICS)
+                self.injected = False
+            def add_script_tag(self, content: str = "") -> None:
+                self.injected = bool(content)
+            def evaluate(self, script: str, arg: Any = None) -> Any:
+                if "window.axe.run" in script:
+                    return [{"id": "button-name", "impact": "critical", "nodes": 1}]
+                return super().evaluate(script, arg)
+        class _AxeCtx(_FakeContext):
+            def new_page(self) -> _FakePage:
+                return _AxePage()
+        class _AxeBrowser(_FakeBrowser):
+            def new_context(self, **_kw: Any) -> _FakeContext:
+                return _AxeCtx(CLEAN_METRICS)
+        class _AxePW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _AxeBrowser(CLEAN_METRICS))
+                        ch = type("Ch", (), {"launch": lnch})
+                        return type("P", (), {"chromium": ch})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            axe_js = Path(tmp) / "axe.min.js"
+            axe_js.write_text("window.axe={};", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(
+                str(html), playwright_loader=lambda: _AxePW(), axe_script_path=axe_js
+            )
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(rep["viewports"][0]["axe_engine"], "axe-core")
+            self.assertEqual(rep["viewports"][0]["axe_violations"][0]["id"], "button-name")
+
 if __name__ == "__main__":
     unittest.main()

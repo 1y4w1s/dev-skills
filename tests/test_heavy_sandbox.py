@@ -157,5 +157,28 @@ class TestHeavySandbox(unittest.TestCase):
             self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
 
 
+    def test_pg_dsn_replay_uses_psql_and_cleans_schema(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mig = base / "migrations"
+            mig.mkdir()
+            (mig / "001.sql").write_text(
+                "CREATE TABLE items (id BIGSERIAL PRIMARY KEY);", encoding="utf-8"
+            )
+            calls = []
+            def fake_run(cmd, **_kw):
+                calls.append(cmd)
+                return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            with patch.object(
+                heavy_sandbox.shutil, "which", return_value="/usr/bin/psql"
+            ), patch.object(heavy_sandbox.subprocess, "run", side_effect=fake_run):
+                rep = heavy_sandbox.run_pg_migration_replay(
+                    base, pg_dsn="postgresql://u:p@localhost/db"
+                )
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(rep["engine"], "postgres-dsn")
+            self.assertTrue(any("DROP SCHEMA" in ' '.join(c) for c in calls))
+
 if __name__ == "__main__":
     unittest.main()

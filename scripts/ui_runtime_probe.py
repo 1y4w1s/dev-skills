@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -385,6 +386,21 @@ def normalize_target_url(target: str) -> str:
     return path.as_uri()
 
 
+def _resolve_axe_source(axe_script_path: Path | None = None) -> str | None:
+    cands: list[Path] = []
+    if axe_script_path is not None:
+        cands.append(axe_script_path)
+    env_p = os.environ.get("DEV_SKILLS_AXE_JS", "").strip()
+    if env_p:
+        cands.append(Path(env_p))
+    root = Path(__file__).resolve().parent.parent
+    cands.append(root / "node_modules" / "axe-core" / "axe.min.js")
+    cands.append(Path.cwd() / "node_modules" / "axe-core" / "axe.min.js")
+    for cand in cands:
+        if cand.is_file():
+            return cand.read_text(encoding="utf-8")
+    return None
+
 def _default_playwright_loader() -> Any | None:
     try:
         return importlib.import_module("playwright.sync_api")
@@ -499,6 +515,7 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
 def probe_target(
     target: str,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
+    axe_script_path: Path | None = None,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     pw_mod = playwright_loader()
@@ -514,6 +531,7 @@ def probe_target(
             "viewports": [],
         }
 
+    axe_src = _resolve_axe_source(axe_script_path)
     results: list[dict[str, Any]] = []
     any_fail = False
     with pw_mod.sync_playwright() as p:
@@ -563,6 +581,24 @@ def probe_target(
                         if vp["name"] == "desktop_1440x900"
                         else []
                     )
+                    axe_violations: list[dict[str, Any]] = []
+                    axe_engine = "unavailable"
+                    if (
+                        vp["name"] == "desktop_1440x900"
+                        and axe_src
+                        and hasattr(page, "add_script_tag")
+                    ):
+                        page.add_script_tag(content=axe_src)
+                        axe_raw = page.evaluate(
+                            "async () => { const r = await window.axe.run(document, { "
+                            "runOnly: { type: 'tag', "
+                            "values: ['wcag2a', 'wcag2aa', "
+                            "'wcag21a', 'wcag21aa', 'wcag22aa'] } }); "
+                            "return (r.violations || []).map(v => ({ id: v.id, impact: v.impact, "
+                            "help: v.help, nodes: (v.nodes || []).length })); }"
+                        )
+                        axe_violations = axe_raw if isinstance(axe_raw, list) else []
+                        axe_engine = "axe-core"
                 except Exception as exc:  # noqa: BLE001
                     return {
                         "status": "ERROR",
@@ -587,6 +623,7 @@ def probe_target(
                     or bool(dom_metrics.get("missing_accessible_names"))
                     or bool(reduced_violations)
                     or bool(interaction_issues)
+                    or bool(axe_violations)
                 )
                 if vp_failed:
                     any_fail = True
@@ -597,6 +634,8 @@ def probe_target(
                         "console_errors": console_errors,
                         "page_errors": page_errors,
                         "interaction_issues": interaction_issues,
+                        "axe_engine": axe_engine,
+                        "axe_violations": axe_violations,
                         **dom_metrics,
                     }
                 )
@@ -653,14 +692,15 @@ def run_self_test(
         base = Path(tmp)
         good = base / "good.html"
         good.write_text(
-            "<!doctype html><html><body style='background:#0b0c10;color:#ffffff'>"
+            "<!doctype html><html lang='en'><head><title>Self Test</title></head>"
+            "<body style='background:#0b0c10;color:#ffffff'><main>"
             "<button data-compact-target style='width:38px;height:38px;color:#fff;"
             "background:#1f2937'>Go</button>"
             "<span style='display:inline-block;padding:4px 8px;"
             "background:rgba(255,255,255,0.08);color:#ffffff'>Chip</span>"
             "<table><tr><td style='font-variant-numeric:tabular-nums'>1,234</td>"
             "<td data-non-tabular>2024</td></tr></table>"
-            "</body></html>",
+            "</main></body></html>",
             encoding="utf-8",
         )
         bad = base / "bad.html"

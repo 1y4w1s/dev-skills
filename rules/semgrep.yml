@@ -1,0 +1,48 @@
+rules:
+  - id: devskills.py.taint.injection
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Unsanitized user input reaches SQL/command sink (taint flow)
+    metadata:
+      sec_rule_id: SEC_APP_INJECTION
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.get_json(...)
+      - pattern: request.json
+    pattern-sinks:
+      - pattern: $CUR.execute($Q, ...)
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: os.system(...)
+  - id: devskills.py.taint.ssrf
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: Unsanitized user input reaches outbound HTTP request (SSRF)
+    metadata:
+      sec_rule_id: SEC_APP_SSRF_OR_OPEN_REDIRECT
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.get_json(...)
+      - pattern: request.json
+    pattern-sinks:
+      - pattern: requests.get(...)
+      - pattern: requests.post(...)
+      - pattern: httpx.get(...)
+      - pattern: urllib.request.urlopen(...)
+  - id: devskills.js.taint.injection
+    mode: taint
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Unsanitized request input reaches SQL/command sink (taint flow)
+    metadata:
+      sec_rule_id: SEC_APP_INJECTION
+    pattern-sources:
+      - pattern: req.query.$X
+      - pattern: req.body.$X
+      - pattern: req.params.$X
+    pattern-sinks:
+      - pattern: $DB.query(...)
+      - pattern: execSync(...)
+      - pattern: exec(...)

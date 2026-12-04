@@ -6,6 +6,8 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -129,6 +131,7 @@ class GateReport:
     findings: list[Finding]
     unknowns: list[UnknownItem]
     warnings: list[Finding] = field(default_factory=list)
+    engine: str = "ast_only"
 
 
 def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
@@ -2621,6 +2624,55 @@ def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     return True
 
 
+def _run_semgrep_scan(
+    target: Path,
+    excludes: tuple[str, ...],
+    messages: dict[str, str],
+    *,
+    is_single: bool,
+    semgrep_bin: str | None = None,
+) -> tuple[list[Finding], bool]:
+    if os.environ.get("DEV_SKILLS_NO_SEMGREP") == "1":
+        return [], False
+    exe = semgrep_bin or shutil.which("semgrep")
+    rules_fp = Path(__file__).resolve().parent.parent / "rules" / "semgrep.yml"
+    if not exe or not rules_fp.is_file():
+        return [], False
+    try:
+        proc = subprocess.run(
+            [exe, "scan", "--json", "--quiet", "--config", str(rules_fp), str(target)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=25.0, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return [], False
+    if proc.returncode not in (0, 1) or not proc.stdout.strip():
+        return [], False
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return [], False
+    out: list[Finding] = []
+    for res in data.get("results", []):
+        raw_path = Path(res.get("path", ""))
+        try:
+            resolved = (
+                raw_path.resolve() if raw_path.is_absolute() else (target / raw_path).resolve()
+            )
+            rel = target.name if is_single else resolved.relative_to(target).as_posix()
+        except ValueError:
+            rel = raw_path.as_posix()
+        if not is_single and _is_excluded(Path(rel), excludes):
+            continue
+        extra = res.get("extra", {})
+        meta = extra.get("metadata", {})
+        rid = str(meta.get("sec_rule_id") or "SEC_APP_INJECTION")
+        ln = int((res.get("start") or {}).get("line") or 1)
+        msg = messages.get(rid, rid)
+        detail = str(extra.get("message") or "semgrep taint")[:140]
+        out.append(Finding(rid, "error", rel, ln, msg, detail))
+    return out, True
+
 def check_path_report(
     target: Path,
     lang: str = "zh-CN",
@@ -2842,6 +2894,17 @@ def check_path_report(
     unknowns, _ = gate_common.filter_suppressed_findings(
         unknowns, target, is_single_file=is_single, no_suppress=no_suppress
     )
+    sg_hits, sg_used = _run_semgrep_scan(target, excludes, messages, is_single=is_single)
+    engine_mode = "semgrep+ast" if sg_used else "ast_only"
+    if sg_hits:
+        sg_hits, _ = gate_common.filter_suppressed_findings(
+            sg_hits, target, is_single_file=is_single, no_suppress=no_suppress
+        )
+        seen_keys = {(f.file, f.line, f.rule_id) for f in findings}
+        for sf in sg_hits:
+            if (sf.file, sf.line, sf.rule_id) not in seen_keys:
+                findings.append(sf)
+                seen_keys.add((sf.file, sf.line, sf.rule_id))
     if baseline_path is not None and not no_suppress:
         findings, _ = gate_common.filter_baseline(
             findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
@@ -2849,10 +2912,10 @@ def check_path_report(
     warnings = [f for f in findings if f.severity == "warning"]
     errors = [f for f in findings if f.severity != "warning"]
     if errors:
-        return GateReport("FAIL", False, len(candidates), errors, unknowns, warnings)
+        return GateReport("FAIL", False, len(candidates), errors, unknowns, warnings, engine_mode)
     if unknowns:
-        return GateReport("UNKNOWN", None, len(candidates), errors, unknowns, warnings)
-    return GateReport("PASS", True, len(candidates), errors, unknowns, warnings)
+        return GateReport("UNKNOWN", None, len(candidates), errors, unknowns, warnings, engine_mode)
+    return GateReport("PASS", True, len(candidates), errors, unknowns, warnings, engine_mode)
 
 
 def check_path(
@@ -3065,6 +3128,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.format == "json":
             payload = {
                 "status": status,
+                "engine": rep.engine,
                 "passed": passed,
                 "scanned_files": rep.scanned_files,
                 "count": len(findings),

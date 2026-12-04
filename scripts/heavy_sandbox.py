@@ -228,11 +228,38 @@ def _local_pg_image() -> str:
     return ""
 
 
+def _run_pg_dsn_replay(dsn: str, sql_files: list[Path]) -> dict[str, Any] | None:
+    schema = f"devskills_r_{uuid.uuid4().hex[:8]}"
+    psql_bin = shutil.which("psql")
+    if psql_bin:
+        try:
+            setup = f"CREATE SCHEMA {schema}; SET search_path TO {schema};"
+            for sf in sql_files:
+                payload = setup + "\n" + sf.read_text(encoding="utf-8")
+                res = subprocess.run(
+                    [psql_bin, dsn, "-v", "ON_ERROR_STOP=1"],
+                    input=payload, text=True, capture_output=True, timeout=15.0, check=False,
+                )
+                if res.returncode != 0:
+                    err = (res.stderr or res.stdout).strip()[:180]
+                    return {"status": "FAIL", "applied": 0, "reason": f"{sf.name}: {err}"}
+                setup = f"SET search_path TO {schema};"
+            return {"status": "PASS", "applied": len(sql_files), "engine": "postgres-dsn"}
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {"status": "FAIL", "applied": 0, "reason": str(exc)}
+        finally:
+            subprocess.run(
+                [psql_bin, dsn, "-c", f"DROP SCHEMA IF EXISTS {schema} CASCADE;"],
+                capture_output=True, timeout=5.0, check=False,
+            )
+    return None
+
 def run_pg_migration_replay(
     repo_root: Path,
     *,
     require_runtime: bool = False,
     sqlite_fallback: bool = True,
+    pg_dsn: str | None = None,
 ) -> dict[str, Any]:
     root = repo_root.resolve()
     sql_files = _find_sql_migrations(root)
@@ -256,6 +283,11 @@ def run_pg_migration_replay(
             "applied": 0,
             "reason": f"PostgreSQL-invalid SQLite syntax: {m_bad.group(0)}",
         }
+    dsn = (pg_dsn if pg_dsn is not None else os.environ.get("DEV_SKILLS_PG_DSN", "")).strip()
+    if dsn:
+        dsn_res = _run_pg_dsn_replay(dsn, sql_files)
+        if dsn_res is not None:
+            return dsn_res
     img = _local_pg_image()
     if img:
         cname = f"devskills_pg_{uuid.uuid4().hex[:8]}"

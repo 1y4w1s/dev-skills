@@ -1239,5 +1239,30 @@ class TestSecGate(unittest.TestCase):
             self.assertIsNone(sec_gate.PATH_NAME_RE.search("baseline_ref"))
             self.assertIsNotNone(sec_gate.PATH_NAME_RE.search("base_dir"))
 
+    def test_semgrep_integration_merges_taint_findings(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "app.py"
+            fp.write_text("def ok():\n    return 1\n", encoding="utf-8")
+            sg_json = json.dumps({
+                "results": [{
+                    "path": str(fp),
+                    "start": {"line": 1},
+                    "extra": {
+                        "message": "taint flow",
+                        "metadata": {"sec_rule_id": "SEC_APP_INJECTION"},
+                    },
+                }]
+            })
+            fake_proc = type("P", (), {"returncode": 1, "stdout": sg_json, "stderr": ""})()
+            with (
+                patch.object(sec_gate.shutil, "which", return_value="/usr/bin/semgrep"),
+                patch.object(sec_gate.subprocess, "run", return_value=fake_proc),
+            ):
+                rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual(rep.engine, "semgrep+ast")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertEqual(rep.findings[0].rule_id, "SEC_APP_INJECTION")
+
 if __name__ == "__main__":
     unittest.main()
