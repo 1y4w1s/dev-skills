@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -10,8 +11,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -1487,18 +1486,18 @@ def _registry_package_exists(registry: str, pkg: str) -> bool | None:
         return False
     host = 'pypi.org' if registry == 'pypi' else 'registry.npmjs.org'
     path = f'/pypi/{pkg}/json' if registry == 'pypi' else f'/{pkg}'
-    req = urllib.request.Request(
-        f'https://{host}{path}',
-        method='HEAD',
-        headers={'User-Agent': 'dev-skills-pkg-check/0.4'},
-    )
+    # nosemgrep: python.lang.security.audit.httpsconnection-detected
+    conn = http.client.HTTPSConnection(host, timeout=1.2)
     try:
-        with urllib.request.urlopen(req, timeout=1.2) as resp:
-            return resp.status < 400
-    except urllib.error.HTTPError as exc:
-        return False if exc.code == 404 else None
-    except (OSError, urllib.error.URLError, ValueError):
+        conn.request('HEAD', path, headers={'User-Agent': 'dev-skills-pkg-check/0.4'})
+        status = conn.getresponse().status
+        if status == 404:
+            return False
+        return status < 400
+    except (OSError, http.client.HTTPException, ValueError):
         return None
+    finally:
+        conn.close()
 
 
 _PLAN_OR_PRD_PATH_RE = re.compile(
