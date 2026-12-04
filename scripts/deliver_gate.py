@@ -519,6 +519,7 @@ def run_deliver_gate(
     diff_base: str | None = None,
     diff_tracked_only: bool = False,
     fail_on: str | None = None,
+    cache_only_index: bool = False,
 ) -> dict[str, Any]:
     root = target.resolve()
     is_single = root.is_file()
@@ -626,7 +627,7 @@ def run_deliver_gate(
             if (par / ".git").exists():
                 idx_root = par
                 break
-        pre_idx = repo_index.build_repo_index(idx_root)
+        pre_idx = repo_index.build_repo_index(idx_root, cache_only=cache_only_index)
 
     def _scan_diff_gate(
         gate_mod: Any,
@@ -2423,6 +2424,7 @@ def main(argv: list[str] | None = None) -> int:
                 profile=args.profile,
                 baseline_path=args.baseline,
                 tier=args.tier,
+                cache_only_index=(hook_event == "PreToolUse"),
             )
             fail_count = 0
             doom_count = 0

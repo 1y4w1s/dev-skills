@@ -352,6 +352,7 @@ def build_repo_index(
     *,
     use_cache: bool = True,
     only_files: list[Path] | None = None,
+    cache_only: bool = False,
 ) -> RepoIndex:
     root = target.resolve()
     cache_fp = _cache_file_for(root)
@@ -363,6 +364,63 @@ def build_repo_index(
                 cache_data = loaded
         except (OSError, json.JSONDecodeError):
             cache_data = {}
+    if use_cache and cache_only and cache_fp.is_file() and cache_data:
+        valid_entries = {
+            rel: ent
+            for rel, ent in cache_data.items()
+            if isinstance(ent, dict) and ent.get("schema") == CACHE_SCHEMA
+        }
+        if valid_entries:
+            defined_symbols = {}
+            all_symbols = set()
+            call_edges = {}
+            authz_fqn = set()
+            io_fqn = set()
+            module_symbols = {}
+            imports_by_mod = {}
+            calls_by_fqn = {}
+            for rel, entry in valid_entries.items():
+                syms = list(entry.get("symbols", []))
+                defined_symbols[rel] = syms
+                all_symbols.update(syms)
+                mod = rel_to_module(rel)
+                module_symbols.setdefault(mod, set()).update(syms)
+                imports_by_mod[mod] = dict(entry.get("imports", {}))
+                for caller, callees in dict(entry.get("calls", {})).items():
+                    call_edges[f"{rel}:{caller}"] = list(callees)
+                    calls_by_fqn[f"{mod}.{caller}"] = list(callees)
+                for a_fn in entry.get("authz", []):
+                    authz_fqn.add(f"{mod}.{a_fn}")
+                for i_fn in entry.get("io", []):
+                    io_fqn.add(f"{mod}.{i_fn}")
+            for _ in range(3):
+                changed = False
+                for caller_fqn, callees in calls_by_fqn.items():
+                    c_mod = caller_fqn.rsplit(".", 1)[0]
+                    imps = imports_by_mod.get(c_mod, {})
+                    for cl in callees:
+                        for resolved in _resolve_callee(cl, c_mod, imps, module_symbols):
+                            if resolved in authz_fqn and caller_fqn not in authz_fqn:
+                                authz_fqn.add(caller_fqn)
+                                changed = True
+                            if resolved in io_fqn and caller_fqn not in io_fqn:
+                                io_fqn.add(caller_fqn)
+                                changed = True
+                if not changed:
+                    break
+            return RepoIndex(
+                root=str(root),
+                files_indexed=len(valid_entries),
+                cache_hits=len(valid_entries),
+                defined_symbols=defined_symbols,
+                all_symbols=all_symbols,
+                call_edges=call_edges,
+                authz_helpers={x.rsplit(".", 1)[-1] for x in authz_fqn},
+                io_helpers={x.rsplit(".", 1)[-1] for x in io_fqn},
+                authz_helpers_fqn=authz_fqn,
+                io_helpers_fqn=io_fqn,
+                module_symbols=module_symbols,
+            )
     files = only_files if only_files is not None else (
         [root] if root.is_file() else gate_common.walk_files_pruned(root, SKIP_DIRS)
     )

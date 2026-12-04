@@ -1356,5 +1356,20 @@ class TestSecGate(unittest.TestCase):
                 rep.findings,
             )
 
+    def test_js_destructuring_taint_reaches_sql_and_exec(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "handler.ts"
+            fp.write_text(
+                "app.post('/run', (req, res) => {\n"
+                "  const { sqlId, cmd: userCmd } = req.body;\n"
+                "  db.query(sqlId);\n"
+                "  execSync(userCmd);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            inj = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
+            self.assertEqual(len(inj), 2, inj)
+
 if __name__ == "__main__":
     unittest.main()
