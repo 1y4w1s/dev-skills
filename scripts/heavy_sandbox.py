@@ -287,6 +287,7 @@ def run_pg_migration_replay(
     n = len(blob)
     depth = 0
     in_sq = False
+    in_dq = False
     while i < n:
         ch = blob[i]
         nxt = blob[i + 1] if i + 1 < n else ""
@@ -298,6 +299,16 @@ def run_pg_migration_replay(
                     i += 2
                     continue
                 in_sq = False
+            i += 1
+            continue
+        if in_dq:
+            out_chars.append(ch)
+            if ch == '"':
+                if nxt == '"':
+                    out_chars.append(nxt)
+                    i += 2
+                    continue
+                in_dq = False
             i += 1
             continue
         if depth > 0:
@@ -326,6 +337,8 @@ def run_pg_migration_replay(
             continue
         if ch == "'":
             in_sq = True
+        elif ch == '"':
+            in_dq = True
         out_chars.append(ch)
         i += 1
     sql_no_comments = "".join(out_chars)

@@ -69,3 +69,4 @@ Status: amended 2026-12-02
 - 2026-12-04 · Phase 1 落地：新增 `scripts/repo_index.py` 共享增量符号索引，并为 `doc_gate` 补齐 `DOC_BROKEN_SYMBOL_REF` 符号级漂移检查与 `--fix` 规则计数自动同步。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
+- 2026-12-04 · Diff/Sandbox 收口：`deliver_gate` 修复点号目录 `--diff-base` 前缀剥离、JSON 早退 `unknowns` 字段一致性与 `PARTIAL_PASS`/`skipped_engines` 显式透出；`heavy_sandbox` SQL 注释扫描支持双引号标识符。

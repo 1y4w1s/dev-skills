@@ -242,10 +242,12 @@ def _collect_git_diff_hunks(
         timeout=5,
     )
     git_prefix = (
-        pfx_proc.stdout.strip().replace("\\", "/").lstrip("./")
+        pfx_proc.stdout.strip().replace("\\", "/")
         if pfx_proc.returncode == 0
         else ""
     )
+    if git_prefix and not git_prefix.endswith("/"):
+        git_prefix += "/"
 
     def _strip_prefix(p: str) -> str:
         norm = _norm_rel_file(p, root)
@@ -572,6 +574,7 @@ def run_deliver_gate(
     checked: list[str] = []
     all_findings: list[dict[str, Any]] = []
     all_unknowns: list[dict[str, Any]] = []
+    l3b_partial: list[str] = []
     total_scanned = 0
 
     def _add_unknowns(gname: str, items: list[Any]) -> None:
@@ -611,6 +614,7 @@ def run_deliver_gate(
                 "checked": [],
                 "failures": [diff_err],
                 "findings": [],
+                "unknowns": [],
                 "diff_base": diff_base,
             }
         if not changed_lines and not untracked_files:
@@ -645,6 +649,7 @@ def run_deliver_gate(
                 "checked": [],
                 "failures": [],
                 "findings": [],
+                "unknowns": [],
                 "diff_base": diff_base,
             }
         if anti_cheat_findings:
@@ -1197,6 +1202,16 @@ def run_deliver_gate(
         )
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
+        elif l3b_rep.get("status") == "PARTIAL_PASS":
+            l3b_partial = sorted(
+                {
+                    str(r.get("engine", ""))
+                    for r in l3b_rep.get("results", [])
+                    if isinstance(r, dict)
+                    and r.get("status") == "SKIPPED_MISSING_RUNTIME"
+                    and r.get("engine")
+                }
+            )
     if tier == "heavy":
         import heavy_sandbox
         checked.append("heavy_sandbox")
@@ -1290,8 +1305,9 @@ def run_deliver_gate(
                 item["owners"] = matched_owners
                 for own in matched_owners:
                     owners_summary[own] = owners_summary.get(own, 0) + 1
+    out_status = "PARTIAL_PASS" if (passed and l3b_partial) else ("PASS" if passed else "FAIL")
     out: dict[str, Any] = {
-        "status": "PASS" if passed else "FAIL",
+        "status": out_status,
         "passed": passed,
         "fail_on": eff_fail_on,
         "scanned_files": total_scanned,
@@ -1300,6 +1316,8 @@ def run_deliver_gate(
         "findings": all_findings,
         "unknowns": all_unknowns,
     }
+    if l3b_partial:
+        out["skipped_engines"] = l3b_partial
     if owners_summary:
         out["owners_summary"] = dict(
             sorted(owners_summary.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -2720,7 +2738,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.format == "sarif":
         print(json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2))
     elif rep["passed"]:
-        print(f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})")
+        skipped_eng = rep.get("skipped_engines") or []
+        if skipped_eng:
+            print(
+                f"[PARTIAL_PASS] deliver_gate clean ({', '.join(rep['checked'])}); "
+                f"l3b_runner: PARTIAL_PASS (skipped: {', '.join(skipped_eng)})"
+            )
+        else:
+            print(f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})")
     else:
         for item in rep["failures"]:
             print(f"[FAIL] {item}")

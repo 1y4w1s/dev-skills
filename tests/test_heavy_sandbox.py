@@ -51,6 +51,11 @@ class TestHeavySandbox(unittest.TestCase):
             )
             rep_bad = heavy_sandbox.run_pg_migration_replay(base)
             self.assertEqual(rep_bad["status"], "FAIL")
+            (mig / "002_sqlite_only.sql").write_text(
+                'CREATE TABLE "a\'b" (id INT);\n/* STRICT */\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
 
 
     def test_readyz_rejects_builtin_spoof_and_allows_liveness(self) -> None:

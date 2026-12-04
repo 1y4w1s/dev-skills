@@ -1341,5 +1341,52 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue(rep_unk['passed'], rep_unk)
             self.assertEqual(rep_unk['unknowns'], [])
 
+            (root / '.config').mkdir()
+            (root / '.config' / 'bad.py').write_text("x = 1\n", encoding='utf-8')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'dotdir'], cwd=root, check=True, capture_output=True
+            )
+            (root / '.config' / 'bad.py').write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            )
+            rep_dot = deliver_gate.run_deliver_gate(root / '.config', diff_base='HEAD')
+            self.assertFalse(rep_dot['passed'], rep_dot)
+            self.assertIn('bad.py', {f['file'] for f in rep_dot['findings']})
+
+            rep_bad_base = deliver_gate.run_deliver_gate(root, diff_base='nonexistent_ref_xyz')
+            self.assertFalse(rep_bad_base['passed'])
+            self.assertIn('unknowns', rep_bad_base)
+
+            rep_excl = deliver_gate.run_deliver_gate(
+                root / '.config', exclude_paths=['bad.py'], diff_base='HEAD'
+            )
+            self.assertTrue(rep_excl['passed'])
+            self.assertEqual(rep_excl['unknowns'], [])
+            self.assertIn('diff_base', rep_excl)
+
+    def test_full_tier_partial_pass_surfaces_skipped_engines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'app.py').write_text("def ok() -> int:\n    return 1\n", encoding='utf-8')
+            fake_l3b = {
+                'status': 'PARTIAL_PASS',
+                'passed': True,
+                'results': [{'engine': 'actionlint', 'status': 'SKIPPED_MISSING_RUNTIME'}],
+            }
+            with patch('l3b_runner.run_l3b', return_value=fake_l3b):
+                rep = deliver_gate.run_deliver_gate(
+                    base, tier='full', allow_skipped_engines=True
+                )
+                self.assertEqual(rep['status'], 'PARTIAL_PASS')
+                self.assertEqual(rep['skipped_engines'], ['actionlint'])
+                with redirect_stdout(buf := io.StringIO()):
+                    rc = deliver_gate.main([
+                        'check', str(base), '--tier', 'full', '--allow-skipped-engines'
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertIn('[PARTIAL_PASS]', buf.getvalue())
+                self.assertIn('l3b_runner: PARTIAL_PASS (skipped: actionlint)', buf.getvalue())
+
 if __name__ == "__main__":
     unittest.main()

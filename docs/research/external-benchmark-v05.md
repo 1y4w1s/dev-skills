@@ -34,4 +34,4 @@ Status: amended 2026-12-04
 
 ## Amendments
 
-- 2026-12-04 · § Result：补充内部业务仓库 [`1y4w1s/vemrel`](https://github.com/1y4w1s/vemrel) 实测基线：`backend/app`（601 文件）`sec_gate` 3 findings / 4 unknowns（含 `embedder.py:128` 未显式声明 `usedforsecurity=False` 的 `hashlib.md5` 非安全分桶提示）、`be_gate` 91 findings；`desktop`（47 文件 `be_gate`）19 findings。
+- 2026-12-04 · § Result：补充内部业务仓库 [`1y4w1s/vemrel`](https://github.com/1y4w1s/vemrel) 实测基线：`backend/app`（601 文件）`sec_gate` 3 findings（含 `embedder.py:128` 未显式声明 `usedforsecurity=False` 的 `hashlib.md5` 非安全分桶 `SEC_APP_CRYPTO_JWT_CORS`）/ 4 unknowns（均为 `SEC_SSRF_UNVALIDATED_DYNAMIC_URL`）、`be_gate` 91 findings；`desktop`（47 文件 `be_gate`）19 findings。
