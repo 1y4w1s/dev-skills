@@ -1183,5 +1183,25 @@ class TestSecGate(unittest.TestCase):
             rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
             self.assertEqual(len(rep_unsafe.findings), 1)
 
+    def test_sec_gate_fix_and_treesitter_multiline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            py_fp = Path(tmp) / "fix_me.py"
+            py_fp.write_text(
+                "def ok(path: str, host: str) -> bool:\n"
+                "    return path.startswith('/health') and host.endswith('example.com')\n",
+                encoding="utf-8",
+            )
+            rc = sec_gate.main(["check", str(py_fp), "--fix", "--lang", "en"])
+            self.assertEqual(rc, 0)
+            ts_fp = Path(tmp) / "multi.ts"
+            ts_fp.write_text(
+                "const ALLOWED_TOOLS = [\n  '*'\n];\n"
+                "function f(host: string) { return host\n  .endsWith('example.com'); }\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(ts_fp, lang="en")
+            hits = [f for f in rep.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
+            self.assertEqual(len(hits), 2)
+
 if __name__ == "__main__":
     unittest.main()

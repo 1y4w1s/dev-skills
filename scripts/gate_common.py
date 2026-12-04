@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import subprocess
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -242,6 +243,52 @@ def walk_files_pruned(
         if isinstance(p, str) and (ex := _norm_exclude_prefix(p))
     )
     out: list[Path] = []
+    try:
+        is_git_root = (root / ".git").exists()
+        use_git = is_git_root
+        if not use_git:
+            top = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if top.returncode == 0 and top.stdout.strip() == "true":
+                ign = subprocess.run(
+                    ["git", "-C", str(root), "check-ignore", "-q", "."],
+                    capture_output=True,
+                    timeout=2,
+                )
+                use_git = ign.returncode == 1
+        if use_git:
+            ls = subprocess.run(
+                [
+                    "git", "-C", str(root), "ls-files", "-z",
+                    "--cached", "--others", "--exclude-standard", "--", ".",
+                ],
+                capture_output=True,
+                timeout=5,
+            )
+            if ls.returncode == 0:
+                for raw in ls.stdout.split(b"\x00"):
+                    if not raw:
+                        continue
+                    rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
+                    parts = rel.split("/")
+                    if any(pt in skip_dirs or pt.startswith("dist-") for pt in parts[:-1]):
+                        continue
+                    if parts[-1].endswith((".min.js", ".min.css")):
+                        continue
+                    if norm_excludes and any(
+                        rel == ex or rel.startswith(ex + "/") for ex in norm_excludes
+                    ):
+                        continue
+                    fp = root / rel
+                    if fp.is_file():
+                        out.append(fp)
+                return sorted(out)
+    except (OSError, subprocess.SubprocessError):
+        pass
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         dp = Path(dirpath)
         rel_dir = "" if dp == root else dp.relative_to(root).as_posix()

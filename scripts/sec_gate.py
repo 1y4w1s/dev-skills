@@ -628,7 +628,10 @@ def _scan_python_weak_allowlist(tree: ast.Module, add: Any) -> None:
             if node.func.attr == "endswith" and _HOST_BOUNDARY_RE.search(recv):
                 if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                     val = arg0.value
-                    if "." in val and not val.startswith("."):
+                    if (
+                        "." in val and not val.startswith(".")
+                        and "/" not in val and "\\" not in val
+                    ):
                         add(
                             "SEC_AGENT_WEAK_ALLOWLIST",
                             node.lineno,
@@ -1652,6 +1655,157 @@ def _extract_balanced_call(buf: str, open_paren_idx: int) -> int:
     return -1
 
 
+_TS_PARSERS: dict[str, Any] = {}
+
+
+def _get_ts_parser(ext: str) -> Any | None:
+    key = ext.lower()
+    if key in _TS_PARSERS:
+        return _TS_PARSERS[key]
+    ast_cache = Path.home() / "AppData" / "Local" / "dev-skills" / "ast"
+    if ast_cache.is_dir() and str(ast_cache) not in sys.path:
+        sys.path.insert(0, str(ast_cache))
+    try:
+        import tree_sitter
+        import tree_sitter_javascript as tsjs
+        import tree_sitter_typescript as tsts
+        if key in {".ts", ".mts", ".cts"}:
+            lang_obj = tree_sitter.Language(tsts.language_typescript())
+        elif key == ".tsx":
+            lang_obj = tree_sitter.Language(tsts.language_tsx())
+        else:
+            lang_obj = tree_sitter.Language(tsjs.language())
+        parser = tree_sitter.Parser(lang_obj)
+        _TS_PARSERS[key] = parser
+        return parser
+    except Exception:
+        _TS_PARSERS[key] = None
+        return None
+
+
+def _ts_text(node: Any, src: bytes) -> str:
+    return src[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _ts_unquote(raw: str) -> str | None:
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("\x27", "\x22"):
+        return raw[1:-1]
+    return None
+
+
+def _scan_js_ts_treesitter(text: str, rel: str, add: Any) -> bool:
+    parser = _get_ts_parser(Path(rel).suffix)
+    if parser is None:
+        return False
+    src = text.encode("utf-8", errors="replace")
+    tree = parser.parse(src)
+    stack = [tree.root_node]
+    while stack:
+        nd = stack.pop()
+        ntype = nd.type
+        if ntype in {"variable_declarator", "assignment_expression"}:
+            lhs_nd = nd.child_by_field_name("name") or nd.child_by_field_name("left")
+            rhs_nd = nd.child_by_field_name("value") or nd.child_by_field_name("right")
+            if lhs_nd is not None and rhs_nd is not None:
+                tname = _ts_text(lhs_nd, src).rsplit(".", 1)[-1].strip()
+                if tname and _ALLOWLIST_NAME_RE.search(tname):
+                    vals: list[str] = []
+                    if rhs_nd.type == "string":
+                        uv = _ts_unquote(_ts_text(rhs_nd, src))
+                        if uv is not None:
+                            vals.append(uv.strip().lower())
+                    elif rhs_nd.type == "array":
+                        for ch in rhs_nd.named_children:
+                            if ch.type == "string":
+                                uv = _ts_unquote(_ts_text(ch, src))
+                                if uv is not None:
+                                    vals.append(uv.strip().lower())
+                    if any(v in {"*", "all", "*.*"} for v in vals):
+                        add(
+                            "SEC_AGENT_WEAK_ALLOWLIST",
+                            nd.start_point[0] + 1,
+                            f"Wildcard allowlist {tname!r} permits unrestricted access",
+                        )
+        elif ntype == "unary_expression" and _ts_text(nd, src).lstrip().startswith("!"):
+            arg = nd.child_by_field_name("argument")
+            if arg is not None and arg.type == "call_expression":
+                fn_nd = arg.child_by_field_name("function")
+                if fn_nd is not None and fn_nd.type == "member_expression":
+                    prop = fn_nd.child_by_field_name("property")
+                    obj = fn_nd.child_by_field_name("object")
+                    if (
+                        prop is not None and obj is not None
+                        and _ts_text(prop, src) in {"includes", "has"}
+                    ):
+                        cname = _ts_text(obj, src).rsplit(".", 1)[-1].strip()
+                        if cname and _BLOCKLIST_NAME_RE.search(cname):
+                            parent = nd.parent
+                            paired = False
+                            while parent is not None:
+                                if (
+                                    parent.type == "binary_expression"
+                                    and "&&" in _ts_text(parent, src)
+                                ):
+                                    toks = re.findall(r"[A-Za-z_$][\w$]*", _ts_text(parent, src))
+                                    if any(_ALLOWLIST_NAME_RE.search(t) for t in toks):
+                                        paired = True
+                                        break
+                                if parent.type in {
+                                    "statement_block", "if_statement", "return_statement"
+                                }:
+                                    break
+                                parent = parent.parent
+                            if not paired:
+                                add(
+                                    "SEC_AGENT_WEAK_ALLOWLIST",
+                                    nd.start_point[0] + 1,
+                                    f"Blocklist-only authorization !{cname}; use allowlist",
+                                )
+        elif ntype == "call_expression":
+            fn_nd = nd.child_by_field_name("function")
+            args_nd = nd.child_by_field_name("arguments")
+            if fn_nd is not None and fn_nd.type == "member_expression" and args_nd is not None:
+                prop = fn_nd.child_by_field_name("property")
+                obj = fn_nd.child_by_field_name("object")
+                named_args = [c for c in args_nd.named_children]
+                if (
+                    prop is not None and obj is not None
+                    and named_args and named_args[0].type == "string"
+                ):
+                    method = _ts_text(prop, src)
+                    recv = _ts_text(obj, src).strip()
+                    val = _ts_unquote(_ts_text(named_args[0], src))
+                    if val is not None:
+                        if (
+                            method == "endsWith"
+                            and _HOST_BOUNDARY_RE.search(recv)
+                            and "." in val
+                            and not val.startswith(".")
+                            and "/" not in val
+                            and "\\" not in val
+                        ):
+                            add(
+                                "SEC_AGENT_WEAK_ALLOWLIST",
+                                nd.start_point[0] + 1,
+                                f"Unanchored host suffix {recv}.endsWith({val!r}) misses dot",
+                            )
+                        elif method == "startsWith" and _PATH_BOUNDARY_RE.search(recv):
+                            has_sep = val.endswith(("/", "\\"))
+                            has_slash = "/" in val or "\\" in val
+                            if (
+                                len(val) > 1 and val not in {"./", "../"}
+                                and not has_sep and has_slash
+                            ):
+                                add(
+                                    "SEC_AGENT_WEAK_ALLOWLIST",
+                                    nd.start_point[0] + 1,
+                                    f"Unanchored path prefix {recv}.startsWith({val!r})",
+                                )
+        for ch in reversed(nd.children):
+            stack.append(ch)
+    return True
+
+
 def _scan_js_ts(
     text: str, rel: str, messages: dict[str, str]
 ) -> tuple[list[Finding], list[UnknownItem]]:
@@ -1673,6 +1827,7 @@ def _scan_js_ts(
             )
         )
 
+    ts_used = _scan_js_ts_treesitter(text, rel, add)
     tainted_js_vars: set[str] = set()
     agent_path_vars: set[str] = set()
     fetch_aliases: set[str] = set()
@@ -1691,7 +1846,7 @@ def _scan_js_ts(
                 fetch_aliases.add(lhs)
             if re.match(r"^axios\.create\s*\(", rhs):
                 axios_instances.add(lhs)
-            if _ALLOWLIST_NAME_RE.search(lhs) and re.search(
+            if not ts_used and _ALLOWLIST_NAME_RE.search(lhs) and re.search(
                 r"\[\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]|=\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]",
                 raw_line,
                 re.I,
@@ -1702,7 +1857,7 @@ def _scan_js_ts(
                     f"Wildcard allowlist {lhs!r} permits unrestricted access",
                 )
         blk_re = r"!\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(?:includes|has)\s*\("
-        for m_blk in re.finditer(blk_re, line):
+        for m_blk in ([] if ts_used else re.finditer(blk_re, line)):
             cname = m_blk.group(1).rsplit(".", 1)[-1]
             toks = re.findall(r"[A-Za-z_$][\w$]*", line)
             if _BLOCKLIST_NAME_RE.search(cname) and not any(
@@ -1717,13 +1872,15 @@ def _scan_js_ts(
             r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
             r"\.(endsWith|startsWith)\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]"
         )
-        for m_bnd in re.finditer(bnd_re, raw_line):
+        for m_bnd in ([] if ts_used else re.finditer(bnd_re, raw_line)):
             recv, method, val = m_bnd.group(1), m_bnd.group(2), m_bnd.group(3)
             if (
                 method == "endsWith"
                 and _HOST_BOUNDARY_RE.search(recv)
                 and "." in val
                 and not val.startswith(".")
+                and "/" not in val
+                and "\\" not in val
             ):
                 add(
                     "SEC_AGENT_WEAK_ALLOWLIST",
@@ -2591,6 +2748,50 @@ def run_self_test() -> int:
         return 0 if ok else 1
 
 
+def apply_safe_fixes(target: Path, exclude_paths: list[str] | tuple[str, ...] = ()) -> int:
+    target = target.resolve()
+    if not target.exists():
+        return 0
+    excludes = _normalize_excludes(exclude_paths)
+    files = [target] if target.is_file() else [
+        fp for fp in gate_common.walk_files_pruned(target, SKIP_DIRS)
+        if fp.is_file() and not _is_excluded(fp.relative_to(target), excludes)
+    ]
+    fixed_files = 0
+    py_pat = re.compile(
+        r"(?<![\w.])([A-Za-z_][\w.]*)\.(startswith|endswith)\(\s*([\x27\x22])([^\x27\x22]+)\3\s*\)"
+    )
+    js_pat = re.compile(
+        r"(?<![\w.$])([A-Za-z_$][\w.$]*)\.(startsWith|endsWith)\(\s*([\x27\x22])([^\x27\x22]+)\3\s*\)"
+    )
+    for fp in files:
+        ext = fp.suffix.lower()
+        if ext not in PY_EXTS and ext not in JS_TS_EXTS:
+            continue
+        try:
+            raw = fp.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        pat = py_pat if ext in PY_EXTS else js_pat
+        eq_op = "==" if ext in PY_EXTS else "==="
+        or_op = "or" if ext in PY_EXTS else "||"
+        def _repl(m: re.Match[str], eq: str = eq_op, op: str = or_op) -> str:
+            recv, meth, q, val = m.group(1), m.group(2), m.group(3), m.group(4)
+            if meth.lower() == "endswith" and _HOST_BOUNDARY_RE.search(recv):
+                if "." in val and not val.startswith(".") and "/" not in val:
+                    return f"({recv} {eq} {q}{val}{q} {op} {recv}.{meth}({q}.{val}{q}))"
+            elif meth.lower() == "startswith" and _PATH_BOUNDARY_RE.search(recv):
+                if len(val) > 1 and not val.endswith(("/", "\\")) and ("/" in val or "\\" in val):
+                    sep = "\\" if "\\" in val else "/"
+                    return f"({recv} {eq} {q}{val}{q} {op} {recv}.{meth}({q}{val}{sep}{q}))"
+            return m.group(0)
+        new_raw = pat.sub(_repl, raw)
+        if new_raw != raw:
+            fp.write_text(new_raw, encoding="utf-8")
+            fixed_files += 1
+    return fixed_files
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sec_gate", description="Zero-dependency deterministic security gate."
@@ -2606,6 +2807,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--baseline", type=Path, default=None)
     chk.add_argument("--write-baseline", type=Path, default=None)
     chk.add_argument("--profile", choices=["strict", "standard"], default="strict")
+    chk.add_argument("--fix", action="store_true")
     sub.add_parser("self-test", help="Run embedded sec_gate self-test.")
     return parser
 
@@ -2617,6 +2819,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "self-test":
         return run_self_test()
     if args.command == "check":
+        if args.fix:
+            apply_safe_fixes(args.target, exclude_paths=args.exclude)
         rep = check_path_report(
             args.target,
             lang=args.lang,
