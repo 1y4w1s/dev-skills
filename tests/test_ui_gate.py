@@ -666,7 +666,7 @@ class TestUiGate(unittest.TestCase):
         buf_before = io.StringIO()
         with redirect_stdout(buf_before):
             code_before = ui_gate.main(
-                ["check", str(before_dir), "--lang", "zh-CN", "--format", "json"]
+                ["check", str(before_dir), "--no-suppress", "--lang", "zh-CN", "--format", "json"]
             )
         self.assertEqual(code_before, 1)
         before_out = json.loads(buf_before.getvalue())
