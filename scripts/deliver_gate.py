@@ -4,6 +4,7 @@ import argparse
 import fnmatch
 import hashlib
 import http.client
+import importlib
 import json
 import os
 import re
@@ -34,11 +35,14 @@ ui_gate: Any = None
 ui_runtime_probe: Any = None
 
 
+_GATE_CACHE: dict[str, Any] = {}
+
+
 def _ensure_gate(name: str) -> Any:
-    mod = globals().get(name)
+    mod = _GATE_CACHE.get(name)
     if mod is None:
-        mod = __import__(name)
-        globals()[name] = mod
+        mod = importlib.import_module(name)
+        _GATE_CACHE[name] = mod
     return mod
 
 

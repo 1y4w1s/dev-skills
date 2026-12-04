@@ -97,6 +97,18 @@ class TestRepoIndex(unittest.TestCase):
             self.assertIn("pkg.checks.verify_owner", idx.authz_helpers_fqn)
             self.assertIn("pkg.routes.handler", idx.authz_helpers_fqn)
 
+    def test_existence_check_404_not_classified_as_authz(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "checks.py").write_text(
+                "def check_user_exists(user_id: int) -> None:\n"
+                "    if user_id <= 0:\n"
+                "        raise HTTPException(status_code=404, detail='User not found')\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertNotIn("checks.check_user_exists", idx.authz_helpers_fqn)
+
 
 if __name__ == "__main__":
     unittest.main()
