@@ -1864,6 +1864,7 @@ def _scan_js_ts_treesitter(text: str, rel: str, add: Any) -> bool:
         for ch in reversed(nd.children):
             stack.append(ch)
     return True
+    return True
 
 
 def _js_snip_has_authz_helper(
@@ -1918,6 +1919,49 @@ def _scan_js_ts(
     agent_path_vars: set[str] = set()
     fetch_aliases: set[str] = set()
     axios_instances: set[str] = set()
+    if not ts_used:
+        for m_wl in re.finditer(
+            r"\b([A-Za-z_$][\w$]*)\s*=\s*(?:\[\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]"
+            r"|[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22])",
+            text,
+            re.I,
+        ):
+            lhs = m_wl.group(1)
+            if _ALLOWLIST_NAME_RE.search(lhs):
+                add(
+                    "SEC_AGENT_WEAK_ALLOWLIST",
+                    text[: m_wl.start()].count("\n") + 1,
+                    f"Wildcard allowlist {lhs!r} permits unrestricted access",
+                )
+        bnd_re = (
+            r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
+            r"\s*\.\s*(endsWith|startsWith)\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]"
+        )
+        for m_bnd in re.finditer(bnd_re, text):
+            recv, method, val = m_bnd.group(1), m_bnd.group(2), m_bnd.group(3)
+            ln_no = text[: m_bnd.start()].count("\n") + 1
+            if (
+                method == "endsWith"
+                and _HOST_BOUNDARY_RE.search(recv)
+                and "." in val
+                and not val.startswith(".")
+                and "/" not in val
+                and "\\" not in val
+            ):
+                add(
+                    "SEC_AGENT_WEAK_ALLOWLIST",
+                    ln_no,
+                    f"Unanchored host suffix {recv}.endsWith({val!r}) misses dot",
+                )
+            elif method == "startsWith" and _PATH_BOUNDARY_RE.search(recv):
+                has_sep = val.endswith(("/", "\\"))
+                has_slash = "/" in val or "\\" in val
+                if len(val) > 1 and val not in {"./", "../"} and not has_sep and has_slash:
+                    add(
+                        "SEC_AGENT_WEAK_ALLOWLIST",
+                        ln_no,
+                        f"Unanchored path prefix {recv}.startsWith({val!r})",
+                    )
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
         m_assign = re.match(r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+)", line)
@@ -1932,16 +1976,6 @@ def _scan_js_ts(
                 fetch_aliases.add(lhs)
             if re.match(r"^axios\.create\s*\(", rhs):
                 axios_instances.add(lhs)
-            if not ts_used and _ALLOWLIST_NAME_RE.search(lhs) and re.search(
-                r"\[\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]|=\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]",
-                raw_line,
-                re.I,
-            ):
-                add(
-                    "SEC_AGENT_WEAK_ALLOWLIST",
-                    idx,
-                    f"Wildcard allowlist {lhs!r} permits unrestricted access",
-                )
         blk_re = r"!\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(?:includes|has)\s*\("
         for m_blk in ([] if ts_used else re.finditer(blk_re, line)):
             cname = m_blk.group(1).rsplit(".", 1)[-1]
@@ -1954,34 +1988,6 @@ def _scan_js_ts(
                     idx,
                     f"Blocklist-only authorization !{cname}; use explicit allowlist",
                 )
-        bnd_re = (
-            r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
-            r"\.(endsWith|startsWith)\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]"
-        )
-        for m_bnd in ([] if ts_used else re.finditer(bnd_re, raw_line)):
-            recv, method, val = m_bnd.group(1), m_bnd.group(2), m_bnd.group(3)
-            if (
-                method == "endsWith"
-                and _HOST_BOUNDARY_RE.search(recv)
-                and "." in val
-                and not val.startswith(".")
-                and "/" not in val
-                and "\\" not in val
-            ):
-                add(
-                    "SEC_AGENT_WEAK_ALLOWLIST",
-                    idx,
-                    f"Unanchored host suffix {recv}.endsWith({val!r}) misses dot",
-                )
-            elif method == "startsWith" and _PATH_BOUNDARY_RE.search(recv):
-                has_sep = val.endswith(("/", "\\"))
-                has_slash = "/" in val or "\\" in val
-                if len(val) > 1 and val not in {"./", "../"} and not has_sep and has_slash:
-                    add(
-                        "SEC_AGENT_WEAK_ALLOWLIST",
-                        idx,
-                        f"Unanchored path prefix {recv}.startsWith({val!r})",
-                    )
         if re.search(r"\bnew\s+Function\s*\(", line):
             add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
         if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(

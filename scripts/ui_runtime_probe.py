@@ -481,6 +481,10 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
             issues.append({"kind": "interaction_click_error", "detail": str(exc)[:100]})
     if count > 0:
         try:
+            page.evaluate(
+                "() => { const a = document.activeElement; "
+                "if (a && a !== document.body && typeof a.blur === 'function') a.blur(); }"
+            )
             page.keyboard.press("Tab")
             kb = page.evaluate(
                 "() => { const a = document.activeElement; if (!a) return {}; "
@@ -684,7 +688,10 @@ def run_self_test(
             vp.get("missing_tabular_nums") for vp in r_bad.get("viewports", [])
         )
         ok = r_good["status"] == "PASS" and async_caught
-        print("[PASS] ui_runtime_probe self-test OK" if ok else "[FAIL] self-test failed")
+        if ok:
+            print("[PASS] ui_runtime_probe self-test OK")
+        else:
+            print(f"[FAIL] self-test failed (good={r_good['status']}, bad={r_bad['status']})")
         return 0 if ok else 1
 
 
