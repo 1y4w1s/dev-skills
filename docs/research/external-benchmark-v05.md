@@ -28,3 +28,4 @@ source_files:
 6. **Decision**:
    - **Action**: 已修复上述两处误报并在 `README.md` / `README.en.md` 展示外部实测摘要。
 
+- P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.

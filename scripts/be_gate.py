@@ -719,6 +719,7 @@ def _scan_python_file(
     messages: dict[str, str],
     root_is_test_dir: bool = False,
     repo_io_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
     findings: list[Finding] = []
@@ -943,7 +944,10 @@ def _scan_python_file(
                     elif cur_in_loop and not is_test and repo_io_helpers:
                         io_cname = _resolve_dotted(node.func, aliases)
                         io_short = io_cname.rsplit(".", 1)[-1] if io_cname else ""
-                        if io_short and io_short in repo_io_helpers and (
+                        cands = {io_cname} if io_cname else set()
+                        if cur_module and io_cname and "." not in io_cname:
+                            cands.add(f"{cur_module}.{io_cname}")
+                        if (cands & repo_io_helpers) and (
                             isinstance(node.func, ast.Name)
                             or (
                                 isinstance(node.func, ast.Attribute)
@@ -2077,14 +2081,15 @@ def _collect_backend_files(
 
 
 def _scan_backend_worker(
-    args: tuple[str, str, dict[str, str], bool, bool, frozenset[str]],
+    args: tuple[str, str, dict[str, str], bool, bool, frozenset[str], str],
 ) -> tuple[list[Finding], list[UnknownItem]]:
-    p_str, rel_path, messages, root_is_test_dir, is_gen, repo_io_helpers = args
+    p_str, rel_path, messages, root_is_test_dir, is_gen, repo_io_helpers, cur_mod = args
     py_path = Path(p_str)
     ext = py_path.suffix.lower()
     if ext == ".py":
         f_list, u_list = _scan_python_file(
-            py_path, rel_path, messages, root_is_test_dir, repo_io_helpers=repo_io_helpers
+            py_path, rel_path, messages, root_is_test_dir,
+            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
         )
     elif ext == ".go":
         f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
@@ -2144,8 +2149,18 @@ def check_path_report(
         )
 
     py_abs = [p for p, _ in py_files if p.suffix.lower() == ".py"]
+    idx_root = target
+    only_idx = py_abs
+    if target.is_file():
+        for par in list(target.parents)[:5]:
+            if (par / ".git").exists():
+                idx_root = par
+                only_idx = None
+                break
+        else:
+            idx_root = target.parent
     repo_io_helpers: frozenset[str] = (
-        frozenset(repo_index.build_repo_index(target, only_files=py_abs).io_helpers)
+        frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).io_helpers_fqn)
         if py_abs
         else frozenset()
     )
@@ -2169,6 +2184,10 @@ def check_path_report(
                     root_is_test_dir,
                     gate_common.is_generated_file(py_path),
                     repo_io_helpers,
+                    repo_index.rel_to_module(
+                        py_path.relative_to(idx_root).as_posix()
+                        if py_path.is_relative_to(idx_root) else str(rel_path)
+                    ),
                 )
                 for py_path, rel_path in py_files
             ]
@@ -2191,6 +2210,10 @@ def check_path_report(
                     root_is_test_dir,
                     is_dir_target and gate_common.is_generated_file(py_path),
                     repo_io_helpers,
+                    repo_index.rel_to_module(
+                        py_path.relative_to(idx_root).as_posix()
+                        if py_path.is_relative_to(idx_root) else str(rel_path)
+                    ),
                 )
             )
             all_findings.extend(f_list)

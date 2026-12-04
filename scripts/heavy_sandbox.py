@@ -4,9 +4,11 @@ import ast
 import copy
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -22,7 +24,13 @@ _CMP_SWAP = {
 }
 _BIN_SWAP = {ast.Add: ast.Sub, ast.Sub: ast.Add}
 _PG_ONLY_RE = re.compile(r"\b(?:SERIAL|BIGSERIAL|JSONB|TIMESTAMPTZ|BYTEA)\b", re.I)
-_READYZ_ROUTE_RE = re.compile(r"/(?:readyz|healthz|ready|health)\b")
+_PG_INVALID_RE = re.compile(r"\b(?:AUTOINCREMENT|WITHOUT\s+ROWID|PRAGMA)\b", re.I)
+_LIVENESS_RE = re.compile(r"/(?:health/live|livez|healthz/live)\b")
+_READYZ_ROUTE_RE = re.compile(r"/(?:readyz|ready|health/ready|healthz)\b")
+_BUILTIN_ONLY_CALLS = {"str", "int", "float", "bool", "len", "dict", "list", "set", "tuple", "repr"}
+_COPY_IGNORE = shutil.ignore_patterns(
+    ".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"
+)
 
 
 def _is_test_path(p: Path) -> bool:
@@ -73,7 +81,7 @@ def _collect_mutants(tree: ast.AST, limit: int) -> list[tuple[int, str, ast.AST]
 def _run_pytest(root: Path, test_files: list[str], timeout_s: float) -> tuple[int, str]:
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *test_files],
+            [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", *test_files],
             cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
             env={
                 **os.environ,
@@ -92,7 +100,7 @@ def run_diff_mutation_probe(
     *,
     max_mutants: int = 6,
     timeout_s: float = 10.0,
- ) -> dict[str, Any]:
+) -> dict[str, Any]:
     root = repo_root.resolve()
     py_targets = [
         (fp if fp.is_absolute() else (root / fp)).resolve()
@@ -107,38 +115,41 @@ def run_diff_mutation_probe(
     killed = 0
     survived = 0
     details: list[str] = []
-    for fp in py_targets:
-        tests = _find_tests(root, fp)
-        if not tests:
-            continue
-        orig = fp.read_text(encoding="utf-8")
-        try:
-            tree = ast.parse(orig, filename=fp.name)
-        except SyntaxError:
-            continue
-        mutants = _collect_mutants(tree, max_mutants - (killed + survived))
-        if not mutants:
-            continue
-        base_rc, base_msg = _run_pytest(root, tests, timeout_s)
-        if base_rc != 0:
-            return {
-                "status": "FAIL", "killed": 0, "survived": 0, "total": 0,
-                "details": [f"baseline_failed({fp.name}): {base_msg}"],
-            }
-        rel = fp.relative_to(root).as_posix() if fp.is_relative_to(root) else fp.name
-        try:
+    with tempfile.TemporaryDirectory() as sandbox_tmp:
+        sb_root = Path(sandbox_tmp) / "repo"
+        shutil.copytree(root, sb_root, ignore=_COPY_IGNORE)
+        for fp in py_targets:
+            rel_fp = fp.relative_to(root) if fp.is_relative_to(root) else Path(fp.name)
+            sb_fp = sb_root / rel_fp
+            tests = _find_tests(sb_root, sb_fp)
+            if not tests or not sb_fp.is_file():
+                continue
+            orig = sb_fp.read_text(encoding="utf-8")
+            try:
+                tree = ast.parse(orig, filename=sb_fp.name)
+            except SyntaxError:
+                continue
+            mutants = _collect_mutants(tree, max_mutants - (killed + survived))
+            if not mutants:
+                continue
+            base_rc, base_msg = _run_pytest(sb_root, tests, timeout_s)
+            if base_rc != 0:
+                return {
+                    "status": "FAIL", "killed": 0, "survived": 0, "total": 0,
+                    "details": [f"baseline_failed({fp.name}): {base_msg}"],
+                }
+            rel = rel_fp.as_posix()
             for lineno, desc, mut_tree in mutants:
-                fp.write_text(ast.unparse(mut_tree) + "\n", encoding="utf-8")
-                rc, _ = _run_pytest(root, tests, timeout_s)
+                sb_fp.write_text(ast.unparse(mut_tree) + "\n", encoding="utf-8")
+                rc, _ = _run_pytest(sb_root, tests, timeout_s)
                 if rc == 0:
                     survived += 1
                     details.append(f"MUTATION_SURVIVED@{rel}:{lineno} ({desc})")
                 else:
                     killed += 1
-        finally:
-            fp.write_text(orig, encoding="utf-8")
-        if killed + survived >= max_mutants:
-            break
+            sb_fp.write_text(orig, encoding="utf-8")
+            if killed + survived >= max_mutants:
+                break
     total = killed + survived
     if total == 0:
         return {"status": "SKIPPED", "killed": 0, "survived": 0, "total": 0, "details": []}
@@ -178,11 +189,19 @@ def run_pg_migration_replay(
     *,
     require_runtime: bool = False,
     sqlite_fallback: bool = True,
- ) -> dict[str, Any]:
+) -> dict[str, Any]:
     root = repo_root.resolve()
     sql_files = _find_sql_migrations(root)
     if not sql_files:
         return {"status": "N/A", "applied": 0, "reason": "no sql migrations"}
+    blob = "\n".join(sf.read_text(encoding="utf-8") for sf in sql_files)
+    m_bad = _PG_INVALID_RE.search(blob)
+    if m_bad:
+        return {
+            "status": "FAIL",
+            "applied": 0,
+            "reason": f"PostgreSQL-invalid SQLite syntax: {m_bad.group(0)}",
+        }
     img = _local_pg_image()
     if img:
         cname = f"devskills_pg_{uuid.uuid4().hex[:8]}"
@@ -220,19 +239,25 @@ def run_pg_migration_replay(
                 return {"status": "FAIL", "applied": 0, "reason": str(exc)}
         finally:
             subprocess.run(["docker", "rm", "-f", cname], capture_output=True, check=False)
-    if sqlite_fallback:
-        blob = "\n".join(sf.read_text(encoding="utf-8") for sf in sql_files)
-        if not _PG_ONLY_RE.search(blob):
-            conn = sqlite3.connect(":memory:")
-            try:
-                conn.executescript(blob)
-                return {"status": "PASS", "applied": len(sql_files), "engine": "sqlite3"}
-            except sqlite3.Error as exc:
-                return {"status": "FAIL", "applied": 0, "reason": str(exc)}
-            finally:
-                conn.close()
+    if sqlite_fallback and not _PG_ONLY_RE.search(blob):
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.executescript(blob)
+            return {"status": "PASS", "applied": len(sql_files), "engine": "sqlite3-dialect"}
+        except sqlite3.Error as exc:
+            return {"status": "FAIL", "applied": 0, "reason": str(exc)}
+        finally:
+            conn.close()
     st = "FAIL" if require_runtime else "SKIPPED_MISSING_RUNTIME"
     return {"status": st, "applied": 0, "reason": "docker postgres image unavailable"}
+
+
+def _call_name(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return ""
 
 
 def run_readyz_fault_probe(repo_root: Path) -> dict[str, Any]:
@@ -245,6 +270,7 @@ def run_readyz_fault_probe(repo_root: Path) -> dict[str, Any]:
     if not cands:
         return {"status": "N/A", "checked": 0, "details": []}
     bad: list[str] = []
+    ready_seen = 0
     for fp in cands:
         try:
             tree = ast.parse(fp.read_text(encoding="utf-8"), filename=fp.name)
@@ -254,15 +280,20 @@ def run_readyz_fault_probe(repo_root: Path) -> dict[str, Any]:
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             decs = " ".join(ast.dump(d) for d in fn.decorator_list)
-            if not _READYZ_ROUTE_RE.search(decs):
+            if _LIVENESS_RE.search(decs) or not _READYZ_ROUTE_RE.search(decs):
                 continue
-            has_call = any(
-                isinstance(n, (ast.Call, ast.Await))
-                for n in ast.walk(fn) if n not in fn.decorator_list
+            ready_seen += 1
+            dec_set = set(fn.decorator_list)
+            has_real_dep = any(
+                isinstance(n, ast.Await)
+                or (isinstance(n, ast.Call) and _call_name(n) not in _BUILTIN_ONLY_CALLS)
+                for n in ast.walk(fn) if n not in dec_set
             )
-            if not has_call:
+            if not has_real_dep:
                 rel = fp.relative_to(root).as_posix()
                 bad.append(f"READYZ_STATIC_OK_FALSE_INSTRUMENT@{rel}:{fn.lineno}")
+    if ready_seen == 0:
+        return {"status": "N/A", "checked": len(cands), "details": []}
     if bad:
         return {"status": "FAIL", "checked": len(cands), "details": bad}
     return {"status": "PASS", "checked": len(cands), "details": []}
@@ -274,7 +305,7 @@ def run_heavy_sandbox(
     *,
     require_runtime: bool = False,
     max_mutants: int = 6,
- ) -> dict[str, Any]:
+) -> dict[str, Any]:
     root = repo_root.resolve()
     ch_paths = [Path(x) for x in (changed_files or [])]
     mut = run_diff_mutation_probe(root, ch_paths, max_mutants=max_mutants)
@@ -289,10 +320,17 @@ def run_heavy_sandbox(
         failures.append("pg_migration: SKIPPED_MISSING_RUNTIME")
     if rdy["status"] == "FAIL":
         failures.extend(rdy.get("details", []) or ["readyz probe failed"])
+    ran_any = any(p["status"] in {"PASS", "FAIL"} for p in (mut, pg, rdy))
+    if not failures and not ran_any:
+        return {
+            "status": "SKIPPED",
+            "passed": False,
+            "probes": {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy},
+            "failures": ["heavy_sandbox: all probes SKIPPED/N/A (zero verification ran)"],
+        }
     return {
         "status": "FAIL" if failures else "PASS",
         "passed": not failures,
         "probes": {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy},
         "failures": failures,
     }
-

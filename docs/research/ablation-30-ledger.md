@@ -23,3 +23,5 @@ source_files:
    - **Verification**: `scripts/ablation_bench.py` 退出码 0；`pytest tests/test_ui_runtime_probe.py tests/test_ablation_bench.py` **6 passed in 2.89s**。
 6. **Decision**:
    - **Action**: 账本与复现脚本已固化至 `scripts/ablation_bench.py` 与 `tests/test_ablation_bench.py`，可供外部评审独立重跑核验。
+
+- P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.

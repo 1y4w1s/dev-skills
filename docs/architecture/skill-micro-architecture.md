@@ -41,3 +41,5 @@ source_files:
   - 适合建 `L3a`/`L3b` 的域：`docs`、`frontend`、`backend`（并发锁/幂等）、`storage`（迁移/原子写）、`security`（密钥/注入/路径穿越）、`testing`、`release`。
   - 偏决策不强造脆弱脚本的域：`prd`、`ux-design`（与 `frontend` 共享探针）、`arch`。
 - Phase 4: `ui_runtime_probe` adds WCAG accessible-name & Tab focus-ring probes.
+
+- P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.

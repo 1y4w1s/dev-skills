@@ -32,3 +32,5 @@ source_files:
 当标准库词法/正则解析在目标语言（如复杂 TypeScript/Vue 语法）上出现无法通过小幅状态机修复的高误报率，且接入方普遍已具备统一 Node/Rust 运行时时，重新评估引入可选外部解析器。
 
 > 注（2026-12-04）：核心门禁与 Hook（Tier 0/1）继续保持零第三方依赖与无依赖回退；仅在 `[project.optional-dependencies] ast` 提供可选 Tree-sitter 多语言解析加速。
+
+- P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.

@@ -491,8 +491,8 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                 issues.append({"kind": "keyboard_tab_stuck"})
             elif isinstance(kb, dict) and kb.get("tag") and not kb.get("ring", True):
                 issues.append({"kind": "missing_focus_ring", "tag": kb["tag"]})
-        except Exception:
-            pass
+        except Exception as exc:
+            issues.append({"kind": "interaction_tab_error", "detail": str(exc)[:100]})
     return issues
 
 

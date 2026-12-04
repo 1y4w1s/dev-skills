@@ -25,3 +25,5 @@ source_files:
 - [x] **Phase 2 · 跨文件安全/后端图与统一 Fixer 总线**：`sec_gate` 与 `be_gate` 消费 `repo_index.py` 实现跨文件 BOLA 与跨函数 N+1 追踪，统一 `deliver_gate check --fix` 确定性修复入口。
 - [x] **Phase 3 · 重型沙盒闭环**：在 `deliver_gate --tier heavy` 接入 `scripts/heavy_sandbox.py`（Diff 级 AST 变异测试探针、容器化 Postgres/SQLite 迁移回放与 `/readyz` 静态假仪表检测）。
 - [x] **Phase 4 · 交互探针与多模型消融基准**：升级 `scripts/ui_runtime_probe.py`（WCAG 可访问名称与键盘 Tab/焦点环探针），补齐 `scripts/ablation_bench.py`（32 用例跨语言消融基准，Recall=1.0/Precision=1.0）与 `docs/research/ablation-30-ledger.md`。
+
+- P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.

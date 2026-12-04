@@ -453,9 +453,11 @@ def _index_py_worker(
 
 
 def _scan_py_worker(
-    item: tuple[str, str, dict[str, str], frozenset[str], frozenset[str], bool, frozenset[str]],
+    item: tuple[
+        str, str, dict[str, str], frozenset[str], frozenset[str], bool, frozenset[str], str
+    ],
 ) -> tuple[list[Finding], list[UnknownItem]]:
-    p_str, rel, messages, repo_factories, repo_sanitizers, is_gen, repo_authz = item
+    p_str, rel, messages, repo_factories, repo_sanitizers, is_gen, repo_authz, cur_mod = item
     p = Path(p_str)
     text = _read_text_safely(p)
     if text is None:
@@ -466,7 +468,7 @@ def _scan_py_worker(
         ]
     f_py, u_py = _scan_python(
         text, rel, messages, repo_factories, repo_sanitizers,
-        preparsed=None, repo_authz_helpers=repo_authz,
+        preparsed=None, repo_authz_helpers=repo_authz, cur_module=cur_mod,
     )
     if is_gen:
         f_py = [
@@ -515,6 +517,7 @@ def _check_py_bola_route(
     add: Any,
     middleware_prefixes: set[str] | frozenset[str] = frozenset(),
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> None:
     route_path: str | None = None
     for dec in fn_node.decorator_list:
@@ -532,28 +535,41 @@ def _check_py_bola_route(
         return
     if any(route_path == pfx or route_path.startswith(pfx + "/") for pfx in middleware_prefixes):
         return
+    path_params = {
+        m.group(1) or m.group(2)
+        for m in re.finditer(r"\{([a-zA-Z_][\w]*)\}|<(?:[a-zA-Z_]+:)?([a-zA-Z_][\w]*)>", route_path)
+    }
+    principal_re = re.compile(
+        r"(?:current_user|tenant_id|org_id|actor_id|auth(?:z|enticat|oriz)?|principal|login_required|permission|authorize|403|forbidden)",
+        re.I,
+    )
     for dec in fn_node.decorator_list:
-        if BOLA_AUTHZ_RE.search(ast.dump(dec)):
+        if principal_re.search(ast.dump(dec)):
             return
     for arg in (*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs):
-        if BOLA_AUTHZ_RE.search(arg.arg):
+        if arg.arg not in path_params and principal_re.search(arg.arg):
             return
     for dflt in (*fn_node.args.defaults, *(d for d in fn_node.args.kw_defaults if d is not None)):
-        if BOLA_AUTHZ_RE.search(ast.dump(dflt)):
+        if principal_re.search(ast.dump(dflt)):
             return
-    if BOLA_AUTHZ_RE.search(ast.dump(fn_node)):
+    if any(principal_re.search(ast.dump(st)) for st in fn_node.body):
         return
     if repo_authz_helpers:
         for sub in ast.walk(fn_node):
             if isinstance(sub, ast.Call):
                 cname = _resolve_dotted_name(sub.func, aliases)
-                short = cname.rsplit(".", 1)[-1] if cname else ""
-                if short in repo_authz_helpers or cname in repo_authz_helpers:
+                cands = {cname} if cname else set()
+                if cur_module and cname and "." not in cname:
+                    cands.add(f"{cur_module}.{cname}")
+                if cands & repo_authz_helpers:
                     return
+                short = cname.rsplit(".", 1)[-1] if cname else ""
                 if short == "Depends" and sub.args:
                     dname = _resolve_dotted_name(sub.args[0], aliases)
-                    dshort = dname.rsplit(".", 1)[-1] if dname else ""
-                    if dshort in repo_authz_helpers or dname in repo_authz_helpers:
+                    dcands = {dname} if dname else set()
+                    if cur_module and dname and "." not in dname:
+                        dcands.add(f"{cur_module}.{dname}")
+                    if dcands & repo_authz_helpers:
                         return
     add(
         "SEC_APP_BOLA_MISSING_AUTHZ",
@@ -678,6 +694,7 @@ def _scan_python(
     repo_url_sanitizers: set[str] | frozenset[str] = frozenset(),
     preparsed: tuple[ast.Module, dict[str, str]] | None = None,
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -997,7 +1014,9 @@ def _scan_python(
     ) -> None:
         for st in stmts:
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                _check_py_bola_route(st, aliases, add, middleware_prefixes, repo_authz_helpers)
+                _check_py_bola_route(
+                    st, aliases, add, middleware_prefixes, repo_authz_helpers, cur_module
+                )
                 if module_mcp_vars:
                     leaked_line: int | None = None
                     for sub in _walk_non_scope(st):
@@ -2085,6 +2104,22 @@ def _scan_js_ts(
                 ln,
                 f"Route '{m_route.group(1)}' handler missing auth/tenant ownership check",
             )
+    if "@Controller" in text:
+        for m_nest in re.finditer(
+            r"@(?:Get|Post|Put|Patch|Delete)\s*\(\s*['\x22]([^'\x22]*:[a-zA-Z_]*id\b[^'\x22]*)['\x22]\s*\)",
+            text,
+            re.I,
+        ):
+            ln = text[: m_nest.start()].count("\n") + 1
+            win = text[max(0, m_nest.start() - 120) : m_nest.end() + 240]
+            if not re.search(
+                r"(?:@UseGuards|req\.user|currentUser|authorize|403|forbidden)", win, re.I
+            ):
+                add(
+                    "SEC_APP_BOLA_MISSING_AUTHZ",
+                    ln,
+                    f"NestJS route {m_nest.group(1)!r} missing auth/guard check",
+                )
     return findings, unknowns
 
 
@@ -2576,9 +2611,19 @@ def check_path_report(
         )
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
+    idx_root = target
+    only_idx = None
+    if is_single:
+        for par in list(target.parents)[:5]:
+            if (par / ".git").exists():
+                idx_root = par
+                break
+        else:
+            idx_root = target.parent
+            only_idx = py_candidates
     repo_authz_helpers: frozenset[str] = (
-        frozenset(repo_index.build_repo_index(target, only_files=py_candidates).authz_helpers)
-        if py_candidates and not is_single
+        frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
+        if py_candidates
         else frozenset()
     )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
@@ -2629,6 +2674,7 @@ def check_path_report(
                         repo_sanitizers,
                         gate_common.is_generated_file(p),
                         repo_authz_helpers,
+                        repo_index.rel_to_module(p.relative_to(idx_root).as_posix()),
                     )
                     for p in py_candidates
                 ]
@@ -2664,6 +2710,9 @@ def check_path_report(
             f_py, u_py = _scan_python(
                 text, rel, messages, repo_factories, repo_sanitizers,
                 preparsed=preparsed, repo_authz_helpers=repo_authz_helpers,
+                cur_module=repo_index.rel_to_module(
+                    p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
+                ),
             )
             if is_gen:
                 f_py = [
@@ -2771,6 +2820,58 @@ def run_self_test() -> int:
         return 0 if ok else 1
 
 
+def _py_ast_safe_fixes(raw: str) -> str:
+    try:
+        tree = ast.parse(raw)
+    except SyntaxError:
+        return raw
+    raw_b = raw.encode("utf-8")
+    lines = raw_b.splitlines(keepends=True)
+    offs = [0]
+    for ln in lines:
+        offs.append(offs[-1] + len(ln))
+    edits: list[tuple[int, int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if len(node.args) != 1 or node.keywords:
+            continue
+        arg = node.args[0]
+        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+            continue
+        meth = node.func.attr
+        if meth not in {"startswith", "endswith"}:
+            continue
+        val = arg.value
+        if node.end_lineno is None or node.end_col_offset is None:
+            continue
+        s_pos = offs[node.lineno - 1] + node.col_offset
+        e_pos = offs[node.end_lineno - 1] + node.end_col_offset
+        r_s = offs[node.func.value.lineno - 1] + node.func.value.col_offset
+        r_e = offs[node.func.value.end_lineno - 1] + node.func.value.end_col_offset
+        recv = raw_b[r_s:r_e].decode("utf-8")
+        q_off = offs[arg.lineno - 1] + arg.col_offset
+        q = raw_b[q_off : q_off + 1].decode("utf-8")
+        if q not in {"'", '"'}:
+            continue
+        rep = None
+        if meth == "endswith" and _HOST_BOUNDARY_RE.search(recv):
+            if "." in val and not val.startswith(".") and "/" not in val:
+                rep = f"({recv} == {q}{val}{q} or {recv}.endswith({q}.{val}{q}))"
+        elif meth == "startswith" and PATH_NAME_RE.search(recv) and val.startswith("/"):
+            trimmed = val.rstrip("/")
+            if trimmed:
+                rep = f"({recv} == {q}{trimmed}{q} or {recv}.startswith({q}{trimmed}/{q}))"
+        if rep is not None:
+            edits.append((s_pos, e_pos, rep))
+    if not edits:
+        return raw
+    out_b = raw_b
+    for st_i, en_i, rep in sorted(edits, reverse=True):
+        out_b = out_b[:st_i] + rep.encode("utf-8") + out_b[en_i:]
+    return out_b.decode("utf-8")
+
+
 def apply_safe_fixes(target: Path, exclude_paths: list[str] | tuple[str, ...] = ()) -> int:
     target = target.resolve()
     if not target.exists():
@@ -2781,9 +2882,6 @@ def apply_safe_fixes(target: Path, exclude_paths: list[str] | tuple[str, ...] = 
         if fp.is_file() and not _is_excluded(fp.relative_to(target), excludes)
     ]
     fixed_files = 0
-    py_pat = re.compile(
-        r"(?<![\w.])([A-Za-z_][\w.]*)\.(startswith|endswith)\(\s*([\x27\x22])([^\x27\x22]+)\3\s*\)"
-    )
     js_pat = re.compile(
         r"(?<![\w.$])([A-Za-z_$][\w.$]*)\.(startsWith|endsWith)\(\s*([\x27\x22])([^\x27\x22]+)\3\s*\)"
     )
@@ -2792,28 +2890,30 @@ def apply_safe_fixes(target: Path, exclude_paths: list[str] | tuple[str, ...] = 
         if ext not in PY_EXTS and ext not in JS_TS_EXTS:
             continue
         try:
-            raw = fp.read_text(encoding="utf-8")
+            raw = fp.read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        pat = py_pat if ext in PY_EXTS else js_pat
-        eq_op = "==" if ext in PY_EXTS else "==="
-        or_op = "or" if ext in PY_EXTS else "||"
-        def _repl(m: re.Match[str], eq: str = eq_op, op: str = or_op) -> str:
-            recv, meth, q, val = m.group(1), m.group(2), m.group(3), m.group(4)
-            if meth.lower() == "endswith" and _HOST_BOUNDARY_RE.search(recv):
-                if "." in val and not val.startswith(".") and "/" not in val:
-                    return f"({recv} {eq} {q}{val}{q} {op} {recv}.{meth}({q}.{val}{q}))"
-            elif meth.lower() == "startswith" and _PATH_BOUNDARY_RE.search(recv):
-                if len(val) > 1 and not val.endswith(("/", "\\")) and ("/" in val or "\\" in val):
-                    sep = "\\" if "\\" in val else "/"
-                    return f"({recv} {eq} {q}{val}{q} {op} {recv}.{meth}({q}{val}{sep}{q}))"
-            return m.group(0)
-        new_raw = pat.sub(_repl, raw)
-        if new_raw != raw:
-            fp.write_text(new_raw, encoding="utf-8")
+        if ext in PY_EXTS:
+            updated = _py_ast_safe_fixes(raw)
+        else:
+            def _repl(m: re.Match[str]) -> str:
+                recv, meth, q, val = m.group(1), m.group(2), m.group(3), m.group(4)
+                if meth == "endsWith" and _HOST_BOUNDARY_RE.search(recv):
+                    if "." in val and not val.startswith(".") and "/" not in val:
+                        return f"({recv} === {q}{val}{q} || {recv}.endsWith({q}.{val}{q}))"
+                elif meth == "startsWith" and PATH_NAME_RE.search(recv) and val.startswith("/"):
+                    trimmed = val.rstrip("/")
+                    if trimmed:
+                        return (
+                            f"({recv} === {q}{trimmed}{q} "
+                            f"|| {recv}.startsWith({q}{trimmed}/{q}))"
+                        )
+                return m.group(0)
+            updated = js_pat.sub(_repl, raw)
+        if updated != raw:
+            fp.write_bytes(updated.encode("utf-8"))
             fixed_files += 1
     return fixed_files
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

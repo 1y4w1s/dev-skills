@@ -835,7 +835,12 @@ def check_repo(
                     )
 
         is_prd_doc = (
-            doc_type_val == "plan" or "prd" in rel_str.lower() or rel_str.startswith("docs/plans/")
+            doc_type_val == "prd"
+            or "prd" in rel_str.lower()
+            or (
+                (doc_type_val == "plan" or rel_str.startswith("docs/plans/"))
+                and any(re.search(r"^#\s+.*\bPRD\b", ln) for _, ln in visible_lines[:15])
+            )
         )
         is_adr_doc = (
             doc_type_val == "decision"
@@ -1301,10 +1306,12 @@ def _record_failures_locked(
     }
 
 
-_DOC_SYMBOL_RE = re.compile(r"`(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]{3,})\(\)`")
+_DOC_SYMBOL_RE = re.compile(
+    r"`(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]{3,})\([^`\n]*\)`"
+)
 _DOC_SYMBOL_BUILTINS = {
     "main", "open", "print", "len", "str", "int", "dict", "list", "set", "tuple",
-    "super", "isinstance", "sorted", "getattr", "setattr", "hasattr",
+    "super", "isinstance", "sorted", "ip_address", "HTMLParser", "getattr", "setattr", "hasattr",
     "is_file", "drop_all", "extractall", "is_relative_to", "realpath",
     "startswith", "endswith", "includes", "fromstring", "execute",
 }
@@ -1328,26 +1335,68 @@ def sync_doc_counts(repo_root: Path, locales_dir: Path | None = None) -> int:
     con_cnt = sum(1 for k in msgs if k.startswith("CONTRACT_"))
     raw = ov_fp.read_text(encoding="utf-8")
     summary = (
-        f"覆盖全部 {total} 条已声明静态门禁规则（{doc_cnt} 条文档 + {ui_cnt} 条 UI + "
-        f"{be_cnt} 条后端 + {sec_cnt} 条安全 + {db_cnt} 条存储 + {test_cnt} 条测试 + "
-        f"{ai_cnt} 条 AI/RAG + {rel_cnt} 条发布 + {con_cnt} 条契约）"
+        f"\u8986\u76d6\u5168\u90e8 {total} \u6761\u5df2\u58f0\u660e"
+        f"\u9759\u6001\u95e8\u7981\uff08{doc_cnt} \u6761\u6587\u6863 + {ui_cnt} \u6761 UI + "
+        f"{be_cnt} \u6761\u540e\u7aef + {sec_cnt} \u6761\u5b89\u5168 + "
+        f"{db_cnt} \u6761\u5b58\u50a8 + {test_cnt} \u6761\u6d4b\u8bd5 + "
+        f"{ai_cnt} \u6761 AI/RAG + {rel_cnt} \u6761\u53d1\u5e03 + "
+        f"{con_cnt} \u6761\u5951\u7ea6\uff09"
     )
-    new = re.sub(r"覆盖全部 \d+ 条已声明静态门禁规则（[^）]+）", summary, raw)
-    new = re.sub(
-        r"(\| `scripts/sec_gate\.py` \|[^|]*校验 )\d+( 条 CI/CD)",
-        rf"\g<1>{sec_cnt}\g<2>",
-        new,
+    ov_pat = (
+        r"\u8986\u76d6\u5168\u90e8 \d+ \u6761\u5df2\u58f0\u660e"
+        r"\u9759\u6001\u95e8\u7981\uff08[^\uff09]+\uff09"
     )
-    new = re.sub(
-        r"(\| `scripts/doc_gate\.py` \|[^|]*校验 )\d+( 条结构与元数据不变量)",
-        rf"\g<1>{doc_cnt}\g<2>",
-        new,
+    new = re.sub(ov_pat, summary, raw)
+    sec_p = r"(\| `scripts/sec_gate\.py` \|[^\|]*\u6821\u9a8c )\d+( \u6761 CI/CD)"
+    doc_p = (
+        r"(\| `scripts/doc_gate\.py` \|[^\|]*\u6821\u9a8c )\d+"
+        r"( \u6761\u7ed3\u6784\u4e0e\u5143\u6570\u636e\u4e0d\u53d8\u91cf)"
     )
+    ui_p = (
+        r"(\| `scripts/ui_gate\.py` \|[^\|]*\u6821\u9a8c )\d+"
+        r"( \u6761\u7eaf\u8bed\u6cd5/\u7ed3\u6784\u786c\u4e0d\u53d8\u91cf)"
+    )
+    new = re.sub(sec_p, rf"\g<1>{sec_cnt}\g<2>", new)
+    new = re.sub(doc_p, rf"\g<1>{doc_cnt}\g<2>", new)
+    new = re.sub(ui_p, rf"\g<1>{ui_cnt}\g<2>", new)
+    changed = 0
     if new != raw:
         ov_fp.write_text(new, encoding="utf-8")
-        return 1
-    return 0
-
+        changed += 1
+    rd_zh = repo_root / "README.md"
+    if rd_zh.is_file():
+        rz = rd_zh.read_text(encoding="utf-8")
+        zh_line = (
+            f"locales/ \u5171 {total} \u6761\u5df2\u58f0\u660e\u89c4\u5219\uff1a"
+            f"{doc_cnt} \u6761\u6587\u6863 + {ui_cnt} \u6761 UI + {be_cnt} \u6761\u540e\u7aef + "
+            f"{sec_cnt} \u6761\u5b89\u5168 + {db_cnt} \u6761\u5b58\u50a8 + "
+            f"{test_cnt} \u6761\u6d4b\u8bd5 + {ai_cnt} \u6761 AI/RAG + "
+            f"{rel_cnt} \u6761\u53d1\u5e03 + {con_cnt} \u6761\u5951\u7ea6"
+        )
+        zh_pat = r"locales/ \u5171 \d+ \u6761\u5df2\u58f0\u660e\u89c4\u5219[\uff1a:][^\uff09\n]+"
+        rz2 = re.sub(zh_pat, zh_line, rz)
+        ui_r = r"(`scripts/ui_gate\.py`\uff08)\d+( \u6761\uff09)"
+        sec_r = r"(`scripts/sec_gate\.py`\uff08)\d+( \u6761)"
+        doc_r = r"(`scripts/doc_gate\.py`\uff08)\d+( \u6761)"
+        rz2 = re.sub(ui_r, rf"\g<1>{ui_cnt}\g<2>", rz2)
+        rz2 = re.sub(sec_r, rf"\g<1>{sec_cnt}\g<2>", rz2)
+        rz2 = re.sub(doc_r, rf"\g<1>{doc_cnt}\g<2>", rz2)
+        if rz2 != rz:
+            rd_zh.write_text(rz2, encoding="utf-8")
+            changed += 1
+    rd_en = repo_root / "README.en.md"
+    if rd_en.is_file():
+        re_txt = rd_en.read_text(encoding="utf-8")
+        en_line = (
+            f"{total} declared rules in locales/: {doc_cnt} docs + {ui_cnt} UI + "
+            f"{be_cnt} Python backend + {sec_cnt} security + {db_cnt} storage + "
+            f"{test_cnt} testing + {ai_cnt} AI/RAG + {rel_cnt} release + {con_cnt} contract"
+        )
+        re2 = re.sub(r"\d+ declared rules in locales/: [^)\n]+", en_line, re_txt)
+        if re2 != re_txt:
+            rd_en.write_text(re2, encoding="utf-8")
+            changed += 1
+    return changed
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

@@ -72,7 +72,7 @@ source_files:
 | `scripts/db_gate.py` | 零依赖 SQL/迁移/ORM 静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN`），校验 9 条破坏性 DDL、无 `WHERE` DML、`lock_timeout`、`CONCURRENTLY`、浮点金额、`SELECT *`、宽松 RLS 与非测试 `drop_all()` 不变量 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |
 | `scripts/contract_gate.py` | 零依赖跨层契约漂移门禁（`.env.example`/`wrangler.toml` 声明对账、前后端 `/api/...` 路径对账） | 0 第三方依赖；接入 `deliver_gate` |
 | `scripts/be_gate.py` | 零依赖 Python/JS/TS/Go/Rust 后端静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 17 条纯语法/安全/生产边界硬不变量（含 mock 导入、loopback 回退、静默异常兜底、认证 dev 旁路） | 0 第三方依赖；不猜业务语义，动态 `**kwargs` 标 `UNKNOWN` |
-| `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 13 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
+| `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 14 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
 | `scripts/ui_runtime_probe.py` | 四态可选 Playwright 实时 DOM 探针（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），覆盖桌面（1440×900）/半屏（820×900）/移动（375×812 / 320×568）、`data-non-tabular` 豁免与 `prefers-reduced-motion` | 页面崩溃必报 `ERROR`（exit `1`）；缺浏览器显式 `SKIPPED_MISSING_RUNTIME` |
 | `scripts/repo_index.py` | Tier 1 共享增量仓库索引器（Python AST + JS/TS 符号、调用边、`authz`/`io` 助手与 SHA256/mtime 缓存） | 零依赖标准库，供 `doc_gate` 符号校验与后续跨文件门禁共享 |
 | `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 13 条结构与元数据不变量 | 支持 `--profile`、`--frontmatter-mode`、`--tracked-only`、`--ignore-link-prefix` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查；`affected` 自动跳过 `/done/` 与已归档/完成文档 |
