@@ -76,6 +76,27 @@ class TestRepoIndex(unittest.TestCase):
             self.assertIn("repo.loadRow", idx.io_helpers_fqn)
             self.assertIn("svc.run", idx.io_helpers_fqn)
 
+    def test_relative_import_fqn_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "pkg"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "checks.py").write_text(
+                "def verify_owner(actor_id: str) -> None:\n"
+                "    if not actor_id:\n"
+                "        raise PermissionError('denied')\n",
+                encoding="utf-8",
+            )
+            (pkg / "routes.py").write_text(
+                "from .checks import verify_owner\n"
+                "def handler(actor_id: str) -> None:\n"
+                "    verify_owner(actor_id)\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(Path(tmp), use_cache=False)
+            self.assertIn("pkg.checks.verify_owner", idx.authz_helpers_fqn)
+            self.assertIn("pkg.routes.handler", idx.authz_helpers_fqn)
+
 
 if __name__ == "__main__":
     unittest.main()

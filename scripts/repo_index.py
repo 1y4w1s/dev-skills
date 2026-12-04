@@ -13,13 +13,13 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 3
+CACHE_SCHEMA = 4
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
     ".pytest_cache", "dist", "build", ".mypy_cache", ".ruff_cache",
 }
 PY_EXTS = {".py"}
-JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
+JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 _AUTHZ_RE = re.compile(
     r"(?:current_user|actor_id|tenant_id|org_id|owner_id|authz|permission|authorize|principal|session_user)",
     re.I,
@@ -175,25 +175,32 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
-def _extract_imports(tree: ast.AST) -> dict[str, str]:
+def _extract_imports(tree: ast.AST, cur_module: str = "") -> dict[str, str]:
     imp: dict[str, str] = {}
+    mod_parts = cur_module.split(".") if cur_module else []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for al in node.names:
                 imp[al.asname or al.name.split(".")[0]] = al.name
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom):
+            base_mod = node.module or ""
+            if node.level > 0 and mod_parts:
+                up = mod_parts[: -node.level] if node.level <= len(mod_parts) else []
+                base_mod = ".".join([*up, base_mod]) if base_mod else ".".join(up)
+            if not base_mod:
+                continue
             for al in node.names:
                 if al.name != "*":
-                    imp[al.asname or al.name] = f"{node.module}.{al.name}"
+                    imp[al.asname or al.name] = f"{base_mod}.{al.name}"
     return imp
 
 
-def _index_python(text: str) -> dict[str, Any]:
+def _index_python(text: str, cur_module: str = "") -> dict[str, Any]:
     try:
         tree = gate_common.parse_python_ast(text)
     except SyntaxError:
         return {"symbols": [], "calls": {}, "authz": [], "io": [], "imports": {}}
-    imports = _extract_imports(tree)
+    imports = _extract_imports(tree, cur_module)
     symbols: list[str] = []
     calls: dict[str, list[str]] = {}
     authz: list[str] = []
@@ -370,7 +377,8 @@ def build_repo_index(
             hits += 1
         else:
             text = raw.decode("utf-8", errors="replace")
-            parsed = _index_python(text) if ext in PY_EXTS else _index_js_ts(text, rel)
+            cur_mod = rel_to_module(rel)
+            parsed = _index_python(text, cur_mod) if ext in PY_EXTS else _index_js_ts(text, rel)
             entry = {
                 "schema": CACHE_SCHEMA, "sha256": digest,
                 "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,

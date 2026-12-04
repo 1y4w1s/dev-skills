@@ -139,8 +139,9 @@ def _is_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
     )
 
 
-def _build_import_map(tree: ast.AST) -> dict[str, str]:
+def _build_import_map(tree: ast.AST, cur_module: str = "") -> dict[str, str]:
     aliases: dict[str, str] = {}
+    mod_parts = cur_module.split(".") if cur_module else []
 
     def _iter_scope_nodes(stmts_in: list[ast.stmt]):
         for st_in in stmts_in:
@@ -167,12 +168,18 @@ def _build_import_map(tree: ast.AST) -> dict[str, str]:
                     aliases[local] = alias.name
                 else:
                     aliases[local] = local
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom):
+            base_mod = node.module or ""
+            if node.level > 0 and mod_parts:
+                up = mod_parts[: -node.level] if node.level <= len(mod_parts) else []
+                base_mod = ".".join([*up, base_mod]) if base_mod else ".".join(up)
+            if not base_mod:
+                continue
             for alias in node.names:
                 if alias.name == "*":
                     continue
                 local = alias.asname or alias.name
-                aliases[local] = f"{node.module}.{alias.name}"
+                aliases[local] = f"{base_mod}.{alias.name}"
     return aliases
 
 
@@ -732,7 +739,7 @@ def _scan_python_file(
         return findings, unknowns
 
     is_test = _is_test_file(rel_path, root_is_test_dir)
-    aliases = _build_import_map(tree)
+    aliases = _build_import_map(tree, cur_module)
     mod_binds = _collect_bindings(tree.body, aliases)
     if not is_test:
         _scan_py_resource_leaks(tree.body, aliases, rel_str, messages, findings)
@@ -756,13 +763,25 @@ def _scan_python_file(
         _COMP_NODES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 
         def _is_retry_lp(nd: ast.AST) -> bool:
-            if isinstance(nd, _COMP_NODES):
-                td = " ".join(ast.dump(g.target) + " " + ast.dump(g.iter) for g in nd.generators)
-                return bool(re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I))
             if not isinstance(nd, (ast.For, ast.AsyncFor)):
                 return False
             td = ast.dump(nd.target) + " " + ast.dump(nd.iter)
-            return bool(re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I))
+            if not re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I):
+                return False
+            if (
+                isinstance(nd.iter, ast.Call)
+                and (_resolve_dotted(nd.iter.func, aliases) or "").rsplit(".", 1)[-1] == "range"
+            ):
+                return True
+            for sub in ast.walk(nd):
+                if isinstance(sub, ast.Try):
+                    return True
+                if (
+                    isinstance(sub, ast.Call)
+                    and (_resolve_dotted(sub.func, aliases) or "").rsplit(".", 1)[-1] == "sleep"
+                ):
+                    return True
+            return False
 
         def _iter_ns(nd: ast.AST, lp: bool):
             yield nd, lp
@@ -961,7 +980,13 @@ def _scan_python_file(
                         cands = {io_cname} if io_cname else set()
                         if cur_module and io_cname and "." not in io_cname:
                             cands.add(f"{cur_module}.{io_cname}")
-                        if (cands & repo_io_helpers) and (
+                        if (
+                            (cands & repo_io_helpers)
+                            or (
+                                isinstance(node.func, ast.Attribute)
+                                and io_short in repo_io_helpers
+                            )
+                        ) and (
                             isinstance(node.func, ast.Name)
                             or (
                                 isinstance(node.func, ast.Attribute)
@@ -1361,7 +1386,7 @@ def _is_excluded_py(rel: Path, excludes: list[str]) -> bool:
     return any(norm == pref or norm.startswith(pref + "/") for pref in excludes)
 
 
-JS_TS_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs"}
+JS_TS_EXTENSIONS = {".ts", ".js", ".mjs", ".cjs", ".mts", ".cts"}
 JS_FETCH_RE = re.compile(r"(?<![.\w$])fetch(?:\s*\?.|\s*\.\s*call)?\s*\(")
 JS_SILENT_CATCH_RE = re.compile(
     r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return(?:\s+(?:null|undefined))?\s*;?\s*)?\}"
@@ -1677,7 +1702,14 @@ def _scan_js_ts_file(
         r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
     )
     for m_lp in js_loop_re.finditer(cleaned):
-        if re.search(r"\b(?:attempt|attempts|retry|retries|backoff)\b", m_lp.group(0), re.I):
+        if (
+            re.search(r"\b(?:retry|retries|backoff)\b", m_lp.group(0), re.I)
+            or re.search(
+                r"\bfor\s*\(\s*(?:let|var)\s+(?:attempt|attempts)\s*=",
+                m_lp.group(0),
+                re.I,
+            )
+        ):
             continue
         b_start = m_lp.end() - 1
         depth = 0
@@ -2153,6 +2185,7 @@ def check_path_report(
     exclude_paths: list[str] | tuple[str, ...] = (),
     baseline_path: Path | None = None,
     no_suppress: bool = False,
+    pre_index: repo_index.RepoIndex | None = None,
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -2192,20 +2225,34 @@ def check_path_report(
 
     py_abs = [p for p, _ in py_files if p.suffix.lower() in {".py", *JS_TS_EXTENSIONS}]
     idx_root = target
-    only_idx = py_abs
+    only_idx = None
     if target.is_file():
         for par in list(target.parents)[:5]:
             if (par / ".git").exists():
                 idx_root = par
-                only_idx = None
                 break
         else:
             idx_root = target.parent
-    repo_io_helpers: frozenset[str] = (
-        frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).io_helpers_fqn)
-        if py_abs
-        else frozenset()
-    )
+    if pre_index is not None:
+        idx_obj = pre_index
+        idx_root = Path(pre_index.root)
+    elif py_abs:
+        idx_obj = repo_index.build_repo_index(idx_root, only_files=only_idx)
+    else:
+        idx_obj = None
+    if idx_obj is not None:
+        unambiguous_io_shorts = {
+            s
+            for s in idx_obj.io_helpers
+            if all(
+                f"{m}.{s}" in idx_obj.io_helpers_fqn
+                for m, syms in idx_obj.module_symbols.items()
+                if s in syms
+            )
+        }
+        repo_io_helpers: frozenset[str] = frozenset(idx_obj.io_helpers_fqn) | unambiguous_io_shorts
+    else:
+        repo_io_helpers = frozenset()
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}

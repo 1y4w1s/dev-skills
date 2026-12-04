@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dev tools
-        run: python -m pip install -e ".[dev,ast]"
+        run: python -m pip install -e ".[dev,ast]" fastapi httpx
       - name: Lint
         run: ruff check scripts tests evals
       - name: Unit tests
@@ -63,14 +63,15 @@ jobs:
           python scripts/test_gate.py self-test
           python scripts/ai_gate.py self-test
           python scripts/rel_gate.py self-test
+          python scripts/contract_gate.py self-test
       - name: Validate eval suite and native linter aggregator
         run: |
           python evals/run_eval.py validate
           python scripts/native_lint.py check . --require-runtime
-          python scripts/deliver_gate.py check . --tier full --no-suppress --exclude examples/ui-slop-before --exclude tests --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
+          python scripts/deliver_gate.py check . --tier full --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Negative-control gate checks (must FAIL on known-bad targets)
         run: |
-          python -c "import subprocess, sys; p = subprocess.run([sys.executable, 'scripts/deliver_gate.py', 'check', '.']); assert p.returncode == 1, p.returncode"
+          python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'bad.py').write_text('from pickle import loads\nloads(b\"x\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/deliver_gate.py', 'check', str(d)], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'docs').mkdir(); (d / 'docs' / 'INDEX.md').write_text('# Index\n- [PRD](prd.md)\n', encoding='utf-8'); (d / 'docs' / 'prd.md').write_text('# PRD\nThin\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/doc_gate.py', 'check', str(d), '--profile', 'prd'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1 and 'DOC_PROFILE_MISSING' in (p.stdout + p.stderr), (p.returncode, p.stdout, p.stderr)"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); wf = d / '.github' / 'workflows'; wf.mkdir(parents=True); (wf / 'bad.yml').write_text('on: [push]\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n', encoding='utf-8'); (d / 'bad.py').write_text('from pickle import loads\nloads(b\"x\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(d), '--lang', 'en', '--strict-unknown'], capture_output=True, text=True, encoding='utf-8', errors='replace'); out = p.stdout + p.stderr; assert p.returncode == 1 and 'SEC_GHA_UNPINNED_ACTION' in out and 'SEC_APP_UNSAFE_DESER_OR_EVAL' in out, (p.returncode, out)"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'bad.sql').write_text('DROP TABLE u;', encoding='utf-8'); (d / 'test_bad.py').write_text('def test_x():\n    assert True\n', encoding='utf-8'); (d / 'agent.py').write_text('from openai import OpenAI\nOpenAI().chat.completions.create(model=\x22gpt-5\x22, messages=[])\n', encoding='utf-8'); (d / 'Dockerfile').write_text('FROM python:latest\nCMD python app.py\n', encoding='utf-8'); checks = [('db_gate.py', 'DB_DESTRUCTIVE_DDL'), ('test_gate.py', 'TEST_TRIVIAL_ASSERT'), ('ai_gate.py', 'AI_CALL_MISSING_TIMEOUT'), ('rel_gate.py', 'REL_DOCKER_LATEST_OR_UNTAGGED')]; [None for g, r in checks for p in [subprocess.run([sys.executable, f'scripts/{g}', 'check', str(d), '--lang', 'en'], capture_output=True, text=True, encoding='utf-8', errors='replace')] if not (p.returncode == 1 and r in (p.stdout + p.stderr)) and (_ for _ in ()).throw(AssertionError((g, p.returncode, p.stdout, p.stderr)))]"
@@ -120,7 +121,7 @@ jobs:
       - name: Run sec_gate with Semgrep taint engine (dogfood + negative control)
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', '.', '--exclude', 'tests', '--lang', 'en', '--strict-unknown', '--no-suppress', '--format', 'json'], capture_output=True, text=True); d = json.loads(p.stdout); assert p.returncode == 0 and d['engine'] == 'semgrep+ast' and d['status'] == 'PASS', d"
-          python -c "import json, pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); fp = d / 'taint.py'; fp.write_text('from flask import request\ndef f(cur):\n    u = request.args.get(\"id\")\n    cur.execute(f\"SELECT * FROM u WHERE id={u}\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(fp), '--lang', 'en', '--format', 'json'], capture_output=True, text=True); res = json.loads(p.stdout); assert p.returncode == 1 and res['engine'] == 'semgrep+ast' and any(f['rule_id'] == 'SEC_APP_INJECTION' for f in res['findings']), res"
+          python -c "import json, pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); fp = d / 'taint.py'; fp.write_text('from flask import request\ndef f(cur):\n    u = request.args.get(\"id\")\n    cur.execute(f\"SELECT * FROM u WHERE id={u}\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(fp), '--lang', 'en', '--format', 'json'], capture_output=True, text=True); res = json.loads(p.stdout); assert p.returncode == 1 and res['engine'] == 'semgrep+ast' and any(f['rule_id'] == 'SEC_APP_INJECTION_SQL_OR_CMD' for f in res['findings']), res"
 
   postgres-replay:
     runs-on: ubuntu-latest
@@ -154,3 +155,4 @@ jobs:
         run: |
           python -c "import pathlib, sys, tempfile; sys.path.insert(0, 'scripts'); import heavy_sandbox; d = pathlib.Path(tempfile.mkdtemp()); m = d / 'migrations'; m.mkdir(); (m / '001.sql').write_text('CREATE TABLE items (id BIGSERIAL PRIMARY KEY, meta JSONB NOT NULL);', encoding='utf-8'); r = heavy_sandbox.run_pg_migration_replay(d, require_runtime=True, sqlite_fallback=False); assert r['status'] == 'PASS' and r['engine'] == 'postgres-dsn', r"
           python -c "import pathlib, sys, tempfile; sys.path.insert(0, 'scripts'); import heavy_sandbox; d = pathlib.Path(tempfile.mkdtemp()); m = d / 'migrations'; m.mkdir(); (m / '001.sql').write_text('CREATE TABLE bad (id INTEGER PRIMARY KEY AUTOINCREMENT);', encoding='utf-8'); r = heavy_sandbox.run_pg_migration_replay(d, require_runtime=True, sqlite_fallback=False); assert r['status'] == 'FAIL', r"
+          python -c "import pathlib, sys, tempfile; sys.path.insert(0, 'scripts'); import heavy_sandbox; d = pathlib.Path(tempfile.mkdtemp()); m = d / 'migrations'; m.mkdir(); (m / '001.sql').write_text('CREATE TABLE items (id BIGSERIAL PRIMARY KEY, bad_ref INT REFERENCES missing_tbl(id));', encoding='utf-8'); r = heavy_sandbox.run_pg_migration_replay(d, require_runtime=True, sqlite_fallback=False); assert r['status'] == 'FAIL' and 'missing_tbl' in r['reason'], r"

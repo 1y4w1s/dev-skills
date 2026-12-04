@@ -1189,5 +1189,39 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue(rep['passed'], rep)
             self.assertNotIn('doc_gate', rep['checked'])
 
+    def test_diff_mode_preserves_cross_file_n_plus_one(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'db.py').write_text(
+                "def fetch_row(cur, k: str):\n    return cur.execute('SELECT 1', (k,))\n",
+                encoding='utf-8',
+            )
+            (root / 'app.py').write_text("def ok():\n    return 1\n", encoding='utf-8')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'app.py').write_text(
+                "from db import fetch_row\n"
+                "def run(cur, keys):\n"
+                "    for k in keys:\n"
+                "        fetch_row(cur, k)\n",
+                encoding='utf-8',
+            )
+            rep = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
+            self.assertFalse(rep['passed'])
+            self.assertTrue(
+                any(f['rule_id'] == 'BE_N_PLUS_ONE_LOOP_IO' for f in rep['findings']),
+                rep['findings'],
+            )
+
 if __name__ == "__main__":
     unittest.main()

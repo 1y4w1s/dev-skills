@@ -122,6 +122,7 @@ class TestSecGate(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
+            # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
             (base / "vuln.py").write_text(
                 "import os, pickle, random, requests, subprocess, tarfile, webbrowser, jwt\n"
                 "from urllib.parse import urlparse\n"
@@ -406,6 +407,7 @@ class TestSecGate(unittest.TestCase):
                 {"SEC_GHA_UNPINNED_ACTION", "SEC_GHA_SCRIPT_INJECTION"},
             )
 
+            # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
             (base / "chain.py").write_text(
                 "import builtins, tarfile, yaml, requests, jwt\n"
                 "from pathlib import Path\n"
@@ -1250,7 +1252,7 @@ class TestSecGate(unittest.TestCase):
                     "start": {"line": 1},
                     "extra": {
                         "message": "taint flow",
-                        "metadata": {"sec_rule_id": "SEC_APP_INJECTION"},
+                        "metadata": {"sec_rule_id": "SEC_APP_INJECTION_SQL_OR_CMD"},
                     },
                 }]
             })
@@ -1262,7 +1264,74 @@ class TestSecGate(unittest.TestCase):
                 rep = sec_gate.check_path_report(fp, lang="en")
             self.assertEqual(rep.engine, "semgrep+ast")
             self.assertEqual(rep.status, "FAIL")
-            self.assertEqual(rep.findings[0].rule_id, "SEC_APP_INJECTION")
+            self.assertEqual(rep.findings[0].rule_id, "SEC_APP_INJECTION_SQL_OR_CMD")
+
+    def test_semgrep_failure_fails_closed_as_unknown(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "app.py"
+            fp.write_text("def ok():\n    return 1\n", encoding="utf-8")
+            bad_proc = type("P", (), {"returncode": 2, "stdout": "", "stderr": "boom"})()
+            with (
+                patch.object(sec_gate.shutil, "which", return_value="/usr/bin/semgrep"),
+                patch.object(sec_gate.subprocess, "run", return_value=bad_proc),
+            ):
+                rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual(rep.status, "UNKNOWN")
+            self.assertTrue(any(u.code == "SEC_SEMGREP_ERROR" for u in rep.unknowns))
+
+    def test_js_regex_literal_express_taint_and_vue_mts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mts = base / "api.mts"
+            mts.write_text(
+                "const RE = /[/*]/;\n"
+                "app.get('/q', (req, res) => {\n"
+                "  const q = req.query.sql;\n"
+                "  return db.query(q);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep_mts = sec_gate.check_path_report(mts, lang="en")
+            self.assertTrue(
+                any(f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD" for f in rep_mts.findings),
+                rep_mts.findings,
+            )
+            vue = base / "Panel.vue"
+            vue.write_text(
+                "<template><div>ok</div></template>\n"
+                "<script setup>\n"
+                "const cmd = req.body.cmd;\n"
+                "execSync(cmd);\n"
+                "</script>\n",
+                encoding="utf-8",
+            )
+            rep_vue = sec_gate.check_path_report(vue, lang="en")
+            self.assertTrue(
+                any(f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD" for f in rep_vue.findings),
+                rep_vue.findings,
+            )
+
+    def test_py_const_table_exempt_and_logger_only_bola_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fp = base / "routes.py"
+            fp.write_text(
+                "import logging\n"
+                "logger = logging.getLogger(__name__)\n"
+                "TABLE_NAME = 'orders'\n"
+                "def safe_sql(cur, oid: int):\n"
+                "    cur.execute(f'SELECT * FROM {TABLE_NAME} WHERE id=%s', (oid,))\n"
+                "@app.get('/orders/{order_id}')\n"
+                "def log_only_bola(order_id: int, current_user=Depends(get_user)):\n"
+                "    logger.info('user=%s', current_user)\n"
+                "    return db.get(order_id)\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            rules = [f.rule_id for f in rep.findings]
+            self.assertNotIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
+            self.assertIn("SEC_APP_BOLA_MISSING_AUTHZ", rules)
 
 if __name__ == "__main__":
     unittest.main()

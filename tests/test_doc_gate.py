@@ -25,6 +25,7 @@ def _seed_clean_repo(tmp_path: Path) -> Path:
         "# Index\n\n- [Overview](architecture/overview.md)\n",
         encoding="utf-8",
     )
+    # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
     (tmp_path / "docs" / "architecture" / "overview.md").write_text(
         "---\n"
         "doc_type: architecture\n"
@@ -73,6 +74,7 @@ class TestDocGate(unittest.TestCase):
                 "- [My Guide Encoded](my%20guide.md)\n",
                 encoding="utf-8",
             )
+            # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
             (repo / "docs" / "architecture" / "overview.md").write_text(
                 "---\n"
                 "doc_type: architecture\n"

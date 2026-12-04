@@ -160,6 +160,7 @@ class TestInstallSkills(unittest.TestCase):
             self.assertEqual(rep_err["status"], "FAIL")
             self.assertTrue(any("settings.local.json" in e for e in rep_err["errors"]))
 
+            # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
             (root / ".gitignore").write_text(
                 ".claude/settings.local.json\n.claude/.grill-lock.json\n", encoding="utf-8"
             )
@@ -207,6 +208,7 @@ class TestInstallSkills(unittest.TestCase):
             self.assertIn("preToolUse", cursor_data["hooks"])
             self.assertIn("stop", cursor_data["hooks"])
             self.assertIn("beforeSubmitPrompt", cursor_data["hooks"])
+            # gate-ignore: SEC_AI_AUTONOMOUS_CONFIG_WRITE expires=2027-12-31
             (repo / ".gitignore").write_text(
                 ".claude/settings.local.json\n.claude/.grill-lock.json\n", encoding="utf-8"
             )

@@ -59,12 +59,16 @@ SKIP_DIRS = {
 }
 
 PY_EXTS = {".py"}
-JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
+JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 YAML_EXTS = {".yml", ".yaml"}
 SH_EXTS = {".sh", ".bash"}
 MCP_FILENAMES = {"mcp.json", ".mcp.json", "claude_desktop_config.json"}
 SUPPORTED_EXTS = (
-    PY_EXTS | JS_TS_EXTS | YAML_EXTS | SH_EXTS | {".json", ".pth", ".txt", ".toml", ".lock"}
+    PY_EXTS
+    | JS_TS_EXTS
+    | YAML_EXTS
+    | SH_EXTS
+    | {".vue", ".json", ".pth", ".txt", ".toml", ".lock"}
 )
 
 SECRET_NAME_RE = re.compile(
@@ -205,8 +209,9 @@ def _is_const_bool(node: ast.AST, expected: bool) -> bool:
     return isinstance(node, ast.Constant) and node.value is expected
 
 
-def _collect_import_aliases(tree: ast.AST) -> dict[str, str]:
+def _collect_import_aliases(tree: ast.AST, cur_module: str = "") -> dict[str, str]:
     aliases: dict[str, str] = {}
+    mod_parts = cur_module.split(".") if cur_module else []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -215,12 +220,18 @@ def _collect_import_aliases(tree: ast.AST) -> dict[str, str]:
                     aliases[bound] = bound
                 else:
                     aliases[bound] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module:
+        elif isinstance(node, ast.ImportFrom):
+            base_mod = node.module or ""
+            if node.level > 0 and mod_parts:
+                up = mod_parts[: -node.level] if node.level <= len(mod_parts) else []
+                base_mod = ".".join([*up, base_mod]) if base_mod else ".".join(up)
+            if not base_mod:
+                continue
             for alias in node.names:
                 if alias.name == "*":
                     continue
                 bound = alias.asname or alias.name
-                aliases[bound] = f"{node.module}.{alias.name}"
+                aliases[bound] = f"{base_mod}.{alias.name}"
     return aliases
 
 
@@ -389,15 +400,15 @@ def _build_python_repo_index(
             tree = gate_common.parse_python_ast(text, p.name)
         except SyntaxError:
             continue
-        aliases = _collect_import_aliases(tree)
-        if parsed_cache is not None:
-            parsed_cache[p] = (text, tree, aliases)
         mod_dotted = ""
         if is_dir:
             parts = list(p.relative_to(target).with_suffix("").parts)
             if parts and parts[-1] == "__init__":
                 parts = parts[:-1]
             mod_dotted = ".".join(parts)
+        aliases = _collect_import_aliases(tree, mod_dotted)
+        if parsed_cache is not None:
+            parsed_cache[p] = (text, tree, aliases)
         has_ip_token = _has_any_ip_prop_token(text)
         has_session_token = "Session" in text or "Client" in text
         for stmt in tree.body:
@@ -549,13 +560,61 @@ def _check_py_bola_route(
     for dec in fn_node.decorator_list:
         if principal_re.search(ast.dump(dec)):
             return
-    for arg in (*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs):
-        if arg.arg not in path_params and principal_re.search(arg.arg):
+
+    def _is_log_call(call: ast.Call) -> bool:
+        cname = _resolve_dotted_name(call.func, aliases)
+        short = cname.rsplit(".", 1)[-1] if cname else ""
+        return (
+            short in {"print", "debug", "info", "warning", "warn", "error", "exception", "critical"}
+            or cname.startswith(("logger.", "logging.", "log."))
+        )
+
+    def _uses_principal_for_authz(nodes: list[ast.stmt], names_re: re.Pattern[str]) -> bool:
+        for st in nodes:
+            for sub in ast.walk(st):
+                if (
+                    isinstance(sub, ast.Expr)
+                    and isinstance(sub.value, ast.Call)
+                    and _is_log_call(sub.value)
+                ):
+                    continue
+                if (
+                    isinstance(sub, (ast.If, ast.Assert, ast.Compare))
+                    and names_re.search(ast.dump(sub))
+                ):
+                    return True
+                if isinstance(sub, ast.Call) and not _is_log_call(sub):
+                    if names_re.search(ast.dump(sub)):
+                        return True
+        for st in nodes:
+            if (
+                isinstance(st, ast.Expr)
+                and isinstance(st.value, ast.Call)
+                and _is_log_call(st.value)
+            ):
+                continue
+            if isinstance(st, (ast.Return, ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                val = getattr(st, "value", None)
+                if isinstance(val, ast.Call) and _is_log_call(val):
+                    continue
+            if names_re.search(ast.dump(st)):
+                return True
+        return False
+
+    arg_principals = [
+        arg.arg
+        for arg in (*fn_node.args.posonlyargs, *fn_node.args.args, *fn_node.args.kwonlyargs)
+        if arg.arg not in path_params and principal_re.search(arg.arg)
+    ]
+    if arg_principals:
+        arg_pat = re.compile(r"\b(?:" + "|".join(re.escape(a) for a in arg_principals) + r")\b")
+        if _uses_principal_for_authz(fn_node.body, arg_pat):
             return
     for dflt in (*fn_node.args.defaults, *(d for d in fn_node.args.kw_defaults if d is not None)):
-        if principal_re.search(ast.dump(dflt)):
+        d_txt = ast.dump(dflt)
+        if BOLA_AUTHZ_RE.search(d_txt):
             return
-    if any(principal_re.search(ast.dump(st)) for st in fn_node.body):
+    if _uses_principal_for_authz(fn_node.body, principal_re):
         return
     if repo_authz_helpers:
         for sub in ast.walk(fn_node):
@@ -1246,6 +1305,11 @@ def _scan_python(
                                 in {"int", "float", "len"}
                             )
                             or (isinstance(fv, ast.Name) and fv.id in sc_int_vars)
+                            or (
+                                isinstance(fv, ast.Name)
+                                and bool(re.fullmatch(r"[A-Z][A-Z0-9_]{1,}", fv.id))
+                                and fv.id not in sc_taint
+                            )
                             for fv in fvs
                         ):
                             taint_k = None
@@ -1650,6 +1714,29 @@ def _scan_python(
     return findings, unknowns
 
 
+_JS_REGEX_PREFIX_KW = {
+    "return", "typeof", "case", "in", "of", "throw", "yield", "await", "else", "do",
+}
+
+
+def _is_regex_start(out: list[str]) -> bool:
+    j = len(out) - 1
+    while j >= 0 and out[j] in (" ", "\t", "\r", "\n"):
+        j -= 1
+    if j < 0:
+        return True
+    prev = out[j]
+    if prev in "=(,[!&|?:;~^+-*%<>}":
+        return True
+    if prev.isalpha() or prev == "_" or prev == "$":
+        k = j
+        while k >= 0 and (out[k].isalnum() or out[k] in "_$"):
+            k -= 1
+        word = "".join(out[k + 1 : j + 1])
+        return word in _JS_REGEX_PREFIX_KW
+    return False
+
+
 def _strip_js_comments_and_strings(text: str) -> str:
     out: list[str] = []
     i = 0
@@ -1669,6 +1756,36 @@ def _strip_js_comments_and_strings(text: str) -> str:
             if i + 1 < n:
                 out.extend("  ")
                 i += 2
+        elif ch == "/" and _is_regex_start(out):
+            out.append("/")
+            i += 1
+            in_cls = False
+            while i < n:
+                rc = text[i]
+                if rc == "\\" and i + 1 < n:
+                    out.extend("  ")
+                    i += 2
+                elif rc == "[":
+                    in_cls = True
+                    out.append(" ")
+                    i += 1
+                elif rc == "]" and in_cls:
+                    in_cls = False
+                    out.append(" ")
+                    i += 1
+                elif rc == "/" and not in_cls:
+                    out.append("/")
+                    i += 1
+                    while i < n and text[i].isalpha():
+                        out.append(text[i])
+                        i += 1
+                    break
+                elif rc == "\n":
+                    out.append("\n")
+                    break
+                else:
+                    out.append(" ")
+                    i += 1
         elif ch in (chr(39), chr(34), "`"):
             quote = ch
             out.append(quote)
@@ -1867,7 +1984,6 @@ def _scan_js_ts_treesitter(text: str, rel: str, add: Any) -> bool:
         for ch in reversed(nd.children):
             stack.append(ch)
     return True
-    return True
 
 
 def _js_snip_has_authz_helper(
@@ -1971,7 +2087,12 @@ def _scan_js_ts(
         if m_assign:
             lhs = m_assign.group(1)
             rhs = m_assign.group(2).strip().rstrip(";")
-            if "`" in raw_line or "+" in line or rhs in tainted_js_vars:
+            if (
+                "`" in raw_line
+                or "+" in line
+                or rhs in tainted_js_vars
+                or re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", raw_line)
+            ):
                 tainted_js_vars.add(lhs)
             if AGENT_CONFIG_WRITE_RE.search(raw_line):
                 agent_path_vars.add(lhs)
@@ -2049,7 +2170,8 @@ def _scan_js_ts(
                 cl_sq.strip(),
             ):
                 continue
-            if ("$" + "{") in cl_sq or "+" in cl_sq:
+            first_sq_arg = cl_sq.split(",", 1)[0].strip()
+            if ("$" + "{") in cl_sq or "+" in cl_sq or first_sq_arg in tainted_js_vars:
                 add(
                     "SEC_APP_INJECTION_SQL_OR_CMD",
                     cleaned[: m_sql.start()].count("\n") + 1,
@@ -2631,27 +2753,32 @@ def _run_semgrep_scan(
     *,
     is_single: bool,
     semgrep_bin: str | None = None,
-) -> tuple[list[Finding], bool]:
+) -> tuple[list[Finding], bool, list[UnknownItem]]:
     if os.environ.get("DEV_SKILLS_NO_SEMGREP") == "1":
-        return [], False
+        return [], False, []
     exe = semgrep_bin or shutil.which("semgrep")
     rules_fp = Path(__file__).resolve().parent.parent / "rules" / "semgrep.yml"
     if not exe or not rules_fp.is_file():
-        return [], False
+        return [], False, []
+    rel_t = target.name if is_single else "."
     try:
         proc = subprocess.run(
             [exe, "scan", "--json", "--quiet", "--config", str(rules_fp), str(target)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=25.0, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return [], False
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [], False, [UnknownItem("SEC_SEMGREP_ERROR", rel_t, 1, f"semgrep failed: {exc}")]
     if proc.returncode not in (0, 1) or not proc.stdout.strip():
-        return [], False
+        return (
+            [],
+            False,
+            [UnknownItem("SEC_SEMGREP_ERROR", rel_t, 1, f"semgrep exit={proc.returncode}")],
+        )
     try:
         data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return [], False
+    except json.JSONDecodeError as exc:
+        return [], False, [UnknownItem("SEC_SEMGREP_ERROR", rel_t, 1, f"semgrep bad JSON: {exc}")]
     out: list[Finding] = []
     for res in data.get("results", []):
         raw_path = Path(res.get("path", ""))
@@ -2666,12 +2793,38 @@ def _run_semgrep_scan(
             continue
         extra = res.get("extra", {})
         meta = extra.get("metadata", {})
-        rid = str(meta.get("sec_rule_id") or "SEC_APP_INJECTION")
+        rid = str(meta.get("sec_rule_id") or "SEC_APP_INJECTION_SQL_OR_CMD")
         ln = int((res.get("start") or {}).get("line") or 1)
         msg = messages.get(rid, rid)
         detail = str(extra.get("message") or "semgrep taint")[:140]
         out.append(Finding(rid, "error", rel, ln, msg, detail))
-    return out, True
+    return out, True, []
+
+
+def _extract_vue_scripts(text: str) -> str:
+    out: list[str] = []
+    in_script = False
+    for ln in text.splitlines():
+        if not in_script:
+            m_open = re.search(r"<script\b[^>]*>(.*)$", ln, re.I)
+            if m_open:
+                rest = m_open.group(1)
+                m_close = re.search(r"(.*)</script\s*>", rest, re.I)
+                if m_close:
+                    out.append(m_close.group(1))
+                else:
+                    in_script = True
+                    out.append(rest)
+            else:
+                out.append("")
+        else:
+            m_close = re.search(r"(.*)</script\s*>", ln, re.I)
+            if m_close:
+                out.append(m_close.group(1))
+                in_script = False
+            else:
+                out.append(ln)
+    return "\n".join(out)
 
 def check_path_report(
     target: Path,
@@ -2681,6 +2834,7 @@ def check_path_report(
     no_suppress: bool = False,
     profile: str = "strict",
     baseline_path: Path | None = None,
+    pre_index: repo_index.RepoIndex | None = None,
 ) -> GateReport:
     locale = load_locale(lang, locales_dir)
     messages: dict[str, str] = locale["messages"]
@@ -2736,12 +2890,15 @@ def check_path_report(
                 break
         else:
             idx_root = target.parent
-            only_idx = py_candidates + js_ts_candidates
-    repo_authz_helpers: frozenset[str] = (
-        frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
-        if (py_candidates or js_ts_candidates)
-        else frozenset()
-    )
+    if pre_index is not None:
+        idx_root = Path(pre_index.root)
+        repo_authz_helpers: frozenset[str] = frozenset(pre_index.authz_helpers_fqn)
+    else:
+        repo_authz_helpers = (
+            frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
+            if (py_candidates or js_ts_candidates)
+            else frozenset()
+        )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -2836,12 +2993,13 @@ def check_path_report(
                 ]
             findings.extend(f_py)
             unknowns.extend(u_py)
-        elif ext in JS_TS_EXTS:
+        elif ext in JS_TS_EXTS or ext == ".vue":
+            scan_src = _extract_vue_scripts(text) if ext == ".vue" else text
             js_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
             )
             f_js_ts, u_js_ts = _scan_js_ts(
-                text,
+                scan_src,
                 js_rel_idx if is_single else rel,
                 messages,
                 repo_authz_helpers=repo_authz_helpers,
@@ -2894,8 +3052,12 @@ def check_path_report(
     unknowns, _ = gate_common.filter_suppressed_findings(
         unknowns, target, is_single_file=is_single, no_suppress=no_suppress
     )
-    sg_hits, sg_used = _run_semgrep_scan(target, excludes, messages, is_single=is_single)
+    sg_hits, sg_used, sg_unknowns = _run_semgrep_scan(
+        target, excludes, messages, is_single=is_single
+    )
     engine_mode = "semgrep+ast" if sg_used else "ast_only"
+    if sg_unknowns:
+        unknowns.extend(sg_unknowns)
     if sg_hits:
         sg_hits, _ = gate_common.filter_suppressed_findings(
             sg_hits, target, is_single_file=is_single, no_suppress=no_suppress

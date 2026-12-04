@@ -568,6 +568,12 @@ def run_deliver_gate(
                 f"diff_anti_cheat: {len(anti_cheat_findings)} finding(s)"
             )
 
+    pre_idx = None
+    if diff_active:
+        import repo_index
+
+        pre_idx = repo_index.build_repo_index(root)
+
     def _scan_diff_gate(
         gate_mod: Any,
         *,
@@ -710,7 +716,11 @@ def run_deliver_gate(
     if diff_active:
         be_scanned, be_findings, be_err = _scan_diff_gate(
             be_gate,
-            exts={".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".go", ".rs"},
+            exts={
+                ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+                ".mts", ".cts", ".go", ".rs",
+            },
+            extra_kwargs={"pre_index": pre_idx},
         )
         total_scanned += be_scanned
         all_findings.extend(_finding_to_dict("be_gate", f, root) for f in be_findings)
@@ -743,8 +753,11 @@ def run_deliver_gate(
     if diff_active:
         sec_scanned, sec_findings, sec_err = _scan_diff_gate(
             sec_gate,
-            exts={".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".yml", ".yaml", ".md"},
-            extra_kwargs={"profile": profile},
+            exts={
+                ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
+                ".mts", ".cts", ".vue", ".yml", ".yaml", ".md",
+            },
+            extra_kwargs={"profile": profile, "pre_index": pre_idx},
         )
         total_scanned += sec_scanned
         all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
@@ -761,25 +774,7 @@ def run_deliver_gate(
             exclude_paths=exclude_paths,
             profile=profile,
             no_suppress=no_suppress,
-            **(
-                {
-                    chr(98)
-                    + chr(97)
-                    + chr(115)
-                    + chr(101)
-                    + chr(108)
-                    + chr(105)
-                    + chr(110)
-                    + chr(101)
-                    + chr(95)
-                    + chr(112)
-                    + chr(97)
-                    + chr(116)
-                    + chr(104): baseline_path
-                }
-                if baseline_path is not None
-                else {}
-            ),
+            baseline_path=baseline_path,
         )
         total_scanned += sec_rep.scanned_files
         no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
@@ -2225,7 +2220,9 @@ def main(argv: list[str] | None = None) -> int:
                 session_key = str(
                     payload.get("session_id")
                     or payload.get("conversation_id")
-                    or repo_root.resolve()
+                    or os.environ.get("CLAUDE_SESSION_ID")
+                    or os.environ.get("CODEX_SESSION_ID")
+                    or f"{repo_root.resolve()}::ppid={os.getppid()}"
                 )
                 if hook_event in {"SessionStart", "UserPromptSubmit"}:
                     return _handle_lifecycle_context_hook(

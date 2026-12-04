@@ -346,5 +346,28 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertEqual(rep["viewports"][0]["axe_engine"], "axe-core")
             self.assertEqual(rep["viewports"][0]["axe_violations"][0]["id"], "button-name")
 
+    def test_require_runtime_returns_unknown_when_axe_unavailable(self) -> None:
+        class _CleanPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _FakeBrowser(CLEAN_METRICS))
+                        ch = type("Ch", (), {"launch": lnch})
+                        return type("P", (), {"chromium": ch})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            missing_axe = Path(tmp) / "missing_axe.js"
+            rep = ui_runtime_probe.probe_target(
+                str(html),
+                playwright_loader=lambda: _CleanPW(),
+                axe_script_path=missing_axe,
+                require_runtime=True,
+            )
+            self.assertEqual(rep["status"], "UNKNOWN")
+            self.assertIsNone(rep["passed"])
+
 if __name__ == "__main__":
     unittest.main()

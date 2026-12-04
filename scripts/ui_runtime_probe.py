@@ -119,10 +119,19 @@ DOM_AUDIT_JS = """
     for (const el of root.querySelectorAll('*')) {
       if (el.shadowRoot) collectRoots(el.shadowRoot, out);
       if (el.tagName && el.tagName.toLowerCase() === 'iframe') {
+        let doc = null;
         try {
-          if (el.contentDocument) collectRoots(el.contentDocument, out);
+          doc = el.contentDocument;
         } catch (_e) {
-          crossOriginIframes += 1;
+          doc = null;
+        }
+        if (doc) {
+          collectRoots(doc, out);
+        } else {
+          const srcAttr = (el.getAttribute('src') || '').trim();
+          if (el.contentWindow || (srcAttr && !srcAttr.startsWith('about:blank'))) {
+            crossOriginIframes += 1;
+          }
         }
       }
     }
@@ -522,6 +531,7 @@ def probe_target(
     target: str,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
     axe_script_path: Path | None = None,
+    require_runtime: bool = False,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     pw_mod = playwright_loader()
@@ -648,7 +658,11 @@ def probe_target(
         finally:
             browser.close()
 
-    any_unknown = any(
+    axe_missing_under_req = require_runtime and any(
+        vp.get("viewport") == "desktop_1440x900" and vp.get("axe_engine") == "unavailable"
+        for vp in results
+    )
+    any_unknown = axe_missing_under_req or any(
         vp.get("skipped_contrast_count", 0) > 0 or vp.get("cross_origin_iframes", 0) > 0
         for vp in results
     )
@@ -658,7 +672,11 @@ def probe_target(
         status, passed, reason = (
             "UNKNOWN",
             None,
-            "Skipped contrast (gradient/image) or cross-origin iframe.",
+            (
+                "axe-core runtime unavailable under --require-runtime."
+                if axe_missing_under_req
+                else "Skipped contrast (gradient/image) or cross-origin iframe."
+            ),
         )
     else:
         status, passed, reason = "PASS", True, ""
@@ -755,7 +773,11 @@ def main(
     if args.target == "self-test":
         return run_self_test(playwright_loader=playwright_loader)
     try:
-        report = probe_target(args.target, playwright_loader=playwright_loader)
+        report = probe_target(
+            args.target,
+            playwright_loader=playwright_loader,
+            require_runtime=args.require_runtime,
+        )
     except FileNotFoundError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2

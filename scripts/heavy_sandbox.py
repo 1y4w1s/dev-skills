@@ -24,7 +24,13 @@ _CMP_SWAP = {
 }
 _BIN_SWAP = {ast.Add: ast.Sub, ast.Sub: ast.Add}
 _PG_ONLY_RE = re.compile(r"\b(?:SERIAL|BIGSERIAL|JSONB|TIMESTAMPTZ|BYTEA)\b", re.I)
-_PG_INVALID_RE = re.compile(r"\b(?:AUTOINCREMENT|WITHOUT\s+ROWID|PRAGMA)\b", re.I)
+_PG_INVALID_RE = re.compile(
+    r"\b(?:AUTOINCREMENT|WITHOUT\s+ROWID|PRAGMA|STRICT)\b"
+    r"|\bINSERT\s+OR\s+(?:IGNORE|REPLACE|ABORT|FAIL|ROLLBACK)\b"
+    r"|\bCREATE\s+VIRTUAL\s+TABLE\b"
+    r"|\bdatetime\s*\(\s*[\x27\x22]now[\x27\x22]",
+    re.I,
+)
 _LIVENESS_RE = re.compile(r"/(?:health/live|livez|healthz/live)\b")
 _READYZ_ROUTE_RE = re.compile(r"/(?:readyz|ready|health/ready|healthz)\b")
 _BUILTIN_ONLY_CALLS = {"str", "int", "float", "bool", "len", "dict", "list", "set", "tuple", "repr"}
@@ -325,7 +331,7 @@ def run_pg_migration_replay(
                 return {"status": "FAIL", "applied": 0, "reason": str(exc)}
         finally:
             subprocess.run(["docker", "rm", "-f", cname], capture_output=True, check=False)
-    if sqlite_fallback and not _PG_ONLY_RE.search(blob):
+    if sqlite_fallback and not require_runtime and not _PG_ONLY_RE.search(blob):
         conn = sqlite3.connect(":memory:")
         try:
             conn.executescript(blob)

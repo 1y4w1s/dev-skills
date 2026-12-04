@@ -904,5 +904,27 @@ class TestBeGate(unittest.TestCase):
                 rep.findings,
             )
 
+    def test_method_call_n_plus_one_and_attempt_var_not_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "repo.py").write_text(
+                "class Repo:\n"
+                "    def load(self, cur, k: str):\n"
+                "        return cur.execute('SELECT 1', (k,))\n",
+                encoding="utf-8",
+            )
+            (base / "views.py").write_text(
+                "import requests\n"
+                "def handler(repo, cur, keys: list[str], attempt_urls: list[str]):\n"
+                "    for k in keys:\n"
+                "        repo.load(cur, k)\n"
+                "    for attempt in attempt_urls:\n"
+                "        requests.get(attempt, timeout=5)\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base / "views.py", lang="en")
+            n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
+            self.assertEqual(len(n1), 2, n1)
+
 if __name__ == "__main__":
     unittest.main()

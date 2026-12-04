@@ -5,7 +5,7 @@ rules:
     severity: ERROR
     message: Unsanitized user input reaches SQL/command sink (taint flow)
     metadata:
-      sec_rule_id: SEC_APP_INJECTION
+      sec_rule_id: SEC_APP_INJECTION_SQL_OR_CMD
     pattern-sources:
       - pattern: request.args.get(...)
       - pattern: request.form.get(...)
@@ -21,7 +21,7 @@ rules:
     severity: ERROR
     message: Unsanitized user input reaches outbound HTTP request (SSRF)
     metadata:
-      sec_rule_id: SEC_APP_SSRF_OR_OPEN_REDIRECT
+      sec_rule_id: SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED
     pattern-sources:
       - pattern: request.args.get(...)
       - pattern: request.get_json(...)
@@ -37,7 +37,7 @@ rules:
     severity: ERROR
     message: Unsanitized request input reaches SQL/command sink (taint flow)
     metadata:
-      sec_rule_id: SEC_APP_INJECTION
+      sec_rule_id: SEC_APP_INJECTION_SQL_OR_CMD
     pattern-sources:
       - pattern: req.query.$X
       - pattern: req.body.$X

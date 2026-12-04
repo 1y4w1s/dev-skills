@@ -99,7 +99,7 @@ class TestHeavySandbox(unittest.TestCase):
         bad_app = FastAPI()
 
         @bad_app.get("/readyz")
-        def bad_readyz():
+        def bad_readyz():  # gate-ignore: REL_HARDCODED_READY_OK expires=2027-12-31
             return {"status": "ok"}
 
         rep_bad = heavy_sandbox.run_readyz_asgi_fault_probe(
@@ -179,6 +179,27 @@ class TestHeavySandbox(unittest.TestCase):
             self.assertEqual(rep["status"], "PASS")
             self.assertEqual(rep["engine"], "postgres-dsn")
             self.assertTrue(any("DROP SCHEMA" in ' '.join(c) for c in calls))
+
+    def test_pg_replay_rejects_sqlite_only_and_no_fallback_on_require_runtime(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            mig = base / "migrations"
+            mig.mkdir()
+            (mig / "001.sql").write_text(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT;", encoding="utf-8"
+            )
+            rep_strict = heavy_sandbox.run_pg_migration_replay(base)
+            self.assertEqual(rep_strict["status"], "FAIL")
+
+            (mig / "001.sql").write_text(
+                "CREATE TABLE items (id INT PRIMARY KEY);", encoding="utf-8"
+            )
+            with patch.object(heavy_sandbox, "_local_pg_image", return_value=None):
+                rep_req = heavy_sandbox.run_pg_migration_replay(
+                    base, require_runtime=True, sqlite_fallback=True, pg_dsn=""
+                )
+            self.assertEqual(rep_req["status"], "FAIL")
 
 if __name__ == "__main__":
     unittest.main()
