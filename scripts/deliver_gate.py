@@ -34,6 +34,14 @@ ui_gate: Any = None
 ui_runtime_probe: Any = None
 
 
+def _ensure_gate(name: str) -> Any:
+    mod = globals().get(name)
+    if mod is None:
+        mod = __import__(name)
+        globals()[name] = mod
+    return mod
+
+
 def _load_gates() -> None:
     global _GATES_LOADED
     global ai_gate, be_gate, contract_gate, db_gate, doc_gate, gate_common
@@ -485,9 +493,17 @@ def run_deliver_gate(
     diff_tracked_only: bool = False,
     fail_on: str | None = None,
 ) -> dict[str, Any]:
-    _load_gates()
     root = target.resolve()
-    repo_cfg = gate_common.load_repo_config(root)
+    is_single = root.is_file()
+    single_ext = root.suffix.lower() if is_single else ""
+    if is_single:
+        gate_common_mod = _ensure_gate("gate_common")
+        sec_gate_mod = _ensure_gate("sec_gate")
+    else:
+        _load_gates()
+        gate_common_mod = gate_common
+        sec_gate_mod = sec_gate
+    repo_cfg = gate_common_mod.load_repo_config(root)
     merged_excludes = list(exclude_paths)
     cfg_excludes = repo_cfg.get("exclude")
     if isinstance(cfg_excludes, list):
@@ -503,7 +519,7 @@ def run_deliver_gate(
     checked: list[str] = []
     all_findings: list[dict[str, Any]] = []
     total_scanned = 0
-    excludes = sec_gate._normalize_excludes(merged_excludes)
+    excludes = sec_gate_mod._normalize_excludes(merged_excludes)
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
@@ -549,7 +565,7 @@ def run_deliver_gate(
         changed_rel_files = sorted(
             rel
             for rel in (set(changed_lines) | untracked_files)
-            if (root / rel).is_file() and not sec_gate._is_excluded(Path(rel), excludes)
+            if (root / rel).is_file() and not sec_gate_mod._is_excluded(Path(rel), excludes)
         )
         if not changed_rel_files:
             return {
@@ -573,6 +589,17 @@ def run_deliver_gate(
         import repo_index
 
         pre_idx = repo_index.build_repo_index(root)
+    elif is_single and single_ext in {
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue",
+    }:
+        import repo_index
+
+        idx_root = root.parent
+        for par in list(root.parents)[:5]:
+            if (par / ".git").exists():
+                idx_root = par
+                break
+        pre_idx = repo_index.build_repo_index(idx_root)
 
     def _scan_diff_gate(
         gate_mod: Any,
@@ -677,10 +704,15 @@ def run_deliver_gate(
                 f"{_fmt_sample(stale_affected)}"
             )
 
-    checked.append("ui_gate")
-    if diff_active:
+    run_ui = (not is_single) or single_ext in {
+        ".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx",
+    }
+    if run_ui:
+        ui_gate_mod = _ensure_gate("ui_gate")
+        checked.append("ui_gate")
+    if run_ui and diff_active:
         ui_scanned, ui_findings, ui_err = _scan_diff_gate(
-            ui_gate,
+            ui_gate_mod,
             exts={".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx"},
         )
         total_scanned += ui_scanned
@@ -691,8 +723,8 @@ def run_deliver_gate(
             failures.append(
                 f"ui_gate: {len(ui_findings)} finding(s), 0 unknown(s){_fmt_sample(ui_findings)}"
             )
-    else:
-        ui_rep = ui_gate.check_path_report(
+    elif run_ui:
+        ui_rep = ui_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
@@ -712,10 +744,15 @@ def run_deliver_gate(
                 f"{_fmt_sample(ui_findings)}"
             )
 
-    checked.append("be_gate")
-    if diff_active:
+    run_be = (not is_single) or single_ext in {
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs",
+    }
+    if run_be:
+        be_gate_mod = _ensure_gate("be_gate")
+        checked.append("be_gate")
+    if run_be and diff_active:
         be_scanned, be_findings, be_err = _scan_diff_gate(
-            be_gate,
+            be_gate_mod,
             exts={
                 ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
                 ".mts", ".cts", ".go", ".rs",
@@ -730,13 +767,14 @@ def run_deliver_gate(
             failures.append(
                 f"be_gate: {len(be_findings)} finding(s), 0 unknown(s){_fmt_sample(be_findings)}"
             )
-    else:
-        be_rep = be_gate.check_path_report(
+    elif run_be:
+        be_rep = be_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
+            pre_index=pre_idx,
         )
         total_scanned += be_rep.scanned_files
         be_findings = _keep(be_rep.findings)
@@ -749,10 +787,15 @@ def run_deliver_gate(
                 f"{_fmt_sample(be_findings)}"
             )
 
-    checked.append("sec_gate")
-    if diff_active:
+    run_sec = (not is_single) or single_ext in {
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
+        ".vue", ".yml", ".yaml", ".sh", ".bash", ".json", ".pth", ".txt", ".toml", ".lock", ".md",
+    }
+    if run_sec:
+        checked.append("sec_gate")
+    if run_sec and diff_active:
         sec_scanned, sec_findings, sec_err = _scan_diff_gate(
-            sec_gate,
+            sec_gate_mod,
             exts={
                 ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
                 ".mts", ".cts", ".vue", ".yml", ".yaml", ".md",
@@ -767,14 +810,15 @@ def run_deliver_gate(
             failures.append(
                 f"sec_gate: {len(sec_findings)} finding(s), 0 unknown(s){_fmt_sample(sec_findings)}"
             )
-    else:
-        sec_rep = sec_gate.check_path_report(
+    elif run_sec:
+        sec_rep = sec_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
             profile=profile,
             no_suppress=no_suppress,
             baseline_path=baseline_path,
+            pre_index=pre_idx,
         )
         total_scanned += sec_rep.scanned_files
         no_sec = len(sec_rep.unknowns) == 1 and sec_rep.unknowns[0].code == "SEC_NO_SCANNED_FILES"
@@ -788,10 +832,13 @@ def run_deliver_gate(
                 f"{_fmt_sample(sec_findings)}"
             )
 
-    checked.append("db_gate")
-    if diff_active:
+    run_db = (not is_single) or single_ext in {".py", ".sql", ".prisma", ".ts", ".js"}
+    if run_db:
+        db_gate_mod = _ensure_gate("db_gate")
+        checked.append("db_gate")
+    if run_db and diff_active:
         db_scanned, db_findings, db_err = _scan_diff_gate(
-            db_gate, exts={".py", ".sql", ".prisma", ".ts", ".js"}
+            db_gate_mod, exts={".py", ".sql", ".prisma", ".ts", ".js"}
         )
         total_scanned += db_scanned
         all_findings.extend(_finding_to_dict("db_gate", f, root) for f in db_findings)
@@ -801,8 +848,8 @@ def run_deliver_gate(
             failures.append(
                 f"db_gate: {len(db_findings)} finding(s), 0 unknown(s){_fmt_sample(db_findings)}"
             )
-    else:
-        db_rep = db_gate.check_path_report(
+    elif run_db:
+        db_rep = db_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
@@ -821,10 +868,16 @@ def run_deliver_gate(
                 f"{_fmt_sample(db_findings)}",
             )
 
-    checked.append("test_gate")
-    if diff_active:
+    run_test = (not is_single) or (
+        single_ext in {".py", ".js", ".ts", ".jsx", ".tsx"}
+        and ("test" in root.name.lower() or "spec" in root.name.lower())
+    )
+    if run_test:
+        test_gate_mod = _ensure_gate("test_gate")
+        checked.append("test_gate")
+    if run_test and diff_active:
         test_scanned, test_findings, test_err = _scan_diff_gate(
-            test_gate, exts={".py", ".js", ".ts", ".jsx", ".tsx"}
+            test_gate_mod, exts={".py", ".js", ".ts", ".jsx", ".tsx"}
         )
         total_scanned += test_scanned
         all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
@@ -835,8 +888,8 @@ def run_deliver_gate(
                 f"test_gate: {len(test_findings)} finding(s), 0 unknown(s)"
                 f"{_fmt_sample(test_findings)}"
             )
-    else:
-        test_rep = test_gate.check_path_report(
+    elif run_test:
+        test_rep = test_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
@@ -857,10 +910,13 @@ def run_deliver_gate(
                 f"{_fmt_sample(test_findings)}"
             )
 
-    checked.append("ai_gate")
-    if diff_active:
+    run_ai = (not is_single) or single_ext in {".py", ".ts", ".tsx", ".js", ".jsx"}
+    if run_ai:
+        ai_gate_mod = _ensure_gate("ai_gate")
+        checked.append("ai_gate")
+    if run_ai and diff_active:
         ai_scanned, ai_findings, ai_err = _scan_diff_gate(
-            ai_gate, exts={".py", ".ts", ".tsx", ".js", ".jsx"}
+            ai_gate_mod, exts={".py", ".ts", ".tsx", ".js", ".jsx"}
         )
         total_scanned += ai_scanned
         all_findings.extend(_finding_to_dict("ai_gate", f, root) for f in ai_findings)
@@ -870,8 +926,8 @@ def run_deliver_gate(
             failures.append(
                 f"ai_gate: {len(ai_findings)} finding(s), 0 unknown(s){_fmt_sample(ai_findings)}"
             )
-    else:
-        ai_rep = ai_gate.check_path_report(
+    elif run_ai:
+        ai_rep = ai_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
@@ -890,10 +946,16 @@ def run_deliver_gate(
                 f"{_fmt_sample(ai_findings)}"
             )
 
-    checked.append("rel_gate")
-    if diff_active:
+    run_rel = (not is_single) or (
+        single_ext in {".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""}
+        or root.name == "Dockerfile"
+    )
+    if run_rel:
+        rel_gate_mod = _ensure_gate("rel_gate")
+        checked.append("rel_gate")
+    if run_rel and diff_active:
         rel_scanned, rel_findings, rel_err = _scan_diff_gate(
-            rel_gate,
+            rel_gate_mod,
             exts={".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""},
         )
         total_scanned += rel_scanned
@@ -904,8 +966,8 @@ def run_deliver_gate(
             failures.append(
                 f"rel_gate: {len(rel_findings)} finding(s), 0 unknown(s){_fmt_sample(rel_findings)}"
             )
-    else:
-        rel_rep = rel_gate.check_path_report(
+    elif run_rel:
+        rel_rep = rel_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
@@ -924,13 +986,17 @@ def run_deliver_gate(
                 f"{_fmt_sample(rel_findings)}"
             )
 
-    if not diff_active or any(
-        Path(r).suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
-        or ".env" in Path(r).name.lower()
-        for r in changed_rel_files
+    if (not is_single and not diff_active) or (
+        diff_active
+        and any(
+            Path(r).suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+            or ".env" in Path(r).name.lower()
+            for r in changed_rel_files
+        )
     ):
+        contract_gate_mod = _ensure_gate("contract_gate")
         checked.append("contract_gate")
-        contract_rep = contract_gate.check_path_report(
+        contract_rep = contract_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,

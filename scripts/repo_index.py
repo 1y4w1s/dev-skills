@@ -13,7 +13,7 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 4
+CACHE_SCHEMA = 5
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
     ".pytest_cache", "dist", "build", ".mypy_cache", ".ruff_cache",
@@ -195,6 +195,26 @@ def _extract_imports(tree: ast.AST, cur_module: str = "") -> dict[str, str]:
     return imp
 
 
+def _is_authz_http_reject(call: ast.Call) -> bool:
+    code_val: int | None = None
+    if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, int):
+        code_val = call.args[0].value
+    for kw in call.keywords:
+        if kw.arg in {"status_code", "code"}:
+            if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, int):
+                code_val = kw.value.value
+            elif isinstance(kw.value, ast.Attribute):
+                aname = kw.value.attr
+                if "401" in aname or "403" in aname:
+                    return True
+                if any(c in aname for c in ("400", "404", "409", "422", "500")):
+                    return False
+    if code_val is not None:
+        return code_val in {401, 403}
+    dump = ast.dump(call)
+    return bool(re.search(r"(?:401|403|forbidden|unauthorized|permission|auth|denied)", dump, re.I))
+
+
 def _index_python(text: str, cur_module: str = "") -> dict[str, Any]:
     try:
         tree = gate_common.parse_python_ast(text)
@@ -221,7 +241,9 @@ def _index_python(text: str, cur_module: str = "") -> dict[str, Any]:
                     if cn:
                         callees.add(cn)
                         short = cn.rsplit(".", 1)[-1]
-                        if short == "abort" or "HTTPException" in cn:
+                        if (short == "abort" or "HTTPException" in cn) and _is_authz_http_reject(
+                            sub
+                        ):
                             has_auth_reject = True
                         if short in _DB_IO_ATTRS or (
                             short in {"get", "post", "put", "delete", "patch", "request"}
@@ -231,9 +253,12 @@ def _index_python(text: str, cur_module: str = "") -> dict[str, Any]:
                 elif isinstance(sub, ast.Raise) and sub.exc is not None:
                     exc_node = sub.exc.func if isinstance(sub.exc, ast.Call) else sub.exc
                     exc_name = _dotted(exc_node)
-                    if any(
+                    if "HTTPException" in exc_name and isinstance(sub.exc, ast.Call):
+                        if _is_authz_http_reject(sub.exc):
+                            has_auth_reject = True
+                    elif any(
                         k in exc_name
-                        for k in ("Permission", "HTTPException", "Forbidden", "Auth")
+                        for k in ("Permission", "Forbidden", "Auth")
                     ):
                         has_auth_reject = True
                 elif isinstance(sub, ast.Name):

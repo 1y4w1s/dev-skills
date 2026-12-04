@@ -1333,5 +1333,28 @@ class TestSecGate(unittest.TestCase):
             self.assertNotIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
             self.assertIn("SEC_APP_BOLA_MISSING_AUTHZ", rules)
 
+    def test_existence_helper_404_does_not_suppress_bola(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "checks.py").write_text(
+                "def check_user_exists(user_id: int) -> None:\n"
+                "    if user_id <= 0:\n"
+                "        raise HTTPException(status_code=404, detail='User not found')\n",
+                encoding="utf-8",
+            )
+            (base / "routes.py").write_text(
+                "from checks import check_user_exists\n"
+                "@app.get('/users/{user_id}')\n"
+                "def get_user(user_id: int):\n"
+                "    check_user_exists(user_id)\n"
+                "    return {'id': user_id}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            self.assertTrue(
+                any(f.rule_id == "SEC_APP_BOLA_MISSING_AUTHZ" for f in rep.findings),
+                rep.findings,
+            )
+
 if __name__ == "__main__":
     unittest.main()
