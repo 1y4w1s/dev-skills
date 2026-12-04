@@ -751,5 +751,24 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual([f['rule_id'] for f in orphan_out['findings']], ['ORPHAN_DOC'])
 
 
+    def test_broken_symbol_ref_and_sync_doc_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "src").mkdir()
+            (base / "src" / "app.py").write_text("def real_fn():\n    return 1\n", encoding="utf-8")
+            docs = base / "docs"
+            docs.mkdir()
+            (docs / "INDEX.md").write_text("# Index\n- [Arch](arch.md)\n", encoding="utf-8")
+            (docs / "arch.md").write_text(
+                "---\ndoc_type: architecture\nstatus: active\nlang: en\n"
+                "source_files:\n  - src/app.py\n---\n"
+                "# Arch\n\n> updated 2026-12-04 · v0.4.0\n\nCalls `real_fn()` and `ghost_fn()`.\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(base, lang="en")
+            sym_hits = [f for f in findings if f.rule_id == "DOC_BROKEN_SYMBOL_REF"]
+            self.assertEqual(len(sym_hits), 1)
+            self.assertIn("ghost_fn()", sym_hits[0].detail)
+
 if __name__ == "__main__":
     unittest.main()

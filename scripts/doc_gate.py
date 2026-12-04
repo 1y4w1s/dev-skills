@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import gate_common
+import repo_index
 
 ALLOWED_DOC_TYPES = {"architecture", "guide", "decision", "plan", "reference"}
 ALLOWED_STATUSES = {"draft", "proposed", "accepted", "active", "deprecated", "superseded"}
@@ -46,6 +47,7 @@ DOC_RULE_IDS = (
     "CHRONICLE_LOG",
     "DOC_DECODE_ERROR",
     "DOC_PROFILE_MISSING",
+    "DOC_BROKEN_SYMBOL_REF",
 )
 
 
@@ -757,6 +759,39 @@ def check_repo(
                         )
 
         if (
+            str(meta.get("status", "")).strip() == "active"
+            and str(meta.get("doc_type", "")).strip() in CURRENT_STATE_DOC_TYPES
+            and isinstance(meta.get("source_files"), list)
+        ):
+            code_srcs = [
+                repo_root / normalize_rel_path(str(x))
+                for x in meta["source_files"]
+                if (repo_root / normalize_rel_path(str(x))).is_file()
+                and Path(str(x)).suffix.lower() in (repo_index.PY_EXTS | repo_index.JS_TS_EXTS)
+            ]
+            if code_srcs:
+                idx = repo_index.build_repo_index(repo_root, only_files=code_srcs)
+                for line_no, txt in visible_lines:
+                    if line_no <= body_start:
+                        continue
+                    for m_sym in _DOC_SYMBOL_RE.finditer(txt):
+                        sym = m_sym.group(1)
+                        if (
+                            ("_" in sym or len(sym) >= 8)
+                            and sym not in _DOC_SYMBOL_BUILTINS
+                            and sym not in idx.all_symbols
+                        ):
+                            findings.append(
+                                Finding(
+                                    "DOC_BROKEN_SYMBOL_REF",
+                                    "error",
+                                    rel_str,
+                                    line_no,
+                                    messages.get("DOC_BROKEN_SYMBOL_REF", "DOC_BROKEN_SYMBOL_REF"),
+                                    f"{sym}()",
+                                )
+                            )
+        if (
             is_anti_pattern_doc(rel_to_repo)
             or md_path.name == "failures.md"
             or "failures" in rel_to_repo.parts[:-1]
@@ -1266,6 +1301,54 @@ def _record_failures_locked(
     }
 
 
+_DOC_SYMBOL_RE = re.compile(r"`(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]{3,})\(\)`")
+_DOC_SYMBOL_BUILTINS = {
+    "main", "open", "print", "len", "str", "int", "dict", "list", "set", "tuple",
+    "super", "isinstance", "sorted", "getattr", "setattr", "hasattr",
+    "is_file", "drop_all", "extractall", "is_relative_to", "realpath",
+    "startswith", "endswith", "includes", "fromstring", "execute",
+}
+
+
+def sync_doc_counts(repo_root: Path, locales_dir: Path | None = None) -> int:
+    loc_fp = (locales_dir or (repo_root / "locales")) / "en.json"
+    ov_fp = repo_root / "docs" / "architecture" / "overview.md"
+    if not loc_fp.is_file() or not ov_fp.is_file():
+        return 0
+    msgs = json.loads(loc_fp.read_text(encoding="utf-8")).get("messages", {})
+    total = len(msgs)
+    doc_cnt = sum(1 for k in msgs if k in DOC_RULE_IDS)
+    ui_cnt = sum(1 for k in msgs if k.startswith("UI_"))
+    be_cnt = sum(1 for k in msgs if k.startswith("BE_"))
+    sec_cnt = sum(1 for k in msgs if k.startswith("SEC_"))
+    db_cnt = sum(1 for k in msgs if k.startswith("DB_"))
+    test_cnt = sum(1 for k in msgs if k.startswith("TEST_"))
+    ai_cnt = sum(1 for k in msgs if k.startswith("AI_"))
+    rel_cnt = sum(1 for k in msgs if k.startswith("REL_"))
+    con_cnt = sum(1 for k in msgs if k.startswith("CONTRACT_"))
+    raw = ov_fp.read_text(encoding="utf-8")
+    summary = (
+        f"覆盖全部 {total} 条已声明静态门禁规则（{doc_cnt} 条文档 + {ui_cnt} 条 UI + "
+        f"{be_cnt} 条后端 + {sec_cnt} 条安全 + {db_cnt} 条存储 + {test_cnt} 条测试 + "
+        f"{ai_cnt} 条 AI/RAG + {rel_cnt} 条发布 + {con_cnt} 条契约）"
+    )
+    new = re.sub(r"覆盖全部 \d+ 条已声明静态门禁规则（[^）]+）", summary, raw)
+    new = re.sub(
+        r"(\| `scripts/sec_gate\.py` \|[^|]*校验 )\d+( 条 CI/CD)",
+        rf"\g<1>{sec_cnt}\g<2>",
+        new,
+    )
+    new = re.sub(
+        r"(\| `scripts/doc_gate\.py` \|[^|]*校验 )\d+( 条结构与元数据不变量)",
+        rf"\g<1>{doc_cnt}\g<2>",
+        new,
+    )
+    if new != raw:
+        ov_fp.write_text(new, encoding="utf-8")
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="doc_gate",
@@ -1317,6 +1400,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output format.",
     )
     check_p.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
+    check_p.add_argument(
+        "--fix", action="store_true", help="Auto-sync rule counts in overview.md."
+    )
     check_p.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
     check_p.add_argument(
         "--write-baseline",
@@ -1413,6 +1499,8 @@ def main(argv: list[str] | None = None) -> int:
         if not repo_root.is_dir():
             print(f"[ERROR] Repo root not found: {repo_root}", file=sys.stderr)
             return 2
+        if args.fix:
+            sync_doc_counts(repo_root)
         try:
             findings = check_repo(
                 repo_root=repo_root,

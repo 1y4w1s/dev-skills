@@ -43,6 +43,7 @@
     "BE_HARDCODED_SECRET_FALLBACK": "Never provide a non-empty hardcoded fallback for secret/token/password env vars; fail fast at startup if missing",
     "BE_MUTABLE_DEFAULT_ARG": "Avoid mutable default arguments ([]/{}/set()) in function definitions to prevent cross-request state leaks",
     "BE_PROD_TEST_MODE_BRANCH": "Avoid TESTING/TEST_MODE branches in production code; inject test seams at boundaries instead",
+    "DOC_BROKEN_SYMBOL_REF": "Backticked symbol() reference in active doc was not found in declared source_files; update doc or source_files",
     "DOC_DECODE_ERROR": "Document is not valid UTF-8 and could not be decoded",
     "DOC_PROFILE_MISSING": "PRD/ADR document is missing a required structural section/marker",
     "UI_DECODE_ERROR": "UI file is not valid UTF-8 and could not be decoded",

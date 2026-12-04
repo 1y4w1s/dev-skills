@@ -17,6 +17,7 @@ source_files:
   - skills/docs-worker/SKILL.md
   - skills/docs-reviewer/SKILL.md
   - skills/docs-audit/SKILL.md
+  - scripts/repo_index.py
   - scripts/doc_gate.py
   - scripts/ui_gate.py
   - scripts/ui_runtime_probe.py
@@ -73,13 +74,14 @@ source_files:
 | `scripts/be_gate.py` | 零依赖 Python/JS/TS/Go/Rust 后端静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 17 条纯语法/安全/生产边界硬不变量（含 mock 导入、loopback 回退、静默异常兜底、认证 dev 旁路） | 0 第三方依赖；不猜业务语义，动态 `**kwargs` 标 `UNKNOWN` |
 | `scripts/ui_gate.py` | 零依赖 Python 静态 UI 门禁（HTML/CSS/Tailwind/TSX/Vue），三态输出（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），校验 13 条纯语法/结构硬不变量 | 0 第三方依赖；不靠类名或人类语言词典猜意图，语义项归 L3c 独立评审 |
 | `scripts/ui_runtime_probe.py` | 四态可选 Playwright 实时 DOM 探针（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），覆盖桌面（1440×900）/半屏（820×900）/移动（375×812 / 320×568）、`data-non-tabular` 豁免与 `prefers-reduced-motion` | 页面崩溃必报 `ERROR`（exit `1`）；缺浏览器显式 `SKIPPED_MISSING_RUNTIME` |
-| `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 12 条结构与元数据不变量 | 支持 `--profile`、`--frontmatter-mode`、`--tracked-only`、`--ignore-link-prefix` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查；`affected` 自动跳过 `/done/` 与已归档/完成文档 |
+| `scripts/repo_index.py` | Tier 1 共享增量仓库索引器（Python AST + JS/TS 符号、调用边、`authz`/`io` 助手与 SHA256/mtime 缓存） | 零依赖标准库，供 `doc_gate` 符号校验与后续跨文件门禁共享 |
+| `scripts/doc_gate.py` | 零依赖 Python 确定性文档门禁 CLI（`check`、`affected`、`record-failure` + `--max-retries` 熔断与单写入者台账），校验 13 条结构与元数据不变量 | 支持 `--profile`、`--frontmatter-mode`、`--tracked-only`、`--ignore-link-prefix` 同步校验链接与 `source_files`、`status` 白名单与大小写不敏感占位符检查；`affected` 自动跳过 `/done/` 与已归档/完成文档 |
 | `scripts/native_lint.py` | 多语言原生 Linter 聚合器（`ruff`、`tsc --noEmit`、`go vet`、`cargo clippy`） | 缺失运行时显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`），不静默跳过 |
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl`（`--impl`、`--manifest`、`--test`）契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `INV-xx` 边界断言、`SIGNOFF`/`OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse`/`SessionStart`/`UserPromptSubmit` Hook | 支持 `--exclude`、防死循环、只读工具自动放行、用户输入约束自动锁存与压缩后重注，以及事件驱动 `SCENARIO_HINT` 注入 |
 | `evals/` | 35 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 3 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 103 条已声明静态门禁规则（12 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 104 条已声明静态门禁规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约
