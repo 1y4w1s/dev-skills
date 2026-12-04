@@ -4,7 +4,6 @@ import argparse
 import fnmatch
 import hashlib
 import http.client
-import importlib
 import json
 import os
 import re
@@ -40,9 +39,33 @@ _GATE_CACHE: dict[str, Any] = {}
 
 def _ensure_gate(name: str) -> Any:
     mod = _GATE_CACHE.get(name)
-    if mod is None:
-        mod = importlib.import_module(name)
-        _GATE_CACHE[name] = mod
+    if mod is not None:
+        return mod
+    if name == "gate_common":
+        import gate_common as mod
+    elif name == "sec_gate":
+        import sec_gate as mod
+    elif name == "ui_gate":
+        import ui_gate as mod
+    elif name == "be_gate":
+        import be_gate as mod
+    elif name == "db_gate":
+        import db_gate as mod
+    elif name == "test_gate":
+        import test_gate as mod
+    elif name == "ai_gate":
+        import ai_gate as mod
+    elif name == "rel_gate":
+        import rel_gate as mod
+    elif name == "contract_gate":
+        import contract_gate as mod
+    elif name == "doc_gate":
+        import doc_gate as mod
+    elif name == "handoff_gate":
+        import handoff_gate as mod
+    else:
+        raise ValueError(f"Unknown gate: {name}")
+    _GATE_CACHE[name] = mod
     return mod
 
 
