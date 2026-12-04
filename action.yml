@@ -35,6 +35,10 @@ inputs:
     description: "Severity blocking level (all or critical; empty uses .dev-skills.json)"
     required: false
     default: ""
+  allow-skipped-engines:
+    description: "Allow PARTIAL_PASS when optional Tier 1 engines are missing (true or false)"
+    required: false
+    default: "false"
 
 outputs:
   sarif-file:
@@ -60,6 +64,7 @@ runs:
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_ALLOW_SKIPPED_ENGINES: ${{ inputs.allow-skipped-engines }}
       run: |
         PY_BIN="python3"
         if ! command -v "$PY_BIN" >/dev/null 2>&1; then
@@ -68,6 +73,9 @@ runs:
         ARGS=("$ACTION_PATH/scripts/deliver_gate.py" "check" "$INPUT_TARGET" "--profile" "$INPUT_PROFILE" "--tier" "$INPUT_TIER" "--sarif-out" "$INPUT_SARIF_FILE")
         if [ -n "$INPUT_FAIL_ON" ]; then
           ARGS+=("--fail-on" "$INPUT_FAIL_ON")
+        fi
+        if [ "$INPUT_ALLOW_SKIPPED_ENGINES" = "true" ]; then
+          ARGS+=("--allow-skipped-engines")
         fi
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           ARGS+=("--summary-out" "$GITHUB_STEP_SUMMARY")

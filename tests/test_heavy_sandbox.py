@@ -56,6 +56,17 @@ class TestHeavySandbox(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
+            (mig / "002_sqlite_only.sql").write_text(
+                'CREATE TABLE "STRICT" (id INT);\n'
+                'INSERT INTO "STRICT" VALUES (\'AUTOINCREMENT\');\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
+            (mig / "002_sqlite_only.sql").write_text(
+                "SELECT datetime('now');\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "FAIL")
 
 
     def test_readyz_rejects_builtin_spoof_and_allows_liveness(self) -> None:

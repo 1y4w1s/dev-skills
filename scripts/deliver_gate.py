@@ -176,6 +176,44 @@ def _norm_rel_file(file_str: str, root: Path) -> str:
     return norm
 
 
+def _unquote_git_path(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s.startswith('"') and s.endswith('"'):
+        s = s[1:-1]
+        esc_map = {
+            "a": "\a",
+            "b": "\b",
+            "f": "\f",
+            "n": "\n",
+            "r": "\r",
+            "t": "\t",
+            "v": "\v",
+            "\\": "\\",
+            '"': '"',
+        }
+        buf = bytearray()
+        i = 0
+        while i < len(s):
+            ch = s[i]
+            if ch == "\\" and i + 1 < len(s):
+                nxt = s[i + 1]
+                if "0" <= nxt <= "7":
+                    oct_end = i + 2
+                    while oct_end < min(i + 4, len(s)) and "0" <= s[oct_end] <= "7":
+                        oct_end += 1
+                    buf.append(int(s[i + 1 : oct_end], 8))
+                    i = oct_end
+                    continue
+                if nxt in esc_map:
+                    buf.extend(esc_map[nxt].encode("utf-8"))
+                    i += 2
+                    continue
+            buf.extend(ch.encode("utf-8"))
+            i += 1
+        return buf.decode("utf-8", errors="replace")
+    return s
+
+
 def _collect_git_diff_hunks(
     root: Path,
     diff_base: str,
@@ -200,7 +238,10 @@ def _collect_git_diff_hunks(
         diff_arg = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_spec
 
     proc = subprocess.run(
-        ["git", "-C", str(root), "diff", "--unified=0", "--no-color", diff_arg],
+        [
+            "git", "-C", str(root), "-c", "core.quotePath=false",
+            "diff", "--unified=0", "--no-color", diff_arg,
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -234,7 +275,7 @@ def _collect_git_diff_hunks(
         )
 
     pfx_proc = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--show-prefix"],
+        ["git", "-C", str(root), "-c", "core.quotePath=false", "rev-parse", "--show-prefix"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -260,9 +301,7 @@ def _collect_git_diff_hunks(
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
     for raw in proc.stdout.splitlines():
         if raw.startswith("+++ "):
-            path_part = raw[4:].strip()
-            if path_part.startswith('"') and path_part.endswith('"'):
-                path_part = path_part[1:-1]
+            path_part = _unquote_git_path(raw[4:])
             if path_part == "/dev/null":
                 cur_file = None
             elif path_part.startswith("b/"):
@@ -384,7 +423,7 @@ def _collect_git_diff_hunks(
         ".ruff_cache",
     }
     st = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain"],
+        ["git", "-C", str(root), "-c", "core.quotePath=false", "status", "--porcelain"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -395,7 +434,7 @@ def _collect_git_diff_hunks(
         for line in st.stdout.splitlines():
             if not line.startswith("?? "):
                 continue
-            rel = line[3:].strip().strip('"')
+            rel = _unquote_git_path(line[3:])
             norm_rel = _strip_prefix(rel)
             if not norm_rel:
                 continue
@@ -488,6 +527,29 @@ def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
                 ],
             }
         )
+    skipped_engines = [str(e) for e in rep.get("skipped_engines", []) if e]
+    invocations: list[dict[str, Any]] = [
+        {
+            "executionSuccessful": bool(rep.get("passed")),
+            "properties": {
+                "status": rep.get("status", "UNKNOWN"),
+                "skippedEngines": skipped_engines,
+            },
+        }
+    ]
+    if skipped_engines:
+        invocations[0]["toolConfigurationNotifications"] = [
+            {
+                "descriptor": {"id": "L3B_ENGINE_SKIPPED"},
+                "level": "warning",
+                "message": {
+                    "text": (
+                        "PARTIAL_PASS: skipped missing runtime engine(s): "
+                        + ", ".join(skipped_engines)
+                    )
+                },
+            }
+        ]
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         "version": "2.1.0",
@@ -500,6 +562,7 @@ def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
                         "rules": [rules_map[k] for k in sorted(rules_map)],
                     }
                 },
+                "invocations": invocations,
                 "results": results,
             }
         ],
@@ -1202,16 +1265,15 @@ def run_deliver_gate(
         )
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
-        elif l3b_rep.get("status") == "PARTIAL_PASS":
-            l3b_partial = sorted(
-                {
-                    str(r.get("engine", ""))
-                    for r in l3b_rep.get("results", [])
-                    if isinstance(r, dict)
-                    and r.get("status") == "SKIPPED_MISSING_RUNTIME"
-                    and r.get("engine")
-                }
-            )
+        l3b_partial = sorted(
+            {
+                str(r.get("engine", ""))
+                for r in l3b_rep.get("results", [])
+                if isinstance(r, dict)
+                and r.get("status") == "SKIPPED_MISSING_RUNTIME"
+                and r.get("engine")
+            }
+        )
     if tier == "heavy":
         import heavy_sandbox
         checked.append("heavy_sandbox")
@@ -1382,6 +1444,9 @@ def _to_markdown_summary(rep: dict[str, Any]) -> str:
         "",
         f"- **Checked**: {checked} | **Findings**: {len(findings)}",
     ]
+    skipped_engines = [str(e) for e in rep.get("skipped_engines", []) if e]
+    if skipped_engines:
+        lines.append(f"- **Skipped Engines**: {', '.join(skipped_engines)}")
     failures = rep.get("failures", [])
     if failures:
         fail_txt = "; ".join(str(x) for x in failures[:6])

@@ -1341,11 +1341,24 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue(rep_unk['passed'], rep_unk)
             self.assertEqual(rep_unk['unknowns'], [])
 
+    def test_diff_mode_dotdir_and_non_ascii_paths(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
             (root / '.config').mkdir()
             (root / '.config' / 'bad.py').write_text("x = 1\n", encoding='utf-8')
+            (root / '中文').mkdir()
+            (root / '中文' / 'mod.py').write_text("x = 1\n", encoding='utf-8')
             subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'dotdir'], cwd=root, check=True, capture_output=True
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
             )
             (root / '.config' / 'bad.py').write_text(
                 "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
@@ -1354,12 +1367,47 @@ class TestDeliverGate(unittest.TestCase):
             self.assertFalse(rep_dot['passed'], rep_dot)
             self.assertIn('bad.py', {f['file'] for f in rep_dot['findings']})
 
+            (root / '中文' / 'mod.py').write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            )
+            (root / '中文_new.py').write_text(
+                "def bad2(x: str):\n    return eval(x)\n", encoding='utf-8'
+            )
+            rep_uni = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
+            self.assertFalse(rep_uni['passed'], rep_uni)
+            uni_files = {f['file'] for f in rep_uni['findings']}
+            self.assertIn('中文/mod.py', uni_files)
+            self.assertIn('中文_new.py', uni_files)
+
+            self.assertEqual(
+                deliver_gate._unquote_git_path(r'"b/\344\270\255\346\226\207.py"'),
+                'b/中文.py',
+            )
+
+    def test_diff_mode_early_returns_include_unknowns(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'locked.py').write_text("x = 1\n", encoding='utf-8')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'locked.py').write_text("x = 2\n", encoding='utf-8')
+
             rep_bad_base = deliver_gate.run_deliver_gate(root, diff_base='nonexistent_ref_xyz')
             self.assertFalse(rep_bad_base['passed'])
             self.assertIn('unknowns', rep_bad_base)
 
             rep_excl = deliver_gate.run_deliver_gate(
-                root / '.config', exclude_paths=['bad.py'], diff_base='HEAD'
+                root, exclude_paths=['locked.py'], diff_base='HEAD'
             )
             self.assertTrue(rep_excl['passed'])
             self.assertEqual(rep_excl['unknowns'], [])
@@ -1380,6 +1428,13 @@ class TestDeliverGate(unittest.TestCase):
                 )
                 self.assertEqual(rep['status'], 'PARTIAL_PASS')
                 self.assertEqual(rep['skipped_engines'], ['actionlint'])
+                sarif = deliver_gate._to_sarif(rep)
+                inv = sarif['runs'][0]['invocations'][0]
+                self.assertEqual(inv['properties']['status'], 'PARTIAL_PASS')
+                self.assertEqual(inv['properties']['skippedEngines'], ['actionlint'])
+                note_txt = inv['toolConfigurationNotifications'][0]['message']['text']
+                self.assertIn('actionlint', note_txt)
+                self.assertIn('Skipped Engines', deliver_gate._to_markdown_summary(rep))
                 with redirect_stdout(buf := io.StringIO()):
                     rc = deliver_gate.main([
                         'check', str(base), '--tier', 'full', '--allow-skipped-engines'
@@ -1387,6 +1442,17 @@ class TestDeliverGate(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIn('[PARTIAL_PASS]', buf.getvalue())
                 self.assertIn('l3b_runner: PARTIAL_PASS (skipped: actionlint)', buf.getvalue())
+
+            fake_l3b_fail = {
+                'status': 'SKIPPED_MISSING_RUNTIME',
+                'passed': False,
+                'results': [{'engine': 'semgrep', 'status': 'SKIPPED_MISSING_RUNTIME'}],
+            }
+            with patch('l3b_runner.run_l3b', return_value=fake_l3b_fail):
+                rep_crit = deliver_gate.run_deliver_gate(base, tier='full', fail_on='critical')
+                self.assertTrue(rep_crit['passed'])
+                self.assertEqual(rep_crit['status'], 'PARTIAL_PASS')
+                self.assertEqual(rep_crit['skipped_engines'], ['semgrep'])
 
 if __name__ == "__main__":
     unittest.main()

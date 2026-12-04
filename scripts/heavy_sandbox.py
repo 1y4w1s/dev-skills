@@ -288,6 +288,8 @@ def run_pg_migration_replay(
     depth = 0
     in_sq = False
     in_dq = False
+    quote_start = -1
+    quoted_spans: list[tuple[int, int]] = []
     while i < n:
         ch = blob[i]
         nxt = blob[i + 1] if i + 1 < n else ""
@@ -299,6 +301,7 @@ def run_pg_migration_replay(
                     i += 2
                     continue
                 in_sq = False
+                quoted_spans.append((quote_start, len(out_chars) - 1))
             i += 1
             continue
         if in_dq:
@@ -309,6 +312,7 @@ def run_pg_migration_replay(
                     i += 2
                     continue
                 in_dq = False
+                quoted_spans.append((quote_start, len(out_chars) - 1))
             i += 1
             continue
         if depth > 0:
@@ -337,12 +341,21 @@ def run_pg_migration_replay(
             continue
         if ch == "'":
             in_sq = True
+            quote_start = len(out_chars)
         elif ch == '"':
             in_dq = True
+            quote_start = len(out_chars)
         out_chars.append(ch)
         i += 1
     sql_no_comments = "".join(out_chars)
-    m_bad = _PG_INVALID_RE.search(sql_no_comments)
+    m_bad = next(
+        (
+            m
+            for m in _PG_INVALID_RE.finditer(sql_no_comments)
+            if not any(s < m.start() < e for s, e in quoted_spans)
+        ),
+        None,
+    )
     if m_bad:
         return {
             "status": "FAIL",

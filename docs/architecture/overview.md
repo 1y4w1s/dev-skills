@@ -97,4 +97,4 @@ source_files:
 - Phase 2: `sec_gate` & `be_gate` consume `repo_index` (`authz_helpers` / `io_helpers`), `deliver_gate check --fix` unifies deterministic auto-fixes.
 - Phase 3: `deliver_gate --tier heavy` runs `scripts/heavy_sandbox.py` (diff AST mutation probe, Postgres/SQLite migration replay, `/readyz` false-instrument check).
 - Phase 4: `ui_runtime_probe` checks interactive accessible names & Tab focus rings; `ablation_bench.py` provides a 32-case cross-language ledger.
-- Hardening: `deliver_gate` preserves dot-dir `--diff-base` prefixes, guarantees `unknowns` in JSON early-returns, and surfaces `PARTIAL_PASS` / `skipped_engines` explicitly; `heavy_sandbox` handles double-quoted SQL identifiers in comment stripping.
+- Hardening: `deliver_gate` preserves dot-dir `--diff-base` prefixes, guarantees `unknowns` in JSON early-returns, unquotes/decodes non-ASCII git paths, and surfaces `PARTIAL_PASS` / `skipped_engines` across JSON, text, markdown summary, SARIF invocations, and `action.yml`; `heavy_sandbox` skips quoted identifiers/string literals in SQL keyword checks.

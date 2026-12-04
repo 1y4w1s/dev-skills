@@ -34,4 +34,4 @@ source_files:
 > 注（2026-12-04）：核心门禁与 Hook（Tier 0/1）继续保持零第三方依赖与无依赖回退；仅在 `[project.optional-dependencies] ast` 提供可选 Tree-sitter 多语言解析加速。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
-- Diff/Sandbox Hardening: `deliver_gate` preserves dot-dir `--diff-base` prefixes and surfaces `PARTIAL_PASS` / `skipped_engines`; `heavy_sandbox` tracks double-quoted SQL identifiers.
+- Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/dot-dir `--diff-base` paths and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF/summary/`action.yml`; `heavy_sandbox` ignores SQL keywords inside quoted identifiers/string literals.
