@@ -4,9 +4,11 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import posixpath
 import re
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from typing import Any
 import gate_common
 
 CACHE_SCHEMA = 5
+CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
     ".pytest_cache", "dist", "build", ".mypy_cache", ".ruff_cache",
@@ -331,6 +334,34 @@ def _cache_file_for(root: Path) -> Path:
     return Path(tempfile.gettempdir()) / f"dev_skills_idx_{key}.json"
 
 
+def prune_stale_cache_files(
+    cache_dir: Path | None = None,
+    *,
+    ttl_seconds: float = CACHE_TTL_SECONDS,
+    exclude: Path | None = None,
+) -> int:
+    target_dir = cache_dir or Path(tempfile.gettempdir())
+    cutoff = time.time() - ttl_seconds
+    removed = 0
+    try:
+        with os.scandir(target_dir) as it:
+            for entry in it:
+                if not (entry.name.startswith("dev_skills_idx_") and entry.name.endswith(".json")):
+                    continue
+                fp = Path(entry.path)
+                if exclude is not None and fp == exclude:
+                    continue
+                try:
+                    if entry.stat().st_mtime < cutoff:
+                        fp.unlink(missing_ok=True)
+                        removed += 1
+                except OSError:
+                    continue
+    except OSError:
+        return removed
+    return removed
+
+
 def _resolve_callee(
     callee: str, mod: str, imports: dict[str, str], mod_syms: dict[str, set[str]]
 ) -> list[str]:
@@ -359,9 +390,12 @@ def build_repo_index(
     cache_data: dict[str, dict[str, Any]] = {}
     if use_cache and cache_fp.is_file():
         try:
-            loaded = json.loads(cache_fp.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                cache_data = loaded
+            if cache_fp.stat().st_mtime < (time.time() - CACHE_TTL_SECONDS):
+                cache_fp.unlink(missing_ok=True)
+            else:
+                loaded = json.loads(cache_fp.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    cache_data = loaded
         except (OSError, json.JSONDecodeError):
             cache_data = {}
     if use_cache and cache_only and cache_fp.is_file() and cache_data:
@@ -508,6 +542,7 @@ def build_repo_index(
         try:
             to_write = {**cache_data, **new_cache} if only_files is not None else new_cache
             cache_fp.write_text(json.dumps(to_write), encoding="utf-8")
+            prune_stale_cache_files(cache_fp.parent, exclude=cache_fp)
         except OSError:
             pass
     return RepoIndex(

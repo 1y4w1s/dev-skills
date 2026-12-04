@@ -109,6 +109,26 @@ class TestRepoIndex(unittest.TestCase):
             idx = repo_index.build_repo_index(base, use_cache=False)
             self.assertNotIn("checks.check_user_exists", idx.authz_helpers_fqn)
 
+    def test_prune_stale_cache_files_removes_only_expired(self) -> None:
+        import os
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            cdir = Path(tmp)
+            old_fp = cdir / "dev_skills_idx_old123.json"
+            new_fp = cdir / "dev_skills_idx_new456.json"
+            other_fp = cdir / "unrelated.json"
+            old_fp.write_text("{}", encoding="utf-8")
+            new_fp.write_text("{}", encoding="utf-8")
+            other_fp.write_text("{}", encoding="utf-8")
+            past = time.time() - 120.0
+            os.utime(old_fp, (past, past))
+            os.utime(other_fp, (past, past))
+            removed = repo_index.prune_stale_cache_files(cdir, ttl_seconds=60.0)
+            self.assertEqual(removed, 1)
+            self.assertFalse(old_fp.exists())
+            self.assertTrue(new_fp.exists())
+            self.assertTrue(other_fp.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

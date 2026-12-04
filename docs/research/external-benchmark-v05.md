@@ -9,6 +9,8 @@ source_files:
 
 # 外部高星开源仓库实测基准（v0.5）
 
+Status: amended 2026-12-04
+
 1. **Start time**: 2026-12-02 20:38 CST
 2. **Initial purpose**: 在 3 个高星开源仓库上实测 `v0.5` 全链路门禁的耗时、真实检出与误报率。
 3. **Strategy**: 浅克隆 Python/TS、Go、Rust 仓库运行门禁，修复暴露出的真实误报并回归验证。
@@ -29,3 +31,7 @@ source_files:
    - **Action**: 已修复上述两处误报并在 `README.md` / `README.en.md` 展示外部实测摘要。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
+
+## Amendments
+
+- 2026-12-04 · § Result：补充内部业务仓库 [`1y4w1s/vemrel`](https://github.com/1y4w1s/vemrel) 实测基线：`backend/app`（601 文件）经规则收紧后 `sec_gate` 降至 3 findings（0 误报）、`be_gate` 83 findings；`desktop`（47 文件）19 findings。

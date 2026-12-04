@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -2278,6 +2279,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
         return 1 if ign["expired"] else 0
     if args.command == "hook":
+        hook_t0 = time.monotonic()
+        raw_budget = os.environ.get("DEV_SKILLS_HOOK_TIMEOUT_SEC", "").strip()
+        custom_budget: float | None = None
+        if raw_budget:
+            try:
+                parsed_budget = float(raw_budget)
+                if parsed_budget > 0:
+                    custom_budget = parsed_budget
+            except ValueError:
+                pass
         try:
             if not sys.stdin.isatty():
                 raw = sys.stdin.read().strip()
@@ -2456,23 +2467,61 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_hook_block(hook_event, f"handoff_gate: {auto_err}")
                 if manifest is None:
                     manifest = auto_manifest
-            rep = run_deliver_gate(
-                target,
-                lang=args.lang,
-                strict_unknown=not args.allow_unknown,
-                require_runtime=args.require_runtime,
-                no_suppress=args.no_suppress,
-                prd=prd,
-                arch=arch,
-                impl=args.impl,
-                manifest=manifest,
-                html_targets=args.html,
-                exclude_paths=args.exclude,
-                profile=args.profile,
-                baseline_path=args.baseline,
-                tier=args.tier,
-                cache_only_index=(hook_event == "PreToolUse"),
+            budget_sec = custom_budget if custom_budget is not None else (
+                10.0 if stop_run_tests else 3.0
             )
+            remaining_sec = max(0.05, budget_sec - (time.monotonic() - hook_t0))
+            gate_box: dict[str, Any] = {}
+
+            def _run_gate_worker() -> None:
+                try:
+                    gate_box["rep"] = run_deliver_gate(
+                        target,
+                        lang=args.lang,
+                        strict_unknown=not args.allow_unknown,
+                        require_runtime=args.require_runtime,
+                        no_suppress=args.no_suppress,
+                        prd=prd,
+                        arch=arch,
+                        impl=args.impl,
+                        manifest=manifest,
+                        html_targets=args.html,
+                        exclude_paths=args.exclude,
+                        profile=args.profile,
+                        baseline_path=args.baseline,
+                        tier=args.tier,
+                        cache_only_index=(hook_event == "PreToolUse"),
+                    )
+                except Exception as worker_exc:  # noqa: BLE001
+                    gate_box["exc"] = worker_exc
+
+            worker = threading.Thread(target=_run_gate_worker, daemon=True)
+            worker.start()
+            worker.join(timeout=remaining_sec)
+            if worker.is_alive():
+                msg = (
+                    f"HOOK_WATCHDOG_TIMEOUT: deliver_gate exceeded {budget_sec:.1f}s "
+                    f"hook budget for {hook_event}"
+                )
+                if os.environ.get("DEV_SKILLS_HOOK_FAIL_CLOSED") == "1":
+                    return _emit_hook_block(hook_event, msg, cursor_mode=cursor_mode)
+                if hook_event in {"PreToolUse", "PostToolUse", "SubagentStop"}:
+                    print(
+                        json.dumps(
+                            {
+                                "hookSpecificOutput": {
+                                    "hookEventName": hook_event,
+                                    "additionalContext": msg,
+                                }
+                            }
+                        )
+                    )
+                else:
+                    print(msg, file=sys.stderr)
+                return 0
+            if "exc" in gate_box:
+                raise gate_box["exc"]
+            rep = gate_box["rep"]
             fail_count = 0
             doom_count = 0
             if hook_event == 'PostToolUse':
@@ -2524,7 +2573,12 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     high_blast = _is_high_blast_path(touched_file, repo_root)
                     sym = _extract_probe_symbol(touched_file, hook_tool_input)
-                    callers = _find_cross_file_callers(touched_file, repo_root, sym) if sym else []
+                    within_budget = (time.monotonic() - hook_t0) < (budget_sec * 0.8)
+                    callers = (
+                        _find_cross_file_callers(touched_file, repo_root, sym)
+                        if (sym and within_budget)
+                        else []
+                    )
                     if high_blast or len(callers) >= 2:
                         caller_note = (
                             f" Callers/tests referencing `{sym}` ({len(callers)}): "

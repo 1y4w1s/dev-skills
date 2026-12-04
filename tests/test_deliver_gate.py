@@ -1256,5 +1256,44 @@ class TestDeliverGate(unittest.TestCase):
             self.assertIn('app/client.js', files_hit)
             self.assertIn('app/pkg/new_bad.py', files_hit)
 
+    def test_hook_watchdog_timeout_respects_budget_and_fail_closed_flag(self) -> None:
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            ev = {
+                "cwd": str(base),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(base / "app.py")},
+            }
+
+            def _slow_gate(*_a: object, **_kw: object) -> dict[str, object]:
+                time.sleep(0.25)
+                return {"passed": True, "failures": []}
+
+            with (
+                patch.object(deliver_gate, "run_deliver_gate", side_effect=_slow_gate),
+                patch.dict("os.environ", {"DEV_SKILLS_HOOK_TIMEOUT_SEC": "0.05"}),
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                redirect_stdout(buf := io.StringIO()),
+            ):
+                rc = deliver_gate.main(["hook"])
+            self.assertEqual(rc, 0)
+            self.assertIn("HOOK_WATCHDOG_TIMEOUT", buf.getvalue())
+
+            with (
+                patch.object(deliver_gate, "run_deliver_gate", side_effect=_slow_gate),
+                patch.dict(
+                    "os.environ",
+                    {"DEV_SKILLS_HOOK_TIMEOUT_SEC": "0.05", "DEV_SKILLS_HOOK_FAIL_CLOSED": "1"},
+                ),
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
+                redirect_stdout(buf_fc := io.StringIO()),
+            ):
+                rc_fc = deliver_gate.main(["hook"])
+            self.assertEqual(rc_fc, 2)
+            self.assertIn("HOOK_WATCHDOG_TIMEOUT", buf_fc.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
