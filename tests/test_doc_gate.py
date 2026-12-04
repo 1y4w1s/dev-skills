@@ -770,5 +770,37 @@ class TestDocGate(unittest.TestCase):
             self.assertEqual(len(sym_hits), 1)
             self.assertIn("ghost_fn()", sym_hits[0].detail)
 
+    def test_tracked_only_chinese_paths_and_missing_outside_links(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            docs = repo / "docs"
+            docs.mkdir()
+            subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "config", "core.quotepath", "true"],
+                cwd=repo, check=True, capture_output=True,
+            )
+            zh_doc = docs / "中文说明.md"
+            zh_doc.write_text(
+                "---\ndoc_type: guide\nstatus: active\nlang: zh-CN\n"
+                + "source_files: []\n---\n# 中文\n\n[Out](../../missing_outside.md)\n",
+                encoding="utf-8",
+            )
+            (docs / "INDEX.md").write_text("# Index\n- [中文](中文说明.md)\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", "docs/INDEX.md", "docs/中文说明.md"],
+                cwd=repo, check=True, capture_output=True,
+            )
+            tracked = doc_gate._git_tracked_files(repo)
+            self.assertIn("docs/中文说明.md", tracked)
+            findings = doc_gate.check_repo(repo, lang="zh-CN", tracked_only=True)
+            self.assertTrue(any(f.rule_id == "BROKEN_LINK" for f in findings), findings)
+            tracked = doc_gate._git_tracked_files(repo)
+            self.assertIn("docs/中文说明.md", tracked)
+            findings = doc_gate.check_repo(repo, lang="zh-CN", tracked_only=True)
+            self.assertTrue(any(f.rule_id == "BROKEN_LINK" for f in findings), findings)
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,8 @@ description: Orchestrate multi-agent documentation updates by splitting work int
 - **Forbidden to edit**: substantive leaf document bodies (owned by `prd`/`arch` for design docs or `docs-worker` for code-grounded docs) and source code.
 
 ## Proportionality Fast-Path & Canonical Ownership
-- **Trivial cosmetic edits** (typo, broken relative link, formatting fix with zero semantic change): Skip multi-agent Writer/Reviewer fan-out; apply directly and run `python scripts/doc_gate.py check . --lang <lang>`.
+- **Opt-In & Scale Gate**: Follow `skills/router/SKILL.md` Operating Guardrails. On repos without `docs/INDEX.md`, or for localized/single-doc edits, do NOT force `docs/INDEX.md` creation, `docs/failures.md` ledgers, `doc_gate.py` blocking, or `Writer != Reviewer` splits.
+- **Trivial cosmetic edits** (typo, broken relative link, formatting fix with zero semantic change): Skip multi-agent Writer/Reviewer fan-out; apply directly and run `python scripts/doc_gate.py check . --lang <lang>` (when `docs/INDEX.md` exists).
 - **Single-author rule**: PRDs (`docs/plans/<slug>-prd.md`, `doc_type: plan`), ADRs (`docs/decisions/adr-<nnn>-<slug>.md`, `doc_type: decision`), and target system designs (`docs/architecture/<slug>.md`, `doc_type: architecture`) are authored by `prd` / `arch` — never delegate ungrounded business/architecture invention to `docs-worker`.
 
 ## Substantive Update Workflow

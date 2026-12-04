@@ -11,6 +11,7 @@ description: Isolated writer subagent that creates or updates a single assigned 
 - **No ungrounded design invention**: Never invent business rules, RBAC policies, NFRs, or ADRs from `source_files: []` — those must come from `prd` or `arch` domain outputs.
 
 ## Rules
+0. **Project Precedence & Opt-In Gate**: Follow `skills/router/SKILL.md` Operating Guardrails (`User explicit decision + Project rules > Skill templates`). Match the target repo's existing doc conventions first; rules 1, 3, 4, and 6 below (`anti-patterns`/`failures.md`, table-first rewrites, YAML frontmatter, `## Open Questions` schema) are required only when the repo opts into `docs/INDEX.md` / `doc_gate` — never force them on repos without `docs/INDEX.md` or on localized draft edits.
 1. Read `docs/anti-patterns/catalog.md`, `docs/failures.md`, and `docs/engineering/failure-patterns.md` (if present) before drafting.
 2. **Evidence Mode by `status` (Full 6-Status Lifecycle)**:
    - `draft | proposed` (`plan`, `decision`, `architecture`): Structure or update only from `prd`/`arch` or owner-confirmed inputs; explicitly label target design as proposed/target (`source_files: []` allowed for greenfield).

@@ -345,7 +345,7 @@ def _is_negated_placeholder_mention(text: str, match: re.Match[str]) -> bool:
 
 def _git_tracked_files(repo_root: Path) -> set[str]:
     proc = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "-c", "core.quotepath=false", "ls-files"],
         cwd=repo_root,
         text=True,
         encoding="utf-8",
@@ -361,7 +361,7 @@ def _git_ignored_paths(repo_root: Path, candidates: set[str]) -> set[str]:
     if not candidates:
         return set()
     proc = subprocess.run(
-        ["git", "check-ignore", "--no-index", "-z", "--stdin"],
+        ["git", "-c", "core.quotepath=false", "check-ignore", "--no-index", "-z", "--stdin"],
         cwd=repo_root,
         input="\0".join(sorted(candidates)),
         text=True,
@@ -430,7 +430,7 @@ def _is_link_valid(
         target_rel = normalize_rel_path(resolved.relative_to(repo_root).as_posix())
     except ValueError:
         # Link points outside repository root.
-        return True if tracked_only else resolved.exists()
+        return resolved.exists()
     if any(
         target_rel == pref or target_rel.startswith(pref + "/") for pref in ignore_link_prefixes
     ):

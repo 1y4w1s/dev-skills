@@ -8,7 +8,7 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 ## Ownership & Precedence
 - **Owns**: Tech-stack ADRs, NFR/SLO & capacity baselines, C4 container/component boundaries, table/store-level single-writer data ownership, remote/async boundary inventory (`BND-xx`), schema migration & API/event versioning, authz enforcement & audit, observability, env parity, and DR/release rollback.
 - **Does NOT own**: Product goals, Non-Goals, or business RBAC policy (reference `PRD-xx` / `CAP-xx` from `prd`).
-- **Precedence**: Follows `skills/router/SKILL.md` §5; log genuine `prd`/`arch` conflicts as `OQ-xx` for Owner sign-off.
+- **Precedence & Scale Gate**: Follows `skills/router/SKILL.md` §5 and Operating Guardrails (`User explicit decision + Project rules > Skill templates`); log genuine `prd`/`arch` conflicts as `OQ-xx` for Owner sign-off. Skip heavy ADR/C4 ceremonies for localized changes or already-decided specs, and never invent QPS/multi-tenant infra for local/single-user projects.
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Never invent technical constraints**: Do not fabricate QPS/throughput, P95 latency, data volume, RTO/RPO, existing company stack/ERP lock-in, cloud topology, or compliance mandates.
@@ -24,4 +24,4 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 
 ## Persistence & Verification
 - `arch` is the sole content author for ADRs (`docs/decisions/adr-<nnn>-<slug>.md`, `doc_type: decision`, `status: proposed | accepted`) and system designs (`docs/architecture/<slug>.md`, `doc_type: architecture`, `status: draft | active`).
-- Pre-register new docs in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile adr --lang <lang>` (for ADRs) and `python scripts/handoff_gate.py check --prd <prd> --arch <arch>` (when handing off from PRD), and pass independent `docs-reviewer` using `L3C-ARCH-01..05` (`Writer != Reviewer`).
+- When `docs/INDEX.md` exists (opt-in) or formal ADR governance is requested: pre-register new docs in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile adr --lang <lang>` (for ADRs) and `python scripts/handoff_gate.py check --prd <prd> --arch <arch>` (when handing off from PRD), and pass independent `docs-reviewer` using `L3C-ARCH-01..05` (`Writer != Reviewer`). Otherwise write the scoped doc directly without forcing `docs/INDEX.md` or reviewer splits.

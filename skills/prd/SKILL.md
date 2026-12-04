@@ -8,7 +8,8 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 ## Ownership & Precedence
 - **Owns**: Problem statement, release cut, explicit Non-Goals, actor/multi-tenant RBAC policy matrix, Product Module Capability Map (`CAP-xx`, business owner only), Observable Expected Behavior Matrix (`PRD-xx`), Business Invariants / State / Permission / Money Matrix (`INV-xx`), cross-role sign-off, and traceable acceptance criteria.
 - **Does NOT own**: Tech stack ADRs, C4 component topology, database schema or table-level single-writer ownership, or transport retry/circuit-breaker mechanics (hand off to `arch`).
-- **Precedence & Conflicts**: Follows `skills/router/SKILL.md` §5; genuine `prd`/`arch` conflicts log an `OQ-xx` and escalate to the human Owner.
+- **Precedence & Conflicts**: Follows `skills/router/SKILL.md` §5 and Operating Guardrails (`User explicit decision + Project rules > Skill templates`); genuine `prd`/`arch` conflicts log an `OQ-xx` and escalate to the human Owner.
+- **Scale & Opt-In Gate**: Skip `prd` discovery/templates for Q&A, localized edits, or already-decided specs; never invent multi-tenant RBAC, capacity, or owners for single-user/local projects. Pre-registering `docs/INDEX.md`, running `doc_gate.py --profile prd`, and dispatching `docs-reviewer` apply only when the repo opts into `docs/INDEX.md` or requests a formal multi-role PRD.
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Never invent unconfirmed facts**: Do not fabricate business rules, tenant/auth policies, user/data scale, existing company stack/ERP constraints, SLA/compliance targets, or external integrations.
@@ -24,4 +25,4 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 
 ## Persistence & Verification
 - `prd` is the sole content author for `docs/plans/<slug>-prd.md` (`doc_type: plan`, `status: draft | proposed | active`, `lang`, `source_files: []` for greenfield or baseline paths for brownfield).
-- Pre-register the doc in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile prd --lang <lang>`, and pass independent `docs-reviewer` using `L3C-PRD-01..05` (`Writer != Reviewer`).
+- When `docs/INDEX.md` exists (opt-in) or formal PRD governance is requested: pre-register the doc in `docs/INDEX.md` (via `docs-orchestrator`), run `python scripts/doc_gate.py check . --profile prd --lang <lang>`, and pass independent `docs-reviewer` using `L3C-PRD-01..05` (`Writer != Reviewer`). Otherwise write the scoped spec directly without forcing `docs/INDEX.md` or reviewer splits.
