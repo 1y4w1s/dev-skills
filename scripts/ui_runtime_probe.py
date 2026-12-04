@@ -429,6 +429,20 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
         count = min(btns.count(), 8)
     except Exception as exc:  # noqa: BLE001
         return [{"kind": "interaction_query_error", "detail": str(exc)[:100]}]
+    if count > 0:
+        try:
+            page.keyboard.press("Tab")
+            kb = page.evaluate(
+                "() => { const a = document.activeElement; if (!a) return {}; "
+                "const cs = getComputedStyle(a); return { tag: a.tagName, "
+                "ring: cs.outlineStyle !== 'none' || cs.boxShadow !== 'none' }; }"
+            )
+            if isinstance(kb, dict) and kb.get("tag") == "BODY":
+                issues.append({"kind": "keyboard_tab_stuck"})
+            elif isinstance(kb, dict) and kb.get("tag") and not kb.get("ring", True):
+                issues.append({"kind": "missing_focus_ring", "tag": kb["tag"]})
+        except Exception as exc:
+            issues.append({"kind": "interaction_tab_error", "detail": str(exc)[:100]})
     clicked = 0
     for idx in range(count):
         if clicked >= 3:
@@ -479,24 +493,6 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                     page.keyboard.press("Escape")
         except Exception as exc:  # noqa: BLE001
             issues.append({"kind": "interaction_click_error", "detail": str(exc)[:100]})
-    if count > 0:
-        try:
-            page.evaluate(
-                "() => { const a = document.activeElement; "
-                "if (a && a !== document.body && typeof a.blur === 'function') a.blur(); }"
-            )
-            page.keyboard.press("Tab")
-            kb = page.evaluate(
-                "() => { const a = document.activeElement; if (!a) return {}; "
-                "const cs = getComputedStyle(a); return { tag: a.tagName, "
-                "ring: cs.outlineStyle !== 'none' || cs.boxShadow !== 'none' }; }"
-            )
-            if isinstance(kb, dict) and kb.get("tag") == "BODY":
-                issues.append({"kind": "keyboard_tab_stuck"})
-            elif isinstance(kb, dict) and kb.get("tag") and not kb.get("ring", True):
-                issues.append({"kind": "missing_focus_ring", "tag": kb["tag"]})
-        except Exception as exc:
-            issues.append({"kind": "interaction_tab_error", "detail": str(exc)[:100]})
     return issues
 
 
@@ -691,7 +687,15 @@ def run_self_test(
         if ok:
             print("[PASS] ui_runtime_probe self-test OK")
         else:
-            print(f"[FAIL] self-test failed (good={r_good['status']}, bad={r_bad['status']})")
+            bad_vps = [
+                {k: v for k, v in vp.items() if v and k != "nowrap_audit"}
+                for vp in r_good.get("viewports", [])
+                if not vp.get("passed")
+            ]
+            print(
+                f"[FAIL] self-test failed (good={r_good['status']}, "
+                f"bad={r_bad['status']}, fails={bad_vps})"
+            )
         return 0 if ok else 1
 
 

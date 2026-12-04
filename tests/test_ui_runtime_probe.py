@@ -305,7 +305,7 @@ class TestUiRuntimeProbe(unittest.TestCase):
         issues = ui_runtime_probe._run_safe_interaction_probe(page)
         kinds = {i["kind"] for i in issues}
         self.assertEqual(kinds, {"interaction_overflow", "modal_focus_not_trapped"})
-        self.assertEqual(page.keyboard.keys, ["Escape", "Tab"])
+        self.assertEqual(page.keyboard.keys, ["Tab", "Escape"])
 
 
 if __name__ == "__main__":
