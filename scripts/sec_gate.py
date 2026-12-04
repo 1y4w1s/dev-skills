@@ -69,7 +69,7 @@ SECRET_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 SIG_NAME_RE = re.compile(
-    r"(?:^|_)(?:SIG|SIGNATURE|HMAC|DIGEST|MAC|WEBHOOK_SIG)(?:$|_)",
+    r"(?:^|_)(?:SIG|SIGNATURE|HMAC|MAC|WEBHOOK_SIG)(?:$|_)",
     re.IGNORECASE,
 )
 PATH_NAME_RE = re.compile(
@@ -1262,7 +1262,19 @@ def _scan_python(
                     ):
                         add("SEC_APP_INJECTION_SQL_OR_CMD", node.lineno, f"{fname}(shell=True)")
 
-                if fname.endswith((".extractall", ".extract")):
+                is_sql_extract = fname.endswith(".extract") and (
+                    fname.startswith(("sqlalchemy.", "sa.", "func."))
+                    or (
+                        bool(node.args)
+                        and _is_const_str(node.args[0])
+                        and node.args[0].value.strip().lower()
+                        in {
+                            "epoch", "year", "month", "day", "hour", "minute",
+                            "second", "dow", "doy", "week", "quarter",
+                        }
+                    )
+                )
+                if fname.endswith((".extractall", ".extract")) and not is_sql_extract:
                     if "filter" in kwargs:
                         flt = kwargs["filter"]
                         if not (_is_const_str(flt) and flt.value == "data"):
@@ -1679,6 +1691,54 @@ def _scan_js_ts(
                 fetch_aliases.add(lhs)
             if re.match(r"^axios\.create\s*\(", rhs):
                 axios_instances.add(lhs)
+            if _ALLOWLIST_NAME_RE.search(lhs) and re.search(
+                r"\[\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]|=\s*[\x27\x22]\s*(?:\*|all|\*\.\*)\s*[\x27\x22]",
+                raw_line,
+                re.I,
+            ):
+                add(
+                    "SEC_AGENT_WEAK_ALLOWLIST",
+                    idx,
+                    f"Wildcard allowlist {lhs!r} permits unrestricted access",
+                )
+        blk_re = r"!\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(?:includes|has)\s*\("
+        for m_blk in re.finditer(blk_re, line):
+            cname = m_blk.group(1).rsplit(".", 1)[-1]
+            toks = re.findall(r"[A-Za-z_$][\w$]*", line)
+            if _BLOCKLIST_NAME_RE.search(cname) and not any(
+                _ALLOWLIST_NAME_RE.search(tok) for tok in toks
+            ):
+                add(
+                    "SEC_AGENT_WEAK_ALLOWLIST",
+                    idx,
+                    f"Blocklist-only authorization !{cname}; use explicit allowlist",
+                )
+        bnd_re = (
+            r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
+            r"\.(endsWith|startsWith)\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]"
+        )
+        for m_bnd in re.finditer(bnd_re, raw_line):
+            recv, method, val = m_bnd.group(1), m_bnd.group(2), m_bnd.group(3)
+            if (
+                method == "endsWith"
+                and _HOST_BOUNDARY_RE.search(recv)
+                and "." in val
+                and not val.startswith(".")
+            ):
+                add(
+                    "SEC_AGENT_WEAK_ALLOWLIST",
+                    idx,
+                    f"Unanchored host suffix {recv}.endsWith({val!r}) misses dot",
+                )
+            elif method == "startsWith" and _PATH_BOUNDARY_RE.search(recv):
+                has_sep = val.endswith(("/", "\\"))
+                has_slash = "/" in val or "\\" in val
+                if len(val) > 1 and val not in {"./", "../"} and not has_sep and has_slash:
+                    add(
+                        "SEC_AGENT_WEAK_ALLOWLIST",
+                        idx,
+                        f"Unanchored path prefix {recv}.startsWith({val!r})",
+                    )
         if re.search(r"\bnew\s+Function\s*\(", line):
             add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
         if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(

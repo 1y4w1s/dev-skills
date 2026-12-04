@@ -1129,5 +1129,59 @@ class TestSecGate(unittest.TestCase):
             hits = [f for f in rep_unsafe.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
             self.assertEqual(len(hits), 4)
 
+    def test_js_ts_agent_weak_allowlist_rules(self) -> None:
+        safe_ts = (
+            "const ALLOWED_TOOLS = ['read_file', 'grep'];\n"
+            "const DENY_LIST = ['rm'];\n"
+            "function check(tool: string, host: string, path: string): boolean {\n"
+            "  if (ALLOWED_TOOLS.includes(tool) && !DENY_LIST.includes(tool)) {\n"
+            "    return host.endsWith('.example.com') && path.startsWith('/workspace/');\n"
+            "  }\n"
+            "  return false;\n"
+            "}\n"
+        )
+        unsafe_ts = (
+            "const ALLOWED_TOOLS = ['*'];\n"
+            "const DENY_LIST = ['rm'];\n"
+            "function check(cmd: string, host: string, path: string): boolean {\n"
+            "  if (!DENY_LIST.includes(cmd)) {\n"
+            "    return host.endsWith('example.com') && path.startsWith('/workspace');\n"
+            "  }\n"
+            "  return false;\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            safe_fp = Path(tmp) / "safe.ts"
+            safe_fp.write_text(safe_ts, encoding="utf-8")
+            rep_safe = sec_gate.check_path_report(safe_fp, lang="en")
+            hits_safe = [f for f in rep_safe.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
+            self.assertEqual(hits_safe, [])
+            unsafe_fp = Path(tmp) / "unsafe.ts"
+            unsafe_fp.write_text(unsafe_ts, encoding="utf-8")
+            rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
+            hits = [f for f in rep_unsafe.findings if f.rule_id == "SEC_AGENT_WEAK_ALLOWLIST"]
+            self.assertEqual(len(hits), 4)
+
+    def test_content_digest_and_sqlalchemy_extract_allowed(self) -> None:
+        safe_code = (
+            "import sqlalchemy\n"
+            "def check(a_digest: str, b_digest: str, col) -> bool:\n"
+            "    _ = sqlalchemy.extract('epoch', col)\n"
+            "    return a_digest == b_digest\n"
+        )
+        unsafe_code = (
+            "def check(hmac_digest: str, expected_sig: str) -> bool:\n"
+            "    return hmac_digest == expected_sig\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            safe_fp = Path(tmp) / "safe_fp.py"
+            safe_fp.write_text(safe_code, encoding="utf-8")
+            rep_safe = sec_gate.check_path_report(safe_fp, lang="en")
+            self.assertEqual(rep_safe.findings, [])
+            unsafe_fp = Path(tmp) / "unsafe_fp.py"
+            unsafe_fp.write_text(unsafe_code, encoding="utf-8")
+            rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
+            self.assertEqual(len(rep_unsafe.findings), 1)
+
 if __name__ == "__main__":
     unittest.main()
