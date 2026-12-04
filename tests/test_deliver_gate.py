@@ -474,7 +474,17 @@ class TestDeliverGate(unittest.TestCase):
                     self.assertEqual(deliver_gate.main(["hook"]), 0)
                 self.assertIn("DEV-SKILLS INVARIANTS", buf1.getvalue())
 
-                # UserPromptSubmit with source=compact re-injects invariants
+                # UserPromptSubmit latches constraints automatically and compact re-injects
+                up_ev = {
+                    "cwd": str(base),
+                    "session_id": "s1",
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": "不要修改 pricing_engine.py；必须使用纯 GPU 32K。",
+                }
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(up_ev))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+
+                # UserPromptSubmit with source=compact re-injects invariants and constraints
                 cp_ev = {
                     "cwd": str(base),
                     "session_id": "s1",
@@ -488,6 +498,25 @@ class TestDeliverGate(unittest.TestCase):
                 ):
                     self.assertEqual(deliver_gate.main(["hook"]), 0)
                 self.assertIn("DEV-SKILLS INVARIANTS", buf2.getvalue())
+                self.assertIn("USER CONSTRAINTS (AUTO-LATCHED)", buf2.getvalue())
+                self.assertIn("不要修改 pricing_engine.py", buf2.getvalue())
+                self.assertIn("必须使用纯 GPU 32K", buf2.getvalue())
+
+                # Scenario hint triggers on UserPromptSubmit even after invariants injected
+                sc_ev = {
+                    "cwd": str(base),
+                    "session_id": "s1",
+                    "hook_event_name": "UserPromptSubmit",
+                    "prompt": "这个报错怎么修？顺便精简一下冗余代码",
+                }
+                buf_sc = io.StringIO()
+                with (
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(sc_ev))),
+                    redirect_stdout(buf_sc),
+                ):
+                    self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertIn("SCENARIO_HINT [debugging]", buf_sc.getvalue())
+                self.assertIn("SCENARIO_HINT [subtraction]", buf_sc.getvalue())
 
                 # Concurrent writer warning across two session_ids on same file
                 pre1 = {

@@ -1115,6 +1115,10 @@ def find_affected_docs(
             print(f"[WARN] skipped unreadable doc {md_path}: {err}", file=sys.stderr)
             continue
         meta, _ = parse_frontmatter(text)
+        rel_posix = md_path.relative_to(repo_root).as_posix()
+        status_val = str(meta.get("status", "")).strip().lower()
+        if "/done/" in rel_posix or status_val in {"archived", "done", "superseded"}:
+            continue
         src_files = meta.get("source_files")
         if not src_files:
             continue

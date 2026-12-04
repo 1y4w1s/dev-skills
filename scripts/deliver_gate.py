@@ -1735,6 +1735,58 @@ _COMPACT_INVARIANTS = (
     "3) Never bypass hooks, leak secrets, or run destructive DDL; "
     "4) Verify runtime and tests on real changed targets."
 )
+_CONSTRAINT_CUE_RE = re.compile(
+    r"(?:不要|不能|不可|禁止|别|必须|务必|只能|只改|只看|记住|保留|确保|先.{0,8}再"
+    r"|don't|do not|must|never|always|only|avoid|keep|ensure|without)",
+    re.IGNORECASE,
+)
+
+
+def _extract_user_constraints(prompt_text: str) -> list[str]:
+    extracted: list[str] = []
+    for raw_line in re.split(r"[\r\n]+|[。；;]+", prompt_text):
+        clause = re.sub(r"\s+", " ", raw_line).strip()
+        if len(clause) < 4:
+            continue
+        if _CONSTRAINT_CUE_RE.search(clause):
+            extracted.append(clause[:180])
+    return extracted
+
+
+_SCENARIO_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "debugging",
+        re.compile(
+            r"(?:报错|失败|卡住|异常|traceback|error|bug|crash|debug|fix)",
+            re.IGNORECASE,
+        ),
+        "SCENARIO_HINT [debugging]: Trace root cause & read primary error/code before patching.",
+    ),
+    (
+        "decision",
+        re.compile(
+            r"(?:选型|权衡|对比|该不该|方案|tradeoff|which option|should we|compare)",
+            re.IGNORECASE,
+        ),
+        "SCENARIO_HINT [decision]: Compare concrete tradeoffs and reversible steps before acting.",
+    ),
+    (
+        "subtraction",
+        re.compile(
+            r"(?:精简|冗余|清理|死代码|dead code|bloat|simplify|cleanup|subtract)",
+            re.IGNORECASE,
+        ),
+        "SCENARIO_HINT [subtraction]: Check consumers/failures read-only before deleting code.",
+    ),
+)
+
+
+def _detect_scenario_hints(prompt_text: str) -> list[str]:
+    hints: list[str] = []
+    for _name, pattern, msg in _SCENARIO_RULES:
+        if pattern.search(prompt_text):
+            hints.append(msg)
+    return hints
 
 
 def _hook_state_file(session_key: str) -> tuple[Path, Path]:
@@ -1771,11 +1823,42 @@ def _handle_lifecycle_context_hook(
     source = str(payload.get("source", "")).lower()
     state_root, state_file = _hook_state_file(session_key)
     data = _load_json_dict(state_file)
+    latched: list[str] = [
+        str(x) for x in (data.get("__user_constraints__") or []) if isinstance(x, str) and x.strip()
+    ]
+    if hook_event == "UserPromptSubmit":
+        prompt_raw = (
+            payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or ""
+        )
+        if isinstance(prompt_raw, str) and prompt_raw.strip():
+            new_items = _extract_user_constraints(prompt_raw)
+            if not new_items and not latched and len(prompt_raw.strip()) >= 8:
+                new_items = ["GOAL: " + re.sub(r"\s+", " ", prompt_raw.strip())[:180]]
+            changed = False
+            for item in new_items:
+                if item not in latched:
+                    latched.append(item)
+                    changed = True
+            if len(latched) > 10:
+                latched = latched[-10:]
+                changed = True
+            if changed:
+                data["__user_constraints__"] = latched
+                _save_json_dict(state_root, state_file, data)
     already = bool(data.get("__invariants_injected__"))
+    scenario_hints: list[str] = []
+    if hook_event == "UserPromptSubmit":
+        prompt_for_scene = (
+            payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or ""
+        )
+        if isinstance(prompt_for_scene, str) and prompt_for_scene.strip():
+            scenario_hints = _detect_scenario_hints(prompt_for_scene)
     if hook_event == "SessionStart" or source == "compact" or not already:
         data["__invariants_injected__"] = True
         _save_json_dict(state_root, state_file, data)
         parts = [_COMPACT_INVARIANTS]
+        if latched:
+            parts.append("USER CONSTRAINTS (AUTO-LATCHED): " + " | ".join(latched))
         grill_lock = _read_grill_lock(repo_root)
         if grill_lock is not None:
             qs = grill_lock.get("blocking_questions") or []
@@ -1817,9 +1900,22 @@ def _handle_lifecycle_context_hook(
                 {
                     "hookSpecificOutput": {
                         "hookEventName": hook_event,
-                        "additionalContext": " ".join(parts),
+                        "additionalContext": " ".join(parts + scenario_hints),
                     }
-                }
+                },
+                ensure_ascii=False,
+            )
+        )
+    elif scenario_hints:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": hook_event,
+                        "additionalContext": " ".join(scenario_hints),
+                    }
+                },
+                ensure_ascii=False,
             )
         )
     return 0
