@@ -63,10 +63,10 @@ python scripts/install_skills.py --host claude   # or codex | cursor | --dest <d
 ### 2. Run Unified Quality Gates
 
 ```bash
-# Fast static sweep across docs, UI, backend, security, storage, testing, AI, release
+# Fast static sweep (default --tier fast: Tier 0 static gates only)
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier fast
 
-# Full sweep (adds Tier 1 external engines + SQLite migration replay)
+# Full sweep (adds Tier 1 external engines + SQLite replay, fail-closed by default; pass --allow-skipped-engines to permit PARTIAL_PASS when optional binaries are absent)
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
 
 # Live Playwright DOM probe (returns explicit SKIPPED_MISSING_RUNTIME if Playwright is absent)

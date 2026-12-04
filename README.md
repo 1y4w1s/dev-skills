@@ -63,10 +63,10 @@ python scripts/install_skills.py --host claude   # 支持 claude | codex | curso
 ### 2. 运行统一交付门禁
 
 ```bash
-# 快速静态全扫（文档 / UI / 后端 / 安全 / 存储 / 测试 / AI / 发布）
+# 快速静态全扫（默认 --tier fast：仅 Tier 0 静态门禁）
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier fast
 
-# 全量校验（追加 Tier 1 专业引擎与 SQLite 迁移升级回放）
+# 全量校验（追加 Tier 1 专业引擎与 SQLite 迁移升级回放，默认 fail-closed；缺可选引擎时可显式加 --allow-skipped-engines 输出 PARTIAL_PASS）
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
 
 # 运行真实 DOM 探针（缺 Playwright 时显式报 SKIPPED_MISSING_RUNTIME）
