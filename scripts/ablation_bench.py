@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -173,6 +175,54 @@ def _eval_case(c: BenchCase) -> tuple[bool, float]:
     return failed, round((time.perf_counter() - t0) * 1000.0, 2)
 
 
+def _measure_ruff_baseline(cases: list[BenchCase]) -> dict[str, Any]:
+    cmd_base = [shutil.which("ruff")] if shutil.which("ruff") else [sys.executable, "-m", "ruff"]
+    if not cmd_base[0]:
+        return {"tool": "ruff (unavailable)", "recall": None, "precision": None}
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        for idx, c in enumerate(cases):
+            cdir = base / f"c_{idx:02d}"
+            for rel, content in c.files.items():
+                fp = cdir / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text(content, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [*cmd_base, "check", "--select", "E,F,S,B", "--output-format", "json", str(base)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=15.0, check=False,
+            )
+            items = json.loads(proc.stdout) if proc.stdout.strip().startswith("[") else []
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            return {"tool": "ruff (unavailable)", "recall": None, "precision": None}
+        flagged_dirs: set[str] = set()
+        for it in items:
+            try:
+                rel_p = Path(str(it.get("filename", ""))).resolve().relative_to(base.resolve())
+                if rel_p.parts:
+                    flagged_dirs.add(rel_p.parts[0])
+            except ValueError:
+                continue
+        btp = bfp = btn = bfn = 0
+        for idx, c in enumerate(cases):
+            got = f"c_{idx:02d}" in flagged_dirs
+            if c.expected_fail and got:
+                btp += 1
+            elif c.expected_fail and not got:
+                bfn += 1
+            elif not c.expected_fail and got:
+                bfp += 1
+            else:
+                btn += 1
+        return {
+            "tool": "ruff (E,F,S,B)",
+            "tp": btp, "fp": bfp, "tn": btn, "fn": bfn,
+            "recall": round(btp / max(1, btp + bfn), 4),
+            "precision": round(btp / max(1, btp + bfp), 4),
+        }
+
+
 def run_benchmark() -> dict[str, Any]:
     cases = build_cases()
     tp = fp = tn = fn = 0
@@ -194,11 +244,14 @@ def run_benchmark() -> dict[str, Any]:
     recall = round(tp / max(1, tp + fn), 4)
     precision = round(tp / max(1, tp + fp), 4)
     fpr = round(fp / max(1, fp + tn), 4)
+    baseline = _measure_ruff_baseline(cases)
     return {
         "total_cases": len(cases),
         "tp": tp, "fp": fp, "tn": tn, "fn": fn,
         "recall": recall, "precision": precision, "fpr": fpr,
-        "baseline_recall": 0.0,
+        "baseline_tool": baseline["tool"],
+        "baseline_recall": baseline["recall"],
+        "baseline_precision": baseline["precision"],
         "rows": rows,
     }
 

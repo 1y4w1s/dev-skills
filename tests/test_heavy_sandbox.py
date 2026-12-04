@@ -87,6 +87,75 @@ class TestHeavySandbox(unittest.TestCase):
             self.assertIn("heavy_sandbox", rep_dg["checked"])
             self.assertFalse(rep_dg["passed"])
 
+    def test_readyz_asgi_fault_probe_catches_false_200_and_passes_503(self) -> None:
+        try:
+            from fastapi import Depends, FastAPI, HTTPException
+        except ImportError:
+            self.skipTest("fastapi unavailable")
+
+        def get_db():
+            return "ok"
+
+        bad_app = FastAPI()
+
+        @bad_app.get("/readyz")
+        def bad_readyz():
+            return {"status": "ok"}
+
+        rep_bad = heavy_sandbox.run_readyz_asgi_fault_probe(
+            bad_app, dep_overrides={get_db: lambda: (_ for _ in ()).throw(RuntimeError("db down"))}
+        )
+        self.assertEqual(rep_bad["status"], "FAIL", rep_bad)
+        self.assertEqual(bad_app.dependency_overrides, {})
+
+        good_app = FastAPI()
+        db_dep = Depends(get_db)
+
+        @good_app.get("/readyz")
+        def good_readyz(db: str = db_dep):
+            try:
+                if db != "ok":
+                    raise HTTPException(status_code=503, detail="degraded")
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            return {"status": "ok"}
+
+        def broken_db():
+            raise RuntimeError("db down")
+
+        rep_good = heavy_sandbox.run_readyz_asgi_fault_probe(
+            good_app, dep_overrides={get_db: broken_db}
+        )
+        self.assertEqual(rep_good["status"], "PASS", rep_good)
+        self.assertEqual(good_app.dependency_overrides, {})
+
+    def test_alembic_and_prisma_migration_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ver = base / "alembic" / "versions"
+            ver.mkdir(parents=True)
+            mig = ver / "001_init.py"
+            mig.write_text(
+                "def upgrade():\n    op.create_table('u')\n"
+                "def downgrade():\n    pass\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "FAIL")
+            mig.write_text(
+                "def upgrade():\n    op.create_table('u')\n"
+                "def downgrade():\n    op.drop_table('u')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
+            prisma = base / "prisma" / "migrations" / "20260101_init"
+            prisma.mkdir(parents=True)
+            (prisma / "migration.sql").write_text(
+                "CREATE TABLE p (id INTEGER PRIMARY KEY);\n", encoding="utf-8"
+            )
+            self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -753,9 +753,23 @@ def _scan_python_file(
             unlisted_http_clients,
         ) = cur_binds
 
+        _COMP_NODES = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+        def _is_retry_lp(nd: ast.AST) -> bool:
+            if isinstance(nd, _COMP_NODES):
+                td = " ".join(ast.dump(g.target) + " " + ast.dump(g.iter) for g in nd.generators)
+                return bool(re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I))
+            if not isinstance(nd, (ast.For, ast.AsyncFor)):
+                return False
+            td = ast.dump(nd.target) + " " + ast.dump(nd.iter)
+            return bool(re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I))
+
         def _iter_ns(nd: ast.AST, lp: bool):
             yield nd, lp
-            next_lp = lp or isinstance(nd, (ast.For, ast.AsyncFor, ast.While))
+            next_lp = lp or (
+                isinstance(nd, (ast.For, ast.AsyncFor, ast.While, *_COMP_NODES))
+                and not _is_retry_lp(nd)
+            )
             for ch in reversed(list(ast.iter_child_nodes(nd))):
                 if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     yield from _iter_ns(ch, next_lp)
@@ -1518,6 +1532,8 @@ def _scan_js_ts_file(
     rel_path: Path,
     messages: dict[str, str],
     root_is_test_dir: bool = False,
+    repo_io_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
     try:
@@ -1655,6 +1671,7 @@ def _scan_js_ts_file(
                 f"max brace nesting {js_peak} > 6",
             )
         )
+    js_imports = repo_index.resolve_js_imports(raw, rel_str) if repo_io_helpers else {}
     js_loop_re = re.compile(r"\b(?:for|while)\s*\([^)]*\)\s*\{")
     js_io_re = re.compile(
         r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
@@ -1688,6 +1705,28 @@ def _scan_js_ts_file(
                     "sequential await I/O inside JS/TS loop",
                 )
             )
+        elif repo_io_helpers:
+            for cm in re.finditer(r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(", loop_body):
+                cname = cm.group(1)
+                head = cname.split(".")[0]
+                cands: set[str] = {cname}
+                if head in js_imports:
+                    cands.add(js_imports[head] + cname[len(head) :])
+                if cur_module and "." not in cname:
+                    cands.add(f"{cur_module}.{cname}")
+                if cands & repo_io_helpers:
+                    line_no = cleaned[: b_start + cm.start()].count("\n") + 1
+                    findings.append(
+                        Finding(
+                            "BE_N_PLUS_ONE_LOOP_IO",
+                            "error",
+                            rel_str,
+                            line_no,
+                            messages.get("BE_N_PLUS_ONE_LOOP_IO", "N+1 I/O helper inside loop"),
+                            f"cross-file N+1 call to '{cname}' inside JS/TS loop",
+                        )
+                    )
+                    break
     for m_sh in re.finditer(
         r"(?:\bexecSync|\b(?:child_process|cp)\.exec)\s*\(|\bspawn(?:Sync)?\s*\([^{;]*shell\s*:\s*true",
         cleaned,
@@ -2096,7 +2135,10 @@ def _scan_backend_worker(
     elif ext == ".rs":
         f_list, u_list = _scan_rust_file(py_path, rel_path, messages, root_is_test_dir)
     else:
-        f_list, u_list = _scan_js_ts_file(py_path, rel_path, messages, root_is_test_dir)
+        f_list, u_list = _scan_js_ts_file(
+            py_path, rel_path, messages, root_is_test_dir,
+            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+        )
     if is_gen:
         f_list = [
             Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_list
@@ -2148,7 +2190,7 @@ def check_path_report(
             ],
         )
 
-    py_abs = [p for p, _ in py_files if p.suffix.lower() == ".py"]
+    py_abs = [p for p, _ in py_files if p.suffix.lower() in {".py", *JS_TS_EXTENSIONS}]
     idx_root = target
     only_idx = py_abs
     if target.is_file():

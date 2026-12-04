@@ -1174,5 +1174,20 @@ class TestDeliverGate(unittest.TestCase):
             rc = deliver_gate.main(['check', str(py_fp), '--fix', '--lang', 'en'])
             self.assertEqual(rc, 0)
 
+    def test_brownfield_docs_without_index_skips_doc_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'docs').mkdir()
+            (root / 'docs' / 'notes.md').write_text(
+                '# Notes\nPlain brownfield doc.\n', encoding='utf-8'
+            )
+            (root / 'app.py').write_text(
+                "import requests\nrequests.get('https://x.test', timeout=5)\n",
+                encoding='utf-8',
+            )
+            rep = deliver_gate.run_deliver_gate(root)
+            self.assertTrue(rep['passed'], rep)
+            self.assertNotIn('doc_gate', rep['checked'])
+
 if __name__ == "__main__":
     unittest.main()

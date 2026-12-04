@@ -47,3 +47,9 @@ description: Master automatic router for dev-skills. Classifies engineering task
 | Update one assigned leaf doc | `skills/docs-worker/SKILL.md` |
 | Read-only review (`Writer != Reviewer`) | `skills/docs-reviewer/SKILL.md` |
 | Bidirectional drift audit (`Docs <-> Code`) | `skills/docs-audit/SKILL.md` |
+
+## Operating Guardrails (Precedence & Scale)
+1. **Precedence**: `User explicit decision + Project rules > Skill templates`. Never invent unrequested RBAC/multi-tenant/capacity/owners to fill template sections; mark non-blocking unknowns `[UNKNOWN]`.
+2. **Scale-Matched Entry**: Q&A, localized edit, or already-decided spec bypasses discovery/PRD/arch and `docs-orchestrator`+`reviewer` splits.
+3. **Opt-In Docs**: Never force `INDEX.md`, `failures.md`, or `doc_gate` blocking on repos without `docs/INDEX.md`.
+4. **Honest Claims**: Report `Verified (command/runtime)` vs `Implemented` vs `Unverified`; `gate PASS != fact/E2E verified`.

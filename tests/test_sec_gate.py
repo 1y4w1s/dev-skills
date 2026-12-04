@@ -1223,5 +1223,21 @@ class TestSecGate(unittest.TestCase):
             rep = sec_gate.check_path_report(base, lang='en')
             self.assertFalse(any(f.rule_id == 'SEC_APP_BOLA_MISSING_AUTHZ' for f in rep.findings))
 
+    def test_baseline_name_and_int_sql_fstring_exempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "safe.py"
+            fp.write_text(
+                "def chk(baseline_id: str, cur, raw: str) -> None:\n"
+                "    if baseline_id:\n"
+                "        n = int(raw)\n"
+                "        cur.execute(f'SELECT 1 LIMIT {int(raw)}')\n"
+                "        cur.execute(f'SELECT 1 OFFSET {n}')\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual(rep.findings, [], rep.findings)
+            self.assertIsNone(sec_gate.PATH_NAME_RE.search("baseline_ref"))
+            self.assertIsNotNone(sec_gate.PATH_NAME_RE.search("base_dir"))
+
 if __name__ == "__main__":
     unittest.main()

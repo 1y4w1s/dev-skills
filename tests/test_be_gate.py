@@ -885,5 +885,24 @@ class TestBeGate(unittest.TestCase):
             rep = be_gate.check_path_report(base, lang='en')
             self.assertTrue(any(f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO' for f in rep.findings))
 
+    def test_retry_loop_exempt_from_n_plus_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "retry_client.py"
+            fp.write_text(
+                "import requests\n"
+                "def fetch_with_retry(url: str):\n"
+                "    for attempt in range(3):\n"
+                "        resp = requests.get(url, timeout=5)\n"
+                "        if resp.status_code == 200:\n"
+                "            return resp\n"
+                "    return None\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(fp, lang="en")
+            self.assertFalse(
+                any(f.rule_id == "BE_N_PLUS_ONE_LOOP_IO" for f in rep.findings),
+                rep.findings,
+            )
+
 if __name__ == "__main__":
     unittest.main()

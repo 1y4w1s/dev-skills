@@ -167,7 +167,51 @@ def _find_sql_migrations(root: Path) -> list[Path]:
             files = sorted(p for p in d.glob("*.sql") if p.is_file())
             if files:
                 return files
+    prisma_dir = root / "prisma" / "migrations"
+    if prisma_dir.is_dir():
+        pfiles = sorted(p for p in prisma_dir.glob("*/migration.sql") if p.is_file())
+        if pfiles:
+            return pfiles
     return []
+
+
+def _check_alembic_migrations(root: Path) -> list[str]:
+    bad: list[str] = []
+    for sub in ("alembic/versions", "migrations/versions"):
+        d = root / sub
+        if not d.is_dir():
+            continue
+        for fp in sorted(p for p in d.glob("*.py") if p.is_file() and p.name != "__init__.py"):
+            rel = fp.relative_to(root).as_posix()
+            try:
+                tree = ast.parse(fp.read_text(encoding="utf-8"), filename=fp.name)
+            except (OSError, SyntaxError) as exc:
+                bad.append(f"DB_ALEMBIC_SYNTAX_ERROR@{rel}: {exc}")
+                continue
+            fns = {
+                n.name: n
+                for n in tree.body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            if "upgrade" not in fns:
+                bad.append(f"DB_ALEMBIC_MISSING_UPGRADE@{rel}")
+            dg = fns.get("downgrade")
+            if dg is None:
+                bad.append(f"DB_ALEMBIC_MISSING_DOWNGRADE@{rel}")
+            else:
+                non_trivial = [
+                    st
+                    for st in dg.body
+                    if not isinstance(st, ast.Pass)
+                    and not (
+                        isinstance(st, ast.Expr)
+                        and isinstance(st.value, ast.Constant)
+                        and (st.value.value is Ellipsis or isinstance(st.value.value, str))
+                    )
+                ]
+                if not non_trivial:
+                    bad.append(f"DB_ALEMBIC_EMPTY_DOWNGRADE@{rel}:{dg.lineno}")
+    return bad
 
 
 def _local_pg_image() -> str:
@@ -192,7 +236,17 @@ def run_pg_migration_replay(
 ) -> dict[str, Any]:
     root = repo_root.resolve()
     sql_files = _find_sql_migrations(root)
+    alembic_errs = _check_alembic_migrations(root)
+    if alembic_errs:
+        return {"status": "FAIL", "applied": 0, "reason": "; ".join(alembic_errs[:3])}
+    alembic_cnt = sum(
+        len([p for p in (root / s).glob("*.py") if p.is_file() and p.name != "__init__.py"])
+        for s in ("alembic/versions", "migrations/versions")
+        if (root / s).is_dir()
+    )
     if not sql_files:
+        if alembic_cnt > 0:
+            return {"status": "PASS", "applied": alembic_cnt, "engine": "alembic-ast"}
         return {"status": "N/A", "applied": 0, "reason": "no sql migrations"}
     blob = "\n".join(sf.read_text(encoding="utf-8") for sf in sql_files)
     m_bad = _PG_INVALID_RE.search(blob)
@@ -297,6 +351,55 @@ def run_readyz_fault_probe(repo_root: Path) -> dict[str, Any]:
     if bad:
         return {"status": "FAIL", "checked": len(cands), "details": bad}
     return {"status": "PASS", "checked": len(cands), "details": []}
+
+
+def run_readyz_asgi_fault_probe(
+    asgi_app: Any,
+    *,
+    path: str = "/readyz",
+    dep_overrides: dict[Any, Any] | None = None,
+) -> dict[str, Any]:
+    try:
+        from fastapi.testclient import TestClient
+    except ImportError:
+        return {
+            "status": "SKIPPED_MISSING_RUNTIME",
+            "status_code": None,
+            "detail": "fastapi.testclient/httpx unavailable",
+        }
+    overrides = getattr(asgi_app, "dependency_overrides", None)
+    saved: dict[Any, Any] = {}
+    missing_keys: list[Any] = []
+    if dep_overrides and isinstance(overrides, dict):
+        for k, v in dep_overrides.items():
+            if k in overrides:
+                saved[k] = overrides[k]
+            else:
+                missing_keys.append(k)
+            overrides[k] = v
+    try:
+        client = TestClient(asgi_app, raise_server_exceptions=False)
+        resp = client.get(path)
+        if resp.status_code >= 500:
+            return {
+                "status": "PASS",
+                "status_code": resp.status_code,
+                "detail": f"broken dependency surfaced HTTP {resp.status_code}",
+            }
+        return {
+            "status": "FAIL",
+            "status_code": resp.status_code,
+            "detail": (
+                f"READYZ_FALSE_200_ON_FAULT: {path} returned HTTP {resp.status_code} "
+                "under broken dependency"
+            ),
+        }
+    finally:
+        if dep_overrides and isinstance(overrides, dict):
+            for k in missing_keys:
+                overrides.pop(k, None)
+            for k, v in saved.items():
+                overrides[k] = v
 
 
 def run_heavy_sandbox(

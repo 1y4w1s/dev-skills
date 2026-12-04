@@ -4,6 +4,7 @@ import argparse
 import ast
 import hashlib
 import json
+import posixpath
 import re
 import tempfile
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 2
+CACHE_SCHEMA = 3
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
     ".pytest_cache", "dist", "build", ".mypy_cache", ".ruff_cache",
@@ -34,6 +35,113 @@ _JS_DEF_RE = re.compile(
     r"(?:export\s+)?class\s+([A-Za-z_$][\w$]*)|"
     r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>"
 )
+_JS_FN_HEAD_RE = re.compile(
+    r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)[^{;\n]*\{"
+    r"|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\(([^)]*)\)(?:\s*:\s*[^=\n]+)?\s*=>\s*\{"
+)
+_JS_CALL_RE = re.compile(r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(")
+_JS_KEYWORDS = {
+    "if", "for", "while", "switch", "catch", "return", "await", "typeof", "new", "function",
+}
+_JS_AUTHZ_REJECT_RE = re.compile(
+    r"(?:throw\s+new\s+\w*(?:Forbidden|Unauthorized|Permission|Auth|HttpException)"
+    r"|res\.status\s*\(\s*40[13]\s*\)"
+    r"|throw\s+[^;\n]*(?:403|Forbidden|Unauthorized))",
+    re.I,
+)
+_JS_IO_CALL_RE = re.compile(
+    r"\b(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool|knex|sequelize)\.\w+"
+    r"|fs\.(?:readFileSync|writeFileSync|promises\.\w+))\s*\(|\.(?:query|execute)\s*\("
+)
+
+
+def resolve_js_imports(text: str, rel: str) -> dict[str, str]:
+    imp: dict[str, str] = {}
+    base_dir = Path(rel).parent.as_posix()
+
+    def _norm_spec(spec: str) -> str:
+        if not spec.startswith("."):
+            return spec.replace("/", ".")
+        joined = posixpath.normpath(f"{base_dir}/{spec}" if base_dir not in ("", ".") else spec)
+        for ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
+            if joined.endswith(ext):
+                joined = joined[: -len(ext)]
+                break
+        if joined.endswith("/index"):
+            joined = joined[:-6]
+        return joined.replace("/", ".").strip(".")
+
+    for m in re.finditer(
+        r"import\s+\{([^}]+)\}\s+from\s+[\x27\x22]([^\x27\x22]+)[\x27\x22]", text
+    ):
+        mod = _norm_spec(m.group(2))
+        for part in m.group(1).split(","):
+            tok = part.strip()
+            if not tok:
+                continue
+            if " as " in tok:
+                orig, alias = [x.strip() for x in tok.split(" as ", 1)]
+                imp[alias] = f"{mod}.{orig}" if mod else orig
+            else:
+                imp[tok] = f"{mod}.{tok}" if mod else tok
+    for m in re.finditer(
+        r"import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+[\x27\x22]([^\x27\x22]+)[\x27\x22]",
+        text,
+    ):
+        imp[m.group(1)] = _norm_spec(m.group(2))
+    for m in re.finditer(
+        r"import\s+([A-Za-z_$][\w$]*)\s+from\s+[\x27\x22]([^\x27\x22]+)[\x27\x22]", text
+    ):
+        imp[m.group(1)] = _norm_spec(m.group(2))
+    for m in re.finditer(
+        r"(?:const|let|var)\s+\{([^}]+)\}\s*=\s*require\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]\s*\)",
+        text,
+    ):
+        mod = _norm_spec(m.group(2))
+        for part in m.group(1).split(","):
+            tok = part.strip()
+            if not tok:
+                continue
+            if ":" in tok:
+                orig, alias = [x.strip() for x in tok.split(":", 1)]
+                imp[alias] = f"{mod}.{orig}" if mod else orig
+            else:
+                imp[tok] = f"{mod}.{tok}" if mod else tok
+    for m in re.finditer(
+        r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]\s*\)",
+        text,
+    ):
+        imp[m.group(1)] = _norm_spec(m.group(2))
+    return imp
+
+
+def _extract_brace_body(text: str, open_idx: int) -> str:
+    depth = 0
+    quote: str | None = None
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx : i + 1]
+        i += 1
+    return text[open_idx : min(n, open_idx + 1200)]
 
 
 @dataclass
@@ -143,9 +251,47 @@ def _index_python(text: str) -> dict[str, Any]:
     }
 
 
-def _index_js_ts(text: str) -> dict[str, Any]:
+def _index_js_ts(text: str, rel: str = "") -> dict[str, Any]:
     syms = {g for m in _JS_DEF_RE.finditer(text) for g in m.groups() if g}
-    return {"symbols": sorted(syms), "calls": {}, "authz": [], "io": [], "imports": {}}
+    imports = resolve_js_imports(text, rel)
+    calls: dict[str, list[str]] = {}
+    authz: list[str] = []
+    io_fns: list[str] = []
+    for m in _JS_FN_HEAD_RE.finditer(text):
+        fname = m.group(1) or m.group(3)
+        params = m.group(2) if m.group(1) else (m.group(4) or "")
+        if not fname:
+            continue
+        syms.add(fname)
+        body = _extract_brace_body(text, m.end() - 1)
+        callees = sorted(
+            {
+                cm.group(1)
+                for cm in _JS_CALL_RE.finditer(body)
+                if cm.group(1).split(".")[0] not in _JS_KEYWORDS and cm.group(1) != fname
+            }
+        )
+        if callees:
+            calls[fname] = callees
+        blob = params + "\n" + body
+        has_strict_auth = bool(
+            _AUTHZ_RE.search(blob)
+            or re.search(r"\b(?:req\.user|currentUser|userId|ownerId|tenantId)\b", blob)
+        )
+        has_soft_auth = bool(_AUTHZ_SOFT_RE.search(blob))
+        if _JS_AUTHZ_REJECT_RE.search(body) and (
+            has_strict_auth or (has_soft_auth and _AUTHZ_FN_RE.search(fname))
+        ):
+            authz.append(fname)
+        if _JS_IO_CALL_RE.search(body):
+            io_fns.append(fname)
+    return {
+        "symbols": sorted(syms),
+        "calls": calls,
+        "authz": sorted(set(authz)),
+        "io": sorted(set(io_fns)),
+        "imports": imports,
+    }
 
 
 def _cache_file_for(root: Path) -> Path:
@@ -224,7 +370,7 @@ def build_repo_index(
             hits += 1
         else:
             text = raw.decode("utf-8", errors="replace")
-            parsed = _index_python(text) if ext in PY_EXTS else _index_js_ts(text)
+            parsed = _index_python(text) if ext in PY_EXTS else _index_js_ts(text, rel)
             entry = {
                 "schema": CACHE_SCHEMA, "sha256": digest,
                 "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,

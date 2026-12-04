@@ -18,19 +18,56 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import ai_gate  # noqa: E402
-import be_gate  # noqa: E402
-import contract_gate  # noqa: E402
-import db_gate  # noqa: E402
-import doc_gate  # noqa: E402
-import gate_common  # noqa: E402
-import handoff_gate  # noqa: E402
-import l3b_runner  # noqa: E402
-import rel_gate  # noqa: E402
-import sec_gate  # noqa: E402
-import test_gate  # noqa: E402
-import ui_gate  # noqa: E402
-import ui_runtime_probe  # noqa: E402
+_GATES_LOADED = False
+ai_gate: Any = None
+be_gate: Any = None
+contract_gate: Any = None
+db_gate: Any = None
+doc_gate: Any = None
+gate_common: Any = None
+handoff_gate: Any = None
+l3b_runner: Any = None
+rel_gate: Any = None
+sec_gate: Any = None
+test_gate: Any = None
+ui_gate: Any = None
+ui_runtime_probe: Any = None
+
+
+def _load_gates() -> None:
+    global _GATES_LOADED
+    global ai_gate, be_gate, contract_gate, db_gate, doc_gate, gate_common
+    global handoff_gate, l3b_runner, rel_gate, sec_gate, test_gate, ui_gate, ui_runtime_probe
+    if _GATES_LOADED:
+        return
+    import ai_gate as _ai_gate
+    import be_gate as _be_gate
+    import contract_gate as _contract_gate
+    import db_gate as _db_gate
+    import doc_gate as _doc_gate
+    import gate_common as _gate_common
+    import handoff_gate as _handoff_gate
+    import l3b_runner as _l3b_runner
+    import rel_gate as _rel_gate
+    import sec_gate as _sec_gate
+    import test_gate as _test_gate
+    import ui_gate as _ui_gate
+    import ui_runtime_probe as _ui_runtime_probe
+
+    ai_gate = _ai_gate
+    be_gate = _be_gate
+    contract_gate = _contract_gate
+    db_gate = _db_gate
+    doc_gate = _doc_gate
+    gate_common = _gate_common
+    handoff_gate = _handoff_gate
+    l3b_runner = _l3b_runner
+    rel_gate = _rel_gate
+    sec_gate = _sec_gate
+    test_gate = _test_gate
+    ui_gate = _ui_gate
+    ui_runtime_probe = _ui_runtime_probe
+    _GATES_LOADED = True
 
 READ_ONLY_TOOLS = {
     "Read",
@@ -448,6 +485,7 @@ def run_deliver_gate(
     diff_tracked_only: bool = False,
     fail_on: str | None = None,
 ) -> dict[str, Any]:
+    _load_gates()
     root = target.resolve()
     repo_cfg = gate_common.load_repo_config(root)
     merged_excludes = list(exclude_paths)
@@ -572,7 +610,14 @@ def run_deliver_gate(
         if diff_active
         else None
     )
-    if (root / "docs").is_dir() and (not diff_active or bool(changed_doc_files)):
+    has_doc_index = (
+        (root / "docs" / "INDEX.md").is_file() or (root / "docs" / "index.md").is_file()
+    )
+    if (
+        (root / "docs").is_dir()
+        and (has_doc_index or no_suppress)
+        and (not diff_active or bool(changed_doc_files))
+    ):
         checked.append("doc_gate")
         doc_findings = _keep(
             doc_gate.check_repo(
@@ -596,7 +641,12 @@ def run_deliver_gate(
         if doc_findings:
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")
 
-    if diff_active and (root / "docs").is_dir() and changed_rel_files:
+    if (
+        diff_active
+        and (root / "docs").is_dir()
+        and (has_doc_index or no_suppress)
+        and changed_rel_files
+    ):
         affected_docs = doc_gate.find_affected_docs(root, changed_rel_files)
         changed_doc_set = changed_doc_files or set()
         stale_affected = [
@@ -2078,6 +2128,7 @@ def main(argv: list[str] | None = None) -> int:
     stop_run_tests = False
     cursor_mode = False
     if args.command == "audit-ignores":
+        _load_gates()
         ign = gate_common.scan_expiring_ignores(target, within_days=args.days)
         if args.format == "json":
             print(json.dumps(ign, ensure_ascii=False, indent=2))
@@ -2376,6 +2427,7 @@ def main(argv: list[str] | None = None) -> int:
             return _emit_hook_block(hook_event, f"deliver_gate hook internal error: {exc}")
 
     if getattr(args, "fix", False):
+        _load_gates()
         doc_fixed = doc_gate.sync_doc_counts(target) if target.is_dir() else 0
         sec_fixed = sec_gate.apply_safe_fixes(target, exclude_paths=args.exclude)
         if args.format == "text" and (doc_fixed or sec_fixed):

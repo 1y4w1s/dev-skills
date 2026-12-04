@@ -74,7 +74,7 @@ SIG_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 PATH_NAME_RE = re.compile(
-    r"(?:path|dir|root|(?<![a-z])base|target|dest|file|member)", re.IGNORECASE
+    r"(?:path|dir|root|(?<![a-z])base(?!line|_?line)|target|dest|file|member)", re.IGNORECASE
 )
 GHA_SHA_RE = re.compile(r"@[0-9a-f]{40}(?:\s|$|#)")
 DOCKER_DIGEST_RE = re.compile(r"^docker://.+@sha256:[0-9a-f]{64}$")
@@ -1011,8 +1011,21 @@ def _scan_python(
         sc_taint: set[str],
         fn_path_params: set[str],
         fn_has_path_chk: bool,
+        sc_int_vars: set[str] | None = None,
     ) -> None:
+        sc_int_vars = set(sc_int_vars or ())
         for st in stmts:
+            if not isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                for nd in _walk_non_scope(st):
+                    if (
+                        isinstance(nd, ast.Assign)
+                        and isinstance(nd.value, ast.Call)
+                        and _resolve_dotted_name(nd.value.func, aliases)
+                        in {"int", "float", "max", "min", "len"}
+                    ):
+                        for t in nd.targets:
+                            if isinstance(t, ast.Name):
+                                sc_int_vars.add(t.id)
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _check_py_bola_route(
                     st, aliases, add, middleware_prefixes, repo_authz_helpers, cur_module
@@ -1064,7 +1077,7 @@ def _scan_python(
                     )
                     for nd in _walk_non_scope(st)
                 )
-                _scan_scope(st.body, sub_bool, sub_taint, p_names, has_pc)
+                _scan_scope(st.body, sub_bool, sub_taint, p_names, has_pc, set(sc_int_vars))
                 continue
             if isinstance(st, ast.ClassDef):
                 _scan_scope(st.body, dict(sc_bool), set(sc_taint), set(), False)
@@ -1221,6 +1234,18 @@ def _scan_python(
                 if fname.endswith((".execute", ".executemany")) and node.args:
                     q_arg = node.args[0]
                     taint_k = _taint_expr_kind(q_arg)
+                    if taint_k == "f-string" and isinstance(q_arg, ast.JoinedStr):
+                        fvs = [v.value for v in q_arg.values if isinstance(v, ast.FormattedValue)]
+                        if fvs and all(
+                            (
+                                isinstance(fv, ast.Call)
+                                and _resolve_dotted_name(fv.func, aliases)
+                                in {"int", "float", "len"}
+                            )
+                            or (isinstance(fv, ast.Name) and fv.id in sc_int_vars)
+                            for fv in fvs
+                        ):
+                            taint_k = None
                     if taint_k is not None:
                         add(
                             "SEC_APP_INJECTION_SQL_OR_CMD",
@@ -1841,11 +1866,37 @@ def _scan_js_ts_treesitter(text: str, rel: str, add: Any) -> bool:
     return True
 
 
+def _js_snip_has_authz_helper(
+    snip: str,
+    js_imports: dict[str, str],
+    cur_module: str,
+    repo_authz_helpers: set[str] | frozenset[str],
+) -> bool:
+    if not repo_authz_helpers:
+        return False
+    for cm in re.finditer(r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(", snip):
+        cname = cm.group(1)
+        head = cname.split(".")[0]
+        cands: set[str] = {cname}
+        if head in js_imports:
+            cands.add(js_imports[head] + cname[len(head) :])
+        if cur_module and "." not in cname:
+            cands.add(f"{cur_module}.{cname}")
+        if cands & repo_authz_helpers:
+            return True
+    return False
+
+
 def _scan_js_ts(
-    text: str, rel: str, messages: dict[str, str]
+    text: str,
+    rel: str,
+    messages: dict[str, str],
+    repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
+    js_imports = repo_index.resolve_js_imports(text, rel) if repo_authz_helpers else {}
     cleaned = _strip_js_comments_and_strings(text)
     raw_lines = text.splitlines()
     clean_lines = cleaned.splitlines()
@@ -2095,9 +2146,15 @@ def _scan_js_ts(
             if end_p > m_route.end()
             else text[m_route.end() : m_route.end() + 200]
         )
-        if not BOLA_AUTHZ_RE.search(tail_snip) and not re.search(
-            r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
-            tail_snip,
+        if (
+            not BOLA_AUTHZ_RE.search(tail_snip)
+            and not re.search(
+                r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
+                tail_snip,
+            )
+            and not _js_snip_has_authz_helper(
+                tail_snip, js_imports, cur_module, repo_authz_helpers
+            )
         ):
             add(
                 "SEC_APP_BOLA_MISSING_AUTHZ",
@@ -2114,7 +2171,7 @@ def _scan_js_ts(
             win = text[max(0, m_nest.start() - 120) : m_nest.end() + 240]
             if not re.search(
                 r"(?:@UseGuards|req\.user|currentUser|authorize|403|forbidden)", win, re.I
-            ):
+            ) and not _js_snip_has_authz_helper(win, js_imports, cur_module, repo_authz_helpers):
                 add(
                     "SEC_APP_BOLA_MISSING_AUTHZ",
                     ln,
@@ -2611,6 +2668,7 @@ def check_path_report(
         )
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
+    js_ts_candidates = [p for p in candidates if p.suffix.lower() in JS_TS_EXTS]
     idx_root = target
     only_idx = None
     if is_single:
@@ -2620,10 +2678,10 @@ def check_path_report(
                 break
         else:
             idx_root = target.parent
-            only_idx = py_candidates
+            only_idx = py_candidates + js_ts_candidates
     repo_authz_helpers: frozenset[str] = (
         frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
-        if py_candidates
+        if (py_candidates or js_ts_candidates)
         else frozenset()
     )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
@@ -2721,7 +2779,21 @@ def check_path_report(
             findings.extend(f_py)
             unknowns.extend(u_py)
         elif ext in JS_TS_EXTS:
-            f_js_ts, u_js_ts = _scan_js_ts(text, rel, messages)
+            js_rel_idx = (
+                p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
+            )
+            f_js_ts, u_js_ts = _scan_js_ts(
+                text,
+                js_rel_idx if is_single else rel,
+                messages,
+                repo_authz_helpers=repo_authz_helpers,
+                cur_module=repo_index.rel_to_module(js_rel_idx),
+            )
+            if is_single:
+                f_js_ts = [
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    for f in f_js_ts
+                ]
             if is_gen:
                 f_js_ts = [
                     Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)

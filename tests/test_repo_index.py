@@ -49,6 +49,33 @@ class TestRepoIndex(unittest.TestCase):
             idx = repo_index.build_repo_index(base, use_cache=False)
             self.assertNotIn('read_cfg', idx.io_helpers)
 
+    def test_js_ts_cross_file_authz_and_io_helpers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "auth.ts").write_text(
+                "export function ensureOwner(actorId: string, ownerId: string) {\n"
+                "  if (actorId !== ownerId) throw new Error('403 Forbidden');\n}\n",
+                encoding="utf-8",
+            )
+            (base / "repo.ts").write_text(
+                "export async function loadRow(db: any, id: string) {\n"
+                "  return await db.query('SELECT 1', [id]);\n}\n",
+                encoding="utf-8",
+            )
+            (base / "svc.ts").write_text(
+                "import { ensureOwner } from './auth';\n"
+                "import { loadRow } from './repo';\n"
+                "export async function run(db: any, actorId: string, id: string) {\n"
+                "  ensureOwner(actorId, id);\n"
+                "  return await loadRow(db, id);\n}\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertIn("auth.ensureOwner", idx.authz_helpers_fqn)
+            self.assertIn("svc.run", idx.authz_helpers_fqn)
+            self.assertIn("repo.loadRow", idx.io_helpers_fqn)
+            self.assertIn("svc.run", idx.io_helpers_fqn)
+
 
 if __name__ == "__main__":
     unittest.main()
