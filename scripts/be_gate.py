@@ -1005,7 +1005,7 @@ def _scan_python_file(
                             and io_short == "get"
                             and bool(
                                 re.search(
-                                    r"(?:^|\.)(?:repo|db|dao|store|service|model)\b",
+                                    r"(?:^|[._])(?:repo|db|dao|store|service|model)s?\b",
                                     io_cname or "",
                                     re.I,
                                 )

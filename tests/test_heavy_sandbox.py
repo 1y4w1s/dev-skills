@@ -208,5 +208,19 @@ class TestHeavySandbox(unittest.TestCase):
             rep_cmt = heavy_sandbox.run_pg_migration_replay(base)
             self.assertEqual(rep_cmt["status"], "PASS", rep_cmt)
 
+            (mig / "001.sql").write_text(
+                "/* outer /* inner */ STRICT */\nCREATE TABLE ok_nested (id INT PRIMARY KEY);",
+                encoding="utf-8",
+            )
+            with patch.object(
+                heavy_sandbox,
+                "_run_pg_dsn_replay",
+                return_value={"status": "PASS", "applied": 1, "engine": "postgres"},
+            ):
+                rep_nested = heavy_sandbox.run_pg_migration_replay(
+                    base, pg_dsn="postgres://localhost/db"
+                )
+            self.assertEqual(rep_nested["status"], "PASS", rep_nested)
+
 if __name__ == "__main__":
     unittest.main()

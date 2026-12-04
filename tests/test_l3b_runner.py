@@ -180,5 +180,22 @@ class TestL3bRunner(unittest.TestCase):
             self.assertEqual(ok.status, "PASS")
             self.assertIn("seeded upgrade row", ok.detail)
 
+    def test_missing_rules_file_returns_skipped_missing_runtime(self) -> None:
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "app.py").write_text("x = 1\n", encoding="utf-8")
+            orig_is_file = Path.is_file
+
+            def _fake_is_file(self_p: Path) -> bool:
+                if self_p.name == "semgrep.yml":
+                    return False
+                return orig_is_file(self_p)
+
+            with patch.object(Path, "is_file", _fake_is_file):
+                rep = l3b_runner.run_l3b(base, require_runtime=True, which_fn=lambda b: b)
+            self.assertEqual(rep["status"], "SKIPPED_MISSING_RUNTIME", rep)
+            self.assertFalse(rep["passed"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -1299,5 +1299,47 @@ class TestDeliverGate(unittest.TestCase):
             finally:
                 release_gate.set()
 
+    def test_diff_mode_subdir_target_and_unknown_line_filtering(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'app' / 'pkg').mkdir(parents=True)
+            (root / 'app' / 'pkg' / 'keep.py').write_text("KEEP = 1\n", encoding='utf-8')
+            (root / 'app' / 'ssrf.py').write_text(
+                "import requests\n"
+                "def ping(url: str):\n"
+                "    return requests.get(url, timeout=3)\n",
+                encoding='utf-8',
+            )
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+            )
+            (root / 'app' / 'pkg' / 'bad.py').write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            )
+            rep_sub = deliver_gate.run_deliver_gate(root / 'app', diff_base='HEAD')
+            self.assertFalse(rep_sub['passed'], rep_sub)
+            self.assertIn('pkg/bad.py', {f['file'] for f in rep_sub['findings']})
+            self.assertIn('unknowns', rep_sub)
+
+            (root / 'app' / 'pkg' / 'bad.py').unlink()
+            (root / 'app' / 'ssrf.py').write_text(
+                "import requests  # touched header only\n"
+                "def ping(url: str):\n"
+                "    return requests.get(url, timeout=3)\n",
+                encoding='utf-8',
+            )
+            rep_unk = deliver_gate.run_deliver_gate(root / 'app', diff_base='HEAD')
+            self.assertTrue(rep_unk['passed'], rep_unk)
+            self.assertEqual(rep_unk['unknowns'], [])
+
 if __name__ == "__main__":
     unittest.main()

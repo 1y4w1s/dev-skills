@@ -957,5 +957,15 @@ class TestBeGate(unittest.TestCase):
             n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
             self.assertEqual([f.line for f in n1], [7, 10], n1)
 
+            (base / "api2.py").write_text(
+                "def handler(self, cur, keys: list[str]):\n"
+                "    for k in keys:\n"
+                "        self.user_repo.get(cur, k)\n",
+                encoding="utf-8",
+            )
+            rep2 = be_gate.check_path_report(base / "api2.py", lang="en")
+            n1_2 = [f for f in rep2.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
+            self.assertEqual([f.line for f in n1_2], [3], n1_2)
+
 if __name__ == "__main__":
     unittest.main()

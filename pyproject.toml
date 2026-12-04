@@ -11,8 +11,14 @@ license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
-include = ["scripts*"]
+include = ["scripts*", "rules*", "locales*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.yml", "*.yaml", "*.json"]
 
 [project.scripts]
 dev-skills-gate = "scripts.deliver_gate:main"

@@ -233,6 +233,28 @@ def _collect_git_diff_hunks(
             or ".spec." in name
         )
 
+    pfx_proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--show-prefix"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+    )
+    git_prefix = (
+        pfx_proc.stdout.strip().replace("\\", "/").lstrip("./")
+        if pfx_proc.returncode == 0
+        else ""
+    )
+
+    def _strip_prefix(p: str) -> str:
+        norm = _norm_rel_file(p, root)
+        if not git_prefix or not norm:
+            return norm
+        if norm.startswith(git_prefix):
+            return norm[len(git_prefix) :]
+        return ""
+
     hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
     for raw in proc.stdout.splitlines():
         if raw.startswith("+++ "):
@@ -242,9 +264,9 @@ def _collect_git_diff_hunks(
             if path_part == "/dev/null":
                 cur_file = None
             elif path_part.startswith("b/"):
-                cur_file = _norm_rel_file(path_part[2:], root)
+                cur_file = _strip_prefix(path_part[2:]) or None
             else:
-                cur_file = _norm_rel_file(path_part, root)
+                cur_file = _strip_prefix(path_part) or None
             if cur_file:
                 changed_lines.setdefault(cur_file, set())
             continue
@@ -372,7 +394,7 @@ def _collect_git_diff_hunks(
             if not line.startswith("?? "):
                 continue
             rel = line[3:].strip().strip('"')
-            norm_rel = _norm_rel_file(rel, root)
+            norm_rel = _strip_prefix(rel)
             if not norm_rel:
                 continue
             parts0 = Path(norm_rel).parts
@@ -522,6 +544,7 @@ def run_deliver_gate(
     diff_tracked_only: bool = False,
     fail_on: str | None = None,
     cache_only_index: bool = False,
+    allow_skipped_engines: bool = False,
 ) -> dict[str, Any]:
     root = target.resolve()
     is_single = root.is_file()
@@ -548,7 +571,23 @@ def run_deliver_gate(
     failures: list[str] = []
     checked: list[str] = []
     all_findings: list[dict[str, Any]] = []
+    all_unknowns: list[dict[str, Any]] = []
     total_scanned = 0
+
+    def _add_unknowns(gname: str, items: list[Any]) -> None:
+        for unk in items:
+            ucode = str(getattr(unk, "code", "") or getattr(unk, "rule_id", ""))
+            if ucode.endswith("_NO_SCANNED_FILES"):
+                continue
+            all_unknowns.append(
+                {
+                    "gate": gname,
+                    "code": ucode or "UNKNOWN",
+                    "file": _norm_rel_file(str(getattr(unk, "file", ".")), root),
+                    "line": int(getattr(unk, "line", 0) or 0),
+                    "detail": str(getattr(unk, "detail", "") or getattr(unk, "message", "")),
+                }
+            )
     excludes = sec_gate_mod._normalize_excludes(merged_excludes)
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
@@ -582,6 +621,7 @@ def run_deliver_gate(
                 "checked": [],
                 "failures": [],
                 "findings": [],
+                "unknowns": [],
                 "diff_base": diff_base,
             }
 
@@ -673,7 +713,7 @@ def run_deliver_gate(
                 if dataclasses.is_dataclass(unk):
                     unk = dataclasses.replace(unk, file=rel)
                 collected_unknowns.append(unk)
-        return scanned, _keep(collected), collected_unknowns, had_error
+        return scanned, _keep(collected), _keep(collected_unknowns), had_error
 
     changed_doc_files = (
         {
@@ -761,10 +801,13 @@ def run_deliver_gate(
         if ui_err:
             failures.append("ui_gate: ERROR")
         elif ui_findings or (strict_unknown and ui_unknowns):
+            _add_unknowns("ui_gate", ui_unknowns)
             failures.append(
                 f"ui_gate: {len(ui_findings)} finding(s), {len(ui_unknowns)} unknown(s)"
                 f"{_fmt_sample(ui_findings)}"
             )
+        elif ui_unknowns:
+            _add_unknowns("ui_gate", ui_unknowns)
     elif run_ui:
         ui_rep = ui_gate_mod.check_path_report(
             root,
@@ -781,10 +824,13 @@ def run_deliver_gate(
         if ui_rep.status == "ERROR":
             failures.append("ui_gate: ERROR")
         elif not no_ui and (ui_findings or (strict_unknown and ui_rep.unknowns)):
+            _add_unknowns("ui_gate", ui_rep.unknowns)
             failures.append(
                 f"ui_gate: {len(ui_findings)} finding(s), {len(ui_rep.unknowns)} unknown(s)"
                 f"{_fmt_sample(ui_findings)}"
             )
+        elif not no_ui and ui_rep.unknowns:
+            _add_unknowns("ui_gate", ui_rep.unknowns)
 
     run_be = (not is_single) or single_ext in {
         ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs",
@@ -806,10 +852,13 @@ def run_deliver_gate(
         if be_err:
             failures.append("be_gate: ERROR")
         elif be_findings or (strict_unknown and be_unknowns):
+            _add_unknowns("be_gate", be_unknowns)
             failures.append(
                 f"be_gate: {len(be_findings)} finding(s), {len(be_unknowns)} unknown(s)"
                 f"{_fmt_sample(be_findings)}"
             )
+        elif be_unknowns:
+            _add_unknowns("be_gate", be_unknowns)
     elif run_be:
         be_rep = be_gate_mod.check_path_report(
             root,
@@ -825,10 +874,13 @@ def run_deliver_gate(
         if be_rep.status == "ERROR":
             failures.append("be_gate: ERROR")
         elif be_rep.scanned_files > 0 and (be_findings or (strict_unknown and be_rep.unknowns)):
+            _add_unknowns("be_gate", be_rep.unknowns)
             failures.append(
                 f"be_gate: {len(be_findings)} finding(s), {len(be_rep.unknowns)} unknown(s)"
                 f"{_fmt_sample(be_findings)}"
             )
+        elif be_rep.scanned_files > 0 and be_rep.unknowns:
+            _add_unknowns("be_gate", be_rep.unknowns)
 
     run_sec = (not is_single) or single_ext in {
         ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
@@ -850,10 +902,13 @@ def run_deliver_gate(
         if sec_err:
             failures.append("sec_gate: ERROR")
         elif sec_findings or (strict_unknown and sec_unknowns):
+            _add_unknowns("sec_gate", sec_unknowns)
             failures.append(
                 f"sec_gate: {len(sec_findings)} finding(s), {len(sec_unknowns)} unknown(s)"
                 f"{_fmt_sample(sec_findings)}"
             )
+        elif sec_unknowns:
+            _add_unknowns("sec_gate", sec_unknowns)
     elif run_sec:
         sec_rep = sec_gate_mod.check_path_report(
             root,
@@ -871,10 +926,13 @@ def run_deliver_gate(
         if sec_rep.status == "ERROR":
             failures.append("sec_gate: ERROR")
         elif not no_sec and (sec_findings or (strict_unknown and sec_rep.unknowns)):
+            _add_unknowns("sec_gate", sec_rep.unknowns)
             failures.append(
                 f"sec_gate: {len(sec_findings)} finding(s), {len(sec_rep.unknowns)} unknown(s)"
                 f"{_fmt_sample(sec_findings)}"
             )
+        elif not no_sec and sec_rep.unknowns:
+            _add_unknowns("sec_gate", sec_rep.unknowns)
 
     run_db = (not is_single) or single_ext in {".py", ".sql", ".prisma", ".ts", ".js"}
     if run_db:
@@ -1135,7 +1193,7 @@ def run_deliver_gate(
     if tier in {"full", "heavy"}:
         checked.append("l3b_runner")
         l3b_rep = l3b_runner.run_l3b(
-            root, require_runtime=require_runtime, allow_skipped=(not require_runtime)
+            root, require_runtime=require_runtime, allow_skipped=allow_skipped_engines
         )
         if not l3b_rep.get("passed"):
             failures.append(f"l3b_runner: {l3b_rep.get('status')}")
@@ -1240,6 +1298,7 @@ def run_deliver_gate(
         "checked": checked,
         "failures": failures,
         "findings": all_findings,
+        "unknowns": all_unknowns,
     }
     if owners_summary:
         out["owners_summary"] = dict(
@@ -1276,6 +1335,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--allow-unknown", action="store_true")
         p.add_argument("--no-suppress", action="store_true")
         p.add_argument("--require-runtime", action="store_true")
+        p.add_argument("--allow-skipped-engines", action="store_true")
         p.add_argument("--prd", type=Path, default=None)
         p.add_argument("--arch", type=Path, default=None)
         p.add_argument("--impl", type=Path, action="append", default=[])
@@ -1880,8 +1940,7 @@ def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> 
     count = 0 if passed else (int(prev_val) if isinstance(prev_val, int) else 0) + 1
     raw_data[file_key] = count
     try:
-        state_root.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(raw_data), encoding='utf-8')
+        _save_json_dict(state_root, state_file, raw_data)
     except OSError:
         pass
     return count
@@ -1914,8 +1973,7 @@ def _update_doom_loop_state(
     hist = [str(x) for x in hist[-4:]] + [call_id]
     raw_data['__tool_history__'] = hist
     try:
-        state_root.mkdir(parents=True, exist_ok=True)
-        state_file.write_text(json.dumps(raw_data), encoding='utf-8')
+        _save_json_dict(state_root, state_file, raw_data)
     except OSError:
         pass
     return hist.count(call_id)
@@ -2643,6 +2701,7 @@ def main(argv: list[str] | None = None) -> int:
         diff_base=args.diff_base,
         diff_tracked_only=args.diff_tracked_only,
         fail_on=args.fail_on,
+        allow_skipped_engines=args.allow_skipped_engines,
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

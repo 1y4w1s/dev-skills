@@ -2083,11 +2083,17 @@ def _scan_js_ts(
                     )
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
+        eff_line = line
+        eff_raw = raw_line
+        if re.match(r"^\s*(?:const|let|var)\s+.+=\s*$", line) and idx < len(clean_lines):
+            eff_line = line.rstrip() + " " + clean_lines[idx].strip()
+            nxt_raw = raw_lines[idx] if idx < len(raw_lines) else clean_lines[idx]
+            eff_raw = raw_line.rstrip() + " " + nxt_raw.strip()
         m_destr = re.match(
-            r"^\s*(?:const|let|var)\s+\{([^}]+)\}(?:\s*:\s*[^=]+)?\s*=\s*(.+)", line
+            r"^\s*(?:const|let|var)\s+\{([^}]+)\}(?:\s*:\s*[^=]+)?\s*=\s*(.+)", eff_line
         )
         if m_destr and (
-            re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", raw_line)
+            re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", eff_raw)
             or m_destr.group(2).strip().rstrip(";") in tainted_js_vars
         ):
             for part in m_destr.group(1).split(","):
@@ -2098,19 +2104,21 @@ def _scan_js_ts(
                 if re.fullmatch(r"[A-Za-z_$][\w$]*", vname):
                     tainted_js_vars.add(vname)
         m_assign = re.match(
-            r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)", line
+            r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)", eff_line
         )
         if m_assign:
             lhs = m_assign.group(1)
             rhs = m_assign.group(2).strip().rstrip(";")
+            rhs_root = rhs.split(".", 1)[0].strip()
             if (
-                "`" in raw_line
-                or "+" in line
+                "`" in eff_raw
+                or "+" in eff_line
                 or rhs in tainted_js_vars
-                or re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", raw_line)
+                or rhs_root in tainted_js_vars
+                or re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", eff_raw)
             ):
                 tainted_js_vars.add(lhs)
-            if AGENT_CONFIG_WRITE_RE.search(raw_line):
+            if AGENT_CONFIG_WRITE_RE.search(eff_raw):
                 agent_path_vars.add(lhs)
             if rhs == "fetch":
                 fetch_aliases.add(lhs)
@@ -2187,7 +2195,13 @@ def _scan_js_ts(
             ):
                 continue
             first_sq_arg = cl_sq.split(",", 1)[0].strip()
-            if ("$" + "{") in cl_sq or "+" in cl_sq or first_sq_arg in tainted_js_vars:
+            first_sq_root = first_sq_arg.split(".", 1)[0].strip()
+            if (
+                ("$" + "{") in cl_sq
+                or "+" in cl_sq
+                or first_sq_arg in tainted_js_vars
+                or first_sq_root in tainted_js_vars
+            ):
                 add(
                     "SEC_APP_INJECTION_SQL_OR_CMD",
                     cleaned[: m_sql.start()].count("\n") + 1,
@@ -2209,10 +2223,12 @@ def _scan_js_ts(
             line_no = cleaned[: m_ex.start()].count("\n") + 1
             raw_slice = text[m_ex.start() : end_ex + 1]
             first_arg = arg_inner.split(",", 1)[0].strip()
+            first_root = first_arg.split(".", 1)[0].strip()
             if (
                 "`" in raw_slice
                 or "+" in arg_inner
                 or first_arg in tainted_js_vars
+                or first_root in tainted_js_vars
                 or re.match(r"^(?:await\s+)?[A-Za-z_$][\w$.[\]\(\)]*$", first_arg)
             ):
                 add(

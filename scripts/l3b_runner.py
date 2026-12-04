@@ -313,6 +313,7 @@ def run_l3b(
         return {"status": "ERROR", "passed": False, "results": [], "reason": "target not found"}
     buckets = _collect_targets(root)
     specs: list[tuple[str, str, list[str]]] = []
+    results: list[EngineResult] = []
     if buckets["code"]:
         rules_fp = Path(__file__).resolve().parent.parent / "rules" / "semgrep.yml"
         if rules_fp.is_file():
@@ -321,6 +322,16 @@ def run_l3b(
                     "semgrep",
                     "security/backend",
                     ["semgrep", "scan", "--config", str(rules_fp), "--error", "--quiet", str(root)],
+                )
+            )
+        else:
+            results.append(
+                EngineResult(
+                    "semgrep",
+                    "security/backend",
+                    "SKIPPED_MISSING_RUNTIME",
+                    None,
+                    f"rules file missing: {rules_fp}",
                 )
             )
     if buckets["sql"]:
@@ -345,7 +356,6 @@ def run_l3b(
         if any(f.suffix.lower() in {".ts", ".tsx", ".js", ".jsx"} for f in buckets["code"]):
             specs.append(("stryker", "testing", ["stryker", "run"]))
 
-    results: list[EngineResult] = []
     for eng, dom, cmd in specs:
         if which_fn(eng) is None:
             results.append(

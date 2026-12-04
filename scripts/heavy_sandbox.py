@@ -282,7 +282,53 @@ def run_pg_migration_replay(
             return {"status": "PASS", "applied": alembic_cnt, "engine": "alembic-ast"}
         return {"status": "N/A", "applied": 0, "reason": "no sql migrations"}
     blob = "\n".join(sf.read_text(encoding="utf-8") for sf in sql_files)
-    sql_no_comments = re.sub(r"/\*.*?\*/|--[^\n]*", " ", blob, flags=re.S)
+    out_chars: list[str] = []
+    i = 0
+    n = len(blob)
+    depth = 0
+    in_sq = False
+    while i < n:
+        ch = blob[i]
+        nxt = blob[i + 1] if i + 1 < n else ""
+        if in_sq:
+            out_chars.append(ch)
+            if ch == "'":
+                if nxt == "'":
+                    out_chars.append(nxt)
+                    i += 2
+                    continue
+                in_sq = False
+            i += 1
+            continue
+        if depth > 0:
+            if ch == "/" and nxt == "*":
+                depth += 1
+                i += 2
+                continue
+            if ch == "*" and nxt == "/":
+                depth -= 1
+                if depth == 0:
+                    out_chars.append(" ")
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            continue
+        if ch == "-" and nxt == "-":
+            nl = blob.find("\n", i + 2)
+            out_chars.append(" ")
+            if nl == -1:
+                break
+            i = nl
+            continue
+        if ch == "'":
+            in_sq = True
+        out_chars.append(ch)
+        i += 1
+    sql_no_comments = "".join(out_chars)
     m_bad = _PG_INVALID_RE.search(sql_no_comments)
     if m_bad:
         return {

@@ -1371,6 +1371,23 @@ class TestSecGate(unittest.TestCase):
             inj = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
             self.assertEqual(len(inj), 2, inj)
 
+    def test_ts_multiline_and_member_taint_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "multiline_member.ts"
+            fp.write_text(
+                "app.post('/m', (req, res) => {\n"
+                "  const payload: ReqBody = req.body;\n"
+                "  db.query(payload.id);\n"
+                "  const q: string =\n"
+                "    req.query.sql;\n"
+                "  db.query(q);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            inj = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
+            self.assertEqual(len(inj), 2, inj)
+
     def test_ts_type_annotated_taint_reaches_sql(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fp = Path(tmp) / "typed.ts"
