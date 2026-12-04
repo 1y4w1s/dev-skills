@@ -336,6 +336,23 @@ DOM_AUDIT_JS = """
     }
   }
 
+  const missingA11y = [];
+  for (const el of queryAllDeep("button, a[href], input:not([type=hidden]), [role=button]")) {
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    if (cs.display === "none" || cs.visibility === "hidden") continue;
+    const txt = (el.innerText || el.value || "").trim();
+    const al = (
+      el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")
+      || el.getAttribute("title") || ""
+    ).trim();
+    const id = el.getAttribute("id");
+    const sel = id ? ("label[for=" + CSS.escape(id) + "]") : "";
+    const hasLbl = sel ? Boolean(document.querySelector(sel)) : false;
+    if (!txt && !al && !hasLbl) missingA11y.push({ tag: el.tagName.toLowerCase(), id: id || null });
+  }
+
   return {
     horizontal_overflow_px: overflowPx,
     broken_images: brokenImages,
@@ -344,6 +361,7 @@ DOM_AUDIT_JS = """
     missing_tabular_nums: missingTabularNums,
     low_contrast: lowContrast.slice(0, 20),
     skipped_contrast_count: skippedContrastCount,
+    missing_accessible_names: missingA11y.slice(0, 20),
     cross_origin_iframes: crossOriginIframes,
     active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
     nowrap_audit: {
@@ -461,6 +479,20 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                     page.keyboard.press("Escape")
         except Exception as exc:  # noqa: BLE001
             issues.append({"kind": "interaction_click_error", "detail": str(exc)[:100]})
+    if count > 0:
+        try:
+            page.keyboard.press("Tab")
+            kb = page.evaluate(
+                "() => { const a = document.activeElement; if (!a) return {}; "
+                "const cs = getComputedStyle(a); return { tag: a.tagName, "
+                "ring: cs.outlineStyle !== 'none' || cs.boxShadow !== 'none' }; }"
+            )
+            if isinstance(kb, dict) and kb.get("tag") == "BODY":
+                issues.append({"kind": "keyboard_tab_stuck"})
+            elif isinstance(kb, dict) and kb.get("tag") and not kb.get("ring", True):
+                issues.append({"kind": "missing_focus_ring", "tag": kb["tag"]})
+        except Exception:
+            pass
     return issues
 
 
@@ -552,6 +584,7 @@ def probe_target(
                     or bool(dom_metrics["small_hit_targets"])
                     or bool(dom_metrics["missing_tabular_nums"])
                     or bool(dom_metrics["low_contrast"])
+                    or bool(dom_metrics.get("missing_accessible_names"))
                     or bool(reduced_violations)
                     or bool(interaction_issues)
                 )
