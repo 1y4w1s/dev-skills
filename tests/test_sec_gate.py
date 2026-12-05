@@ -1501,6 +1501,33 @@ class TestSecGate(unittest.TestCase):
                 ["SEC_APP_UNSAFE_DESER_OR_EVAL"],
             )
 
+    def test_go_and_rust_cross_file_bola_with_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "auth.go").write_text(
+                "package main\n"
+                "func verifyOwner(actor_id string) int {\n"
+                "    if actor_id == \"\" { return http.StatusForbidden }\n"
+                "    return 200\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "routes.go").write_text(
+                "package main\n"
+                "func setup(r *Router) {\n"
+                "    r.GET(\"/items/:id\", func(c *Context) { verifyOwner(c.Param(\"id\")) })\n"
+                "    r.DELETE(\"/items/:id\", func(c *Context) { db.Delete(c.Param(\"id\")) })\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            bola = [
+                (f.file, f.line)
+                for f in rep.findings
+                if f.rule_id == "SEC_APP_BOLA_MISSING_AUTHZ"
+            ]
+            self.assertEqual(bola, [("routes.go", 4)], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

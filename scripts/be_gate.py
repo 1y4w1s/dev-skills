@@ -1978,6 +1978,8 @@ def _scan_go_file(
     rel_path: Path,
     messages: dict[str, str],
     root_is_test_dir: bool = False,
+    repo_io_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
     try:
@@ -2032,6 +2034,27 @@ def _scan_go_file(
                     "unbounded go func() spawned inside loop",
                 )
             )
+        if repo_io_helpers:
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
+                cname = cm.group(1)
+                cands = {cname, cname.rsplit(".", 1)[-1]}
+                if cur_module and "." not in cname:
+                    cands.add(f"{cur_module}.{cname}")
+                if cands & repo_io_helpers:
+                    findings.append(
+                        Finding(
+                            "BE_N_PLUS_ONE_LOOP_IO",
+                            "error",
+                            rel_str,
+                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            messages.get(
+                                "BE_N_PLUS_ONE_LOOP_IO",
+                                "Avoid I/O or DB queries inside loops (N+1)",
+                            ),
+                            f"loop calls I/O helper {cname}()",
+                        )
+                    )
+                    break
     go_peak = _max_brace_nesting(cleaned)
     if go_peak > 6:
         findings.append(
@@ -2109,6 +2132,8 @@ def _scan_rust_file(
     rel_path: Path,
     messages: dict[str, str],
     root_is_test_dir: bool = False,
+    repo_io_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
     try:
@@ -2138,6 +2163,41 @@ def _scan_rust_file(
                 f".{m.group(1)}() in non-test Rust code can panic in production",
             )
         )
+    if repo_io_helpers:
+        for m_lp in re.finditer(r"\b(?:for|while)\b[^{;\n]*\{", cleaned):
+            b_start = m_lp.end() - 1
+            depth = 0
+            b_end = b_start
+            while b_end < len(cleaned):
+                ch = cleaned[b_end]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                b_end += 1
+            body = cleaned[b_start : b_end + 1]
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", body):
+                cname = cm.group(1).replace("::", ".")
+                cands = {cname, cname.rsplit(".", 1)[-1]}
+                if cur_module and "." not in cname:
+                    cands.add(f"{cur_module}.{cname}")
+                if cands & repo_io_helpers:
+                    findings.append(
+                        Finding(
+                            "BE_N_PLUS_ONE_LOOP_IO",
+                            "error",
+                            rel_str,
+                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            messages.get(
+                                "BE_N_PLUS_ONE_LOOP_IO",
+                                "Avoid I/O or DB queries inside loops (N+1)",
+                            ),
+                            f"loop calls I/O helper {cname}()",
+                        )
+                    )
+                    break
     rs_peak = _max_brace_nesting(cleaned)
     if rs_peak > 6:
         findings.append(
@@ -2195,9 +2255,15 @@ def _scan_backend_worker(
             repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
         )
     elif ext == ".go":
-        f_list, u_list = _scan_go_file(py_path, rel_path, messages, root_is_test_dir)
+        f_list, u_list = _scan_go_file(
+            py_path, rel_path, messages, root_is_test_dir,
+            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+        )
     elif ext == ".rs":
-        f_list, u_list = _scan_rust_file(py_path, rel_path, messages, root_is_test_dir)
+        f_list, u_list = _scan_rust_file(
+            py_path, rel_path, messages, root_is_test_dir,
+            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+        )
     else:
         f_list, u_list = _scan_js_ts_file(
             py_path, rel_path, messages, root_is_test_dir,
@@ -2255,7 +2321,9 @@ def check_path_report(
             ],
         )
 
-    py_abs = [p for p, _ in py_files if p.suffix.lower() in {".py", *JS_TS_EXTENSIONS}]
+    py_abs = [
+        p for p, _ in py_files if p.suffix.lower() in {".py", ".go", ".rs", *JS_TS_EXTENSIONS}
+    ]
     idx_root = target
     only_idx = None
     if target.is_file():

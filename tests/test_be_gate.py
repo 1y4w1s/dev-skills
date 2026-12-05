@@ -987,5 +987,36 @@ class TestBeGate(unittest.TestCase):
             http_hits = [f.file for f in rep.findings if f.rule_id == "BE_HTTP_MISSING_TIMEOUT"]
             self.assertEqual(http_hits, ["client.py"], rep.findings)
 
+    def test_go_and_rust_cross_file_n_plus_one_from_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "store.go").write_text(
+                "package main\n"
+                "func fetchRow(id string) { db.Query(id) }\n",
+                encoding="utf-8",
+            )
+            (base / "handler.go").write_text(
+                "package main\n"
+                "func handle(ids []string) {\n"
+                "    for _, id := range ids { fetchRow(id) }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "repo.rs").write_text(
+                "pub async fn load_item(pool: &Pool) {\n"
+                "    sqlx::query(\"SELECT 1\").fetch_one(pool).await;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "svc.rs").write_text(
+                "pub async fn run_all(ids: Vec<i64>, pool: &Pool) {\n"
+                "    for _id in ids { load_item(pool).await; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            n1_files = sorted(f.file for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO")
+            self.assertEqual(n1_files, ["handler.go", "svc.rs"], rep.findings)
+
 if __name__ == "__main__":
     unittest.main()

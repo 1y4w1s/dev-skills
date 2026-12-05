@@ -60,12 +60,14 @@ SKIP_DIRS = {
 
 PY_EXTS = {".py"}
 JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+GO_RS_EXTS = {".go", ".rs"}
 YAML_EXTS = {".yml", ".yaml"}
 SH_EXTS = {".sh", ".bash"}
 MCP_FILENAMES = {"mcp.json", ".mcp.json", "claude_desktop_config.json"}
 SUPPORTED_EXTS = (
     PY_EXTS
     | JS_TS_EXTS
+    | GO_RS_EXTS
     | YAML_EXTS
     | SH_EXTS
     | {".vue", ".json", ".pth", ".txt", ".toml", ".lock"}
@@ -2176,6 +2178,81 @@ _BROWSER_JS_RE = re.compile(
 )
 
 
+def _scan_go_rust(
+    text: str,
+    rel: str,
+    ext: str,
+    messages: dict[str, str],
+    repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
+) -> list[Finding]:
+    if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
+        return []
+    findings: list[Finding] = []
+
+    def add(rule_id: str, line: int, detail: str) -> None:
+        findings.append(
+            Finding(rule_id, "error", rel, line, messages.get(rule_id, rule_id), detail)
+        )
+
+    def _has_authz_call(snip: str) -> bool:
+        if re.search(
+            r"\b(?:authz|permission|authorize|current_user|actor_id|owner_id|tenant_id|40[13])\b",
+            snip,
+            re.I,
+        ):
+            return True
+        if not repo_authz_helpers:
+            return False
+        for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", snip):
+            cn = cm.group(1).replace("::", ".")
+            cands = {cn, cn.rsplit(".", 1)[-1]}
+            if cur_module and "." not in cn:
+                cands.add(f"{cur_module}.{cn}")
+            if cands & repo_authz_helpers:
+                return True
+            short = cn.rsplit(".", 1)[-1]
+            if "." not in cn and any(a.endswith(f".{short}") for a in repo_authz_helpers):
+                return True
+        return False
+
+    if ext == ".go":
+        for m in re.finditer(r'\bexec\.Command\s*\(\s*(?:"sh"|"bash")\s*,\s*"-c"', text):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "exec.Command shell")
+        for m in re.finditer(r"\bInsecureSkipVerify\s*:\s*true\b", text):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_CRYPTO_JWT_CORS", ln, "TLS InsecureSkipVerify")
+        for m in re.finditer(
+            r'\.\s*(?:GET|POST|PUT|PATCH|DELETE|HandleFunc)\s*\(\s*'
+            r'"[^"]*(?::|\{)[^"]*id[^"]*"\s*,\s*func\s*\([^)]*\)\s*\{',
+            text,
+            re.I,
+        ):
+            ln = text[: m.start()].count("\n") + 1
+            snip = text[m.start() : m.end() + 400]
+            if not _has_authz_call(snip):
+                add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Go ID route missing authz/ownership check")
+    else:
+        for m in re.finditer(
+            r'\bCommand::new\s*\(\s*(?:"sh"|"bash")\s*\)\s*\.arg\s*\(\s*"-c"', text
+        ):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "Command::new shell")
+        for m in re.finditer(r"\bdanger_accept_invalid_certs\s*\(\s*true\s*\)", text):
+            add("SEC_APP_CRYPTO_JWT_CORS", text[: m.start()].count("\n") + 1, "TLS invalid certs")
+        for m in re.finditer(
+            r'#\[\s*(?:get|post|put|patch|delete)\s*\(\s*"[^"]*\{[^"]*id[^"]*\}[^"]*"\s*\)\s*\]',
+            text,
+            re.I,
+        ):
+            ln = text[: m.start()].count("\n") + 1
+            snip = text[m.start() : m.end() + 400]
+            if not _has_authz_call(snip):
+                add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Rust ID route missing authz/ownership check")
+    return findings
+
+
 def _is_test_rel(rel: str) -> bool:
     norm = rel.replace('\\', '/').lower()
     parts = [p for p in norm.split('/') if p]
@@ -3116,6 +3193,7 @@ def check_path_report(
 
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
     js_ts_candidates = [p for p in candidates if p.suffix.lower() in JS_TS_EXTS]
+    go_rs_candidates = [p for p in candidates if p.suffix.lower() in GO_RS_EXTS]
     idx_root = target
     only_idx = None
     if is_single:
@@ -3131,7 +3209,7 @@ def check_path_report(
     else:
         repo_authz_helpers = (
             frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
-            if (py_candidates or js_ts_candidates)
+            if (py_candidates or js_ts_candidates or go_rs_candidates)
             else frozenset()
         )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
@@ -3252,6 +3330,24 @@ def check_path_report(
                 ]
             findings.extend(f_js_ts)
             unknowns.extend(u_js_ts)
+        elif ext in GO_RS_EXTS:
+            gr_rel_idx = (
+                p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
+            )
+            f_gr = _scan_go_rust(
+                text,
+                gr_rel_idx if is_single else rel,
+                ext,
+                messages,
+                repo_authz_helpers=repo_authz_helpers,
+                cur_module=repo_index.rel_to_module(gr_rel_idx),
+            )
+            if is_single:
+                f_gr = [
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    for f in f_gr
+                ]
+            findings.extend(f_gr)
         elif ext in YAML_EXTS:
             if p.name.lower() in {"docker-compose.yml", "docker-compose.yaml"}:
                 for idx, ln in enumerate(text.splitlines(), start=1):
