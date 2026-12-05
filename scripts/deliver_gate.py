@@ -162,6 +162,16 @@ _CONTRACT_HINT_PARTS = {
 }
 
 
+def _has_exact_doc_index(root: Path) -> bool:
+    docs_dir = root / 'docs'
+    if not docs_dir.is_dir():
+        return False
+    try:
+        return 'INDEX.md' in {item.name for item in docs_dir.iterdir() if item.is_file()}
+    except OSError:
+        return False
+
+
 def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str:
     if profile != 'auto':
         return profile
@@ -169,8 +179,7 @@ def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str
         return 'lite'
     if (
         (root / '.github' / 'workflows').is_dir()
-        or (root / 'docs' / 'INDEX.md').is_file()
-        or (root / 'docs' / 'index.md').is_file()
+        or _has_exact_doc_index(root)
     ):
         return 'standard'
     code_count = 0
@@ -852,9 +861,7 @@ def run_deliver_gate(
         if diff_active
         else None
     )
-    has_doc_index = (
-        (root / "docs" / "INDEX.md").is_file() or (root / "docs" / "index.md").is_file()
-    )
+    has_doc_index = _has_exact_doc_index(root)
     if (
         not is_lite
         and (root / "docs").is_dir()
@@ -1299,7 +1306,12 @@ def run_deliver_gate(
                 f"handoff_gate: {hf.get('status')} ({len(hf.get('findings', []))} finding(s))"
             )
 
-    if (root / "migrations").is_dir():
+    mig_relevant = (not diff_active) or any(
+        Path(r).suffix.lower() in {'.sql', '.prisma'}
+        or 'migrations' in {part.lower() for part in Path(r).parts}
+        for r in changed_rel_files
+    )
+    if (root / "migrations").is_dir() and mig_relevant:
         checked.append("l3b_migration_replay")
         mig_res = l3b_runner.probe_sqlite_migrations(root)
         if mig_res.status == "FAIL":

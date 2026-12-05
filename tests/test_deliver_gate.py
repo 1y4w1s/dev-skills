@@ -1504,5 +1504,31 @@ class TestDeliverGate(unittest.TestCase):
             self.assertIn('be_gate', rep['checked'])
 
 
+    def test_lowercase_docs_index_not_auto_opted_in_and_diff_skips_unrelated_migrations(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ['git', 'init'],
+                ['git', 'config', 'user.email', 't@example.com'],
+                ['git', 'config', 'user.name', 'T'],
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / 'docs').mkdir()
+            (repo / 'docs' / 'index.md').write_text('# MkDocs Home\n', encoding='utf-8')
+            (repo / 'migrations').mkdir()
+            sql_fp = repo / 'migrations' / '001.sql'
+            sql_fp.write_text('CREATE TABLE t (id INT);\n', encoding='utf-8')
+            (repo / 'app.py').write_text('def ok() -> int:\n    return 1\n', encoding='utf-8')
+            for cmd in (['git', 'add', '.'], ['git', 'commit', '-m', 'init']):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / 'app.py').write_text('def ok() -> int:\n    return 2\n', encoding='utf-8')
+            rep_full = deliver_gate.run_deliver_gate(repo, profile='auto')
+            self.assertNotIn('doc_gate', rep_full['checked'])
+            rep_diff = deliver_gate.run_deliver_gate(repo, diff_base='HEAD', profile='auto')
+            self.assertNotIn('l3b_migration_replay', rep_diff['checked'])
+
+
 if __name__ == "__main__":
     unittest.main()
