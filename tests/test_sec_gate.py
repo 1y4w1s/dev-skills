@@ -1423,6 +1423,11 @@ class TestSecGate(unittest.TestCase):
                 encoding='utf-8',
             )
             rep = sec_gate.check_path_report(base, lang='en')
+            (base / 'tests' / 'route.test.ts').write_text(
+                "app.get('/items/:id', (c) => c.text(c.req.param('id')));\n",
+                encoding='utf-8',
+            )
+            rep = sec_gate.check_path_report(base, lang='en')
             self.assertEqual([f.file for f in rep.findings], ['src/evil.ts'])
             ssrf_unks = [u for u in rep.unknowns if u.code == 'SEC_SSRF_UNVALIDATED_DYNAMIC_URL']
             self.assertEqual(ssrf_unks, [])

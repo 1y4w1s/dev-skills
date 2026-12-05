@@ -2326,50 +2326,53 @@ def _scan_js_ts(
                 text[: m_co.start()].count("\n") + 1,
                 "cors({ origin: *, credentials: true })",
             )
-    for m_route in re.finditer(
-        r"\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]*\/:[a-zA-Z_]*id\b[^'\"]*)['\"]\s*,",
-        text,
-        re.IGNORECASE,
-    ):
-        ln = text[: m_route.start()].count("\n") + 1
-        open_p = text.find("(", m_route.start())
-        end_p = _extract_balanced_call(text, open_p) if open_p != -1 else -1
-        tail_snip = (
-            text[m_route.end() : end_p]
-            if end_p > m_route.end()
-            else text[m_route.end() : m_route.end() + 200]
-        )
-        if (
-            not BOLA_AUTHZ_RE.search(tail_snip)
-            and not re.search(
-                r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
-                tail_snip,
-            )
-            and not _js_snip_has_authz_helper(
-                tail_snip, js_imports, cur_module, repo_authz_helpers
-            )
-        ):
-            add(
-                "SEC_APP_BOLA_MISSING_AUTHZ",
-                ln,
-                f"Route '{m_route.group(1)}' handler missing auth/tenant ownership check",
-            )
-    if "@Controller" in text:
-        for m_nest in re.finditer(
-            r"@(?:Get|Post|Put|Patch|Delete)\s*\(\s*['\x22]([^'\x22]*:[a-zA-Z_]*id\b[^'\x22]*)['\x22]\s*\)",
+    if not _is_test_rel(rel):
+        for m_route in re.finditer(
+            r"\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]*\/:[a-zA-Z_]*id\b[^'\"]*)['\"]\s*,",
             text,
-            re.I,
+            re.IGNORECASE,
         ):
-            ln = text[: m_nest.start()].count("\n") + 1
-            win = text[max(0, m_nest.start() - 120) : m_nest.end() + 240]
-            if not re.search(
-                r"(?:@UseGuards|req\.user|currentUser|authorize|403|forbidden)", win, re.I
-            ) and not _js_snip_has_authz_helper(win, js_imports, cur_module, repo_authz_helpers):
+            ln = text[: m_route.start()].count("\n") + 1
+            open_p = text.find("(", m_route.start())
+            end_p = _extract_balanced_call(text, open_p) if open_p != -1 else -1
+            tail_snip = (
+                text[m_route.end() : end_p]
+                if end_p > m_route.end()
+                else text[m_route.end() : m_route.end() + 200]
+            )
+            if (
+                not BOLA_AUTHZ_RE.search(tail_snip)
+                and not re.search(
+                    r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
+                    tail_snip,
+                )
+                and not _js_snip_has_authz_helper(
+                    tail_snip, js_imports, cur_module, repo_authz_helpers
+                )
+            ):
                 add(
                     "SEC_APP_BOLA_MISSING_AUTHZ",
                     ln,
-                    f"NestJS route {m_nest.group(1)!r} missing auth/guard check",
+                    f"Route '{m_route.group(1)}' handler missing auth/tenant ownership check",
                 )
+        if "@Controller" in text:
+            for m_nest in re.finditer(
+                r"@(?:Get|Post|Put|Patch|Delete)\s*\(\s*['\x22]([^'\x22]*:[a-zA-Z_]*id\b[^'\x22]*)['\x22]\s*\)",
+                text,
+                re.I,
+            ):
+                ln = text[: m_nest.start()].count("\n") + 1
+                win = text[max(0, m_nest.start() - 120) : m_nest.end() + 240]
+                if not re.search(
+                    r"(?:@UseGuards|req\.user|currentUser|authorize|403|forbidden)", win, re.I
+                ) and not _js_snip_has_authz_helper(
+                    win, js_imports, cur_module, repo_authz_helpers
+                ):
+                    add(
+                        "SEC_APP_BOLA_MISSING_AUTHZ",
+                        ln,
+                        f"NestJS route {m_nest.group(1)!r} missing auth/guard check",
+                    )
     return findings, unknowns
 
 

@@ -438,6 +438,30 @@ def _scan_go_rs_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Fin
     return findings
 
 
+def _balanced_js_paren(raw: str, open_idx: int) -> int:
+    depth = 0
+    i = open_idx
+    quote: str | None = None
+    while i < len(raw):
+        ch = raw[i]
+        if quote is not None:
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"', '`'):
+            quote = ch
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
 def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
     findings: list[Finding] = []
@@ -509,24 +533,18 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     "expect inside catch without expect.assertions()",
                 )
             )
-    for m_it in re.finditer(r"\b(?:it|test)\s*\(", raw):
-        hdr = raw[m_it.end() : m_it.end() + 240]
-        m_cb = re.search(r"=>\s*\{|\bfunction\b[^{]*\{", hdr)
-        pos = (m_it.end() + m_cb.end() - 1) if m_cb else raw.find("{", m_it.end())
-        if pos == -1:
+    for m_it in re.finditer(r"(?<![.\w$])(?:it|test)\s*\(", raw):
+        open_p = m_it.end() - 1
+        end_call = _balanced_js_paren(raw, open_p)
+        if end_call == -1:
             continue
-        depth = 0
-        end_pos = pos
-        while end_pos < len(raw):
-            if raw[end_pos] == "{":
-                depth += 1
-            elif raw[end_pos] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            end_pos += 1
-        body = raw[pos : end_pos + 1]
-        if not re.search(r"\b(?:expect|assert|verify)(?:\w*|\.[A-Za-z_]\w*)\s*\(", body):
+        body = raw[open_p : end_call + 1]
+        if not re.search(r"=>\s*|\bfunction\b", body):
+            continue
+        if not re.search(
+            r"\b(?:expect|assert|verify)(?:\w*|\.[A-Za-z_]\w*)(?:<[^>\n]+>)?\s*\(",
+            body,
+        ):
             ln = raw[: m_it.start()].count("\n") + 1
             findings.append(
                 Finding(

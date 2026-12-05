@@ -234,6 +234,15 @@ class TestTestGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(test_gate.check_path_report(node_assert, lang="en").status, "PASS")
+            vitest_cases = base / 'vitest_cases.test.ts'
+            vitest_cases.write_text(
+                "it('returns {brace}', () => expect(res).toBe(1));\n"
+                "it('generic', () => { expectTypeOf<string>('a').toBeString(); });\n"
+                "it('helper', runSharedCase);\n",
+                encoding='utf-8',
+            )
+            self.assertEqual(test_gate.check_path_report(vitest_cases, lang='en').status, 'PASS')
+
 
 if __name__ == "__main__":
     unittest.main()
