@@ -67,6 +67,26 @@ class TestMutationProbe(unittest.TestCase):
             self.assertEqual(rep.status, "PASS", rep)
             self.assertEqual(rep.killed, 1)
 
+    def test_go_rust_java_mutation_collection_and_test_exclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "ok.go").write_text(
+                "package main\nfunc eq(a, b int) bool { return a == b }\n", encoding="utf-8"
+            )
+            (base / "ok_test.go").write_text("package main\n", encoding="utf-8")
+            (base / "lib.rs").write_text(
+                "pub fn ge(a: i32) -> bool { a >= 10 }\n", encoding="utf-8"
+            )
+            (base / "App.java").write_text(
+                "class App { boolean ok(boolean a, boolean b) { return a && b; } }\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(mutation_probe._is_test_py(Path("ok_test.go")))
+            self.assertTrue(mutation_probe._is_test_py(Path("AppTest.java")))
+            self.assertIn("!=", mutation_probe._collect_js_mutants(base / "ok.go", 2)[0][2])
+            self.assertIn("<", mutation_probe._collect_js_mutants(base / "lib.rs", 2)[0][2])
+            self.assertIn("||", mutation_probe._collect_js_mutants(base / "App.java", 2)[0][2])
+
 
 if __name__ == "__main__":
     unittest.main()

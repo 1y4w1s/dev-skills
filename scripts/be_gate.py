@@ -2410,7 +2410,7 @@ def _collect_backend_files(
         ):
             continue
         rel = p.relative_to(target)
-        if _is_excluded_py(rel, excludes):
+        if _is_excluded_py(rel, excludes) or gate_common.is_non_prod_path(rel):
             continue
         files.append((p, rel))
     return files

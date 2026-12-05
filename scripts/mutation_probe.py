@@ -47,6 +47,7 @@ class MutationReport:
 
 
 JS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
+BRACE_LANG_EXTS = JS_EXTS | {".go", ".rs", ".java"}
 
 
 def _is_test_py(rel: Path) -> bool:
@@ -56,7 +57,20 @@ def _is_test_py(rel: Path) -> bool:
     name = rel.name.lower()
     return (
         name.startswith("test_")
-        or name.endswith(("_test.py", ".test.js", ".test.ts", ".spec.js", ".spec.ts"))
+        or name.endswith(
+            (
+                "_test.py",
+                ".test.js",
+                ".test.ts",
+                ".spec.js",
+                ".spec.ts",
+                "_test.go",
+                "_test.rs",
+                "test.java",
+                "tests.java",
+                "it.java",
+            )
+        )
         or name == "conftest.py"
     )
 
@@ -64,9 +78,9 @@ def _is_test_py(rel: Path) -> bool:
 def _collect_js_mutants(src_path: Path, limit: int) -> list[tuple[int, str, str]]:
     lines = src_path.read_text(encoding="utf-8-sig").splitlines()
     mutants: list[tuple[int, str, str]] = []
-    repls = (
-        ("===", "!=="),
-        ("!==", "==="),
+    ext = src_path.suffix.lower()
+    is_js = ext in JS_EXTS
+    repls = ((("===", "!=="), ("!==", "===")) if is_js else (("==", "!="), ("!=", "=="))) + (
         (">=", "<"),
         ("<=", ">"),
         ("&&", "||"),
@@ -74,18 +88,23 @@ def _collect_js_mutants(src_path: Path, limit: int) -> list[tuple[int, str, str]
         (" true", " false"),
         (" false", " true"),
     )
+    skip_pfx = ("//", "/*", "*", "import ", "export type ", "package ", "use ", "mod ")
     for idx, ln in enumerate(lines):
         if len(mutants) >= limit:
             break
         s = ln.lstrip()
-        if s.startswith(("//", "/*", "*", "import ", "export type ")):
+        if s.startswith(skip_pfx):
             continue
         for old, new in repls:
             if old in ln:
                 mut_lines = list(lines)
                 mut_lines[idx] = ln.replace(old, new, 1)
                 mutants.append(
-                    (idx + 1, f"js flip {old.strip()} -> {new.strip()}", "\n".join(mut_lines))
+                    (
+                        idx + 1,
+                        f"{ext.lstrip('.')} flip {old.strip()} -> {new.strip()}",
+                        "\n".join(mut_lines),
+                    )
                 )
                 break
     return mutants
@@ -168,7 +187,7 @@ def _changed_py_from_diff(root: Path, diff_base: str) -> list[str]:
         rel = ln.strip().replace("\\", "/")
         p = root / rel
         if (
-            (rel.endswith(".py") or p.suffix.lower() in JS_EXTS)
+            (rel.endswith(".py") or p.suffix.lower() in BRACE_LANG_EXTS)
             and not _is_test_py(Path(rel))
             and p.is_file()
         ):
@@ -228,14 +247,14 @@ def run_mutation_probe(
                 fp = sandbox / rel
                 if (
                     fp.is_file()
-                    and (fp.suffix.lower() == ".py" or fp.suffix.lower() in JS_EXTS)
+                    and (fp.suffix.lower() == ".py" or fp.suffix.lower() in BRACE_LANG_EXTS)
                     and not _is_test_py(Path(rel))
                 ):
                     candidates.append((fp, rel.replace("\\", "/")))
         else:
             for fp in sorted(sandbox.rglob("*")):
                 if not fp.is_file() or (
-                    fp.suffix.lower() != ".py" and fp.suffix.lower() not in JS_EXTS
+                    fp.suffix.lower() != ".py" and fp.suffix.lower() not in BRACE_LANG_EXTS
                 ):
                     continue
                 rel_p = fp.relative_to(sandbox)

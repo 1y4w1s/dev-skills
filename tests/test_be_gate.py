@@ -1045,6 +1045,18 @@ class TestBeGate(unittest.TestCase):
                 rules, ["BE_BARE_OR_SILENT_EXCEPT", "BE_N_PLUS_ONE_LOOP_IO"], rep.findings
             )
 
+    def test_skips_non_prod_examples_and_benches_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "examples").mkdir()
+            (base / "examples" / "demo.rs").write_text(
+                "fn main() { let _ = Some(1).unwrap(); }\n", encoding="utf-8"
+            )
+            (base / "src").mkdir()
+            (base / "src" / "lib.rs").write_text("pub fn ok() -> i32 { 1 }\n", encoding="utf-8")
+            rep = be_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "PASS", rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()
