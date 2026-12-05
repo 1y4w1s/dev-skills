@@ -24,6 +24,19 @@ _CMP_SWAP = {
 }
 _BIN_SWAP = {ast.Add: ast.Sub, ast.Sub: ast.Add}
 _PG_ONLY_RE = re.compile(r"\b(?:SERIAL|BIGSERIAL|JSONB|TIMESTAMPTZ|BYTEA)\b", re.I)
+_MYSQL_ONLY_RE = re.compile(
+    r"\b(?:AUTO_INCREMENT|TINYINT|LONGTEXT|MEDIUMTEXT)\b"
+    r"|\bCHARACTER\s+SET\b|\bENGINE\s*=|\bON\s+UPDATE\s+CURRENT_TIMESTAMP\b"
+    r"|\bDATETIME\s*\(\s*\d+\s*\)|`[^`]+`",
+    re.I,
+)
+_ALEMBIC_SUBDIRS = (
+    "alembic/versions",
+    "migrations/versions",
+    "backend/alembic/versions",
+    "backend/app/alembic/versions",
+    "app/alembic/versions",
+)
 _PG_INVALID_RE = re.compile(
     r"\b(?:AUTOINCREMENT|WITHOUT\s+ROWID|PRAGMA|STRICT)\b"
     r"|\bINSERT\s+OR\s+(?:IGNORE|REPLACE|ABORT|FAIL|ROLLBACK)\b"
@@ -183,7 +196,7 @@ def _find_sql_migrations(root: Path) -> list[Path]:
 
 def _check_alembic_migrations(root: Path) -> list[str]:
     bad: list[str] = []
-    for sub in ("alembic/versions", "migrations/versions"):
+    for sub in _ALEMBIC_SUBDIRS:
         d = root / sub
         if not d.is_dir():
             continue
@@ -274,7 +287,7 @@ def run_pg_migration_replay(
         return {"status": "FAIL", "applied": 0, "reason": "; ".join(alembic_errs[:3])}
     alembic_cnt = sum(
         len([p for p in (root / s).glob("*.py") if p.is_file() and p.name != "__init__.py"])
-        for s in ("alembic/versions", "migrations/versions")
+        for s in _ALEMBIC_SUBDIRS
         if (root / s).is_dir()
     )
     if not sql_files:
@@ -439,7 +452,12 @@ def run_pg_migration_replay(
                 return {"status": "FAIL", "applied": 0, "reason": str(exc)}
         finally:
             subprocess.run(["docker", "rm", "-f", cname], capture_output=True, check=False)
-    if sqlite_fallback and not require_runtime and not _PG_ONLY_RE.search(blob):
+    if (
+        sqlite_fallback
+        and not require_runtime
+        and not _PG_ONLY_RE.search(blob)
+        and not _MYSQL_ONLY_RE.search(blob)
+    ):
         conn = sqlite3.connect(":memory:")
         try:
             conn.executescript(blob)

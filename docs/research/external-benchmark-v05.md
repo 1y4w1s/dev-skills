@@ -35,3 +35,16 @@ Status: amended 2026-12-04
 ## Amendments
 
 - 2026-12-04 · § Result：补充内部业务仓库 [`1y4w1s/vemrel`](https://github.com/1y4w1s/vemrel) 实测基线：`backend/app`（601 文件）`sec_gate` 3 findings（含 `embedder.py:128` 未显式声明 `usedforsecurity=False` 的 `hashlib.md5` 非安全分桶 `SEC_APP_CRYPTO_JWT_CORS`）/ 4 unknowns（均为 `SEC_SSRF_UNVALIDATED_DYNAMIC_URL`）、`be_gate` 91 findings；`desktop`（47 文件 `be_gate`）19 findings。
+- 2026-12-05 · § Result：补充 6 个高星外部开源仓挑战实测与端到端盲测记录：
+  - [`pallets/click`](https://github.com/pallets/click)（`deliver-gate init` 盲测）：`init` 耗时 `7.79s` 封存 `37` 条历史基线（`25` 项去重），干净状态 `--diff-base auto --profile auto` 耗时 `2.77s` `PASS`，注入 `pickle.loads` + `except Exception: pass` 后 `1.84s` 精准 `FAIL`（仅报新增 2 行）；顺手修复 `init --host auto` 检查 `Path.home` 宿主目录（`8cf2582`）。
+  - [`shadcn-ui/taxonomy`](https://github.com/shadcn-ui/taxonomy)（Next.js + Tailwind + Prisma，560 文件，`13.9s`，0 `unknown`）：`ui_gate` 全仓仅 18 条真实命中（`UI_TRANSITION_ALL` 8、`UI_UNSAFE_TARGET_BLANK` 5 等）；暴露并修复 `heavy_sandbox.py` 对 MySQL/Prisma 方言用 SQLite 回放报 `syntax error` 的误判（新增 `_MYSQL_ONLY_RE` 返回 `SKIPPED_MISSING_RUNTIME`）。
+  - [`openai/swarm`](https://github.com/openai/swarm)（AI Agent，270 文件，`18.0s`，0 `unknown`）：`ai_gate` 精准检出 `AI_CALL_MISSING_MAX_TOKENS`、`AI_CALL_MISSING_TIMEOUT`、`AI_RAW_JSON_LOADS_LLM` 各 1 条，`be_gate` 检出 10 条吞异常与 4 条可变默认参数。
+  - [`fastapi/full-stack-fastapi-template`](https://github.com/fastapi/full-stack-fastapi-template)（752 文件，`15.88s`，0 `unknown`）：暴露并修复 `heavy_sandbox.py` 漏扫 `backend/app/alembic/versions/` 的盲区（新增 `_ALEMBIC_SUBDIRS`，复测从 `N/A` 转为 `PASS` `applied=5` `alembic-ast`）。
+  - [`encode/httpx`](https://github.com/encode/httpx)（Python 异步 HTTP 客户端，332 文件，`14.72s`，64 findings）：`be_gate` 对 `BE_HTTP_MISSING_TIMEOUT` 达到 0 误报；`test_gate` 精准命中 36 处 `TEST_REAL_ENV_LEAK`（`Path.home` / `os.path.expanduser`）。
+  - [`cli/cli`](https://github.com/cli/cli)（GitHub CLI Go + Workflows，1,999 文件，`37.77s`，68 findings，0 `unknown`）：检出 `SEC_APP_INJECTION_SQL_OR_CMD` 16、`BE_GO_UNHANDLED_ERR_OR_GOROUTINE` 11、`SEC_GHA_UNSAFE_ENV_WRITE` 8、`REL_GHA_SHALLOW_OR_MISSING_TOKEN` 8，整体密度仅 `0.034` 条/文件。
+  - [`elk-zone/elk`](https://github.com/elk-zone/elk)（Nuxt/Vue3 应用，939 文件，`24.79s`，51 findings）：`ui_gate` 精准检出 `UI_DIV_CLICK_NO_SEMANTICS` 11、`UI_IMG_MISSING_ALT` 4、`UI_TRANSITION_ALL` 3、`UI_JAVASCRIPT_HREF` 2，无刷屏误报。
+- 2026-12-05 · § Result（第二轮重型硬骨头挑战）：
+  - [`tokio-rs/axum`](https://github.com/tokio-rs/axum)（Rust Web 框架，348 文件，`22.46s`，81 findings，0 `unknown`）：主要为示例/非测试路径中的 `BE_RUST_UNWRAP_IN_PROD`（63）与 GHA 未固定版本（12）。
+  - [`vitejs/vite`](https://github.com/vitejs/vite)（Monorepo 前端构建工具，8,081 文件，`117.22s`，906 findings）：暴露 `rel_gate.py` 扫描 `playground/` 与 Conventional Changelog / 带 emoji 标题导致 **566 条** `REL_CHANGELOG_INVALID_FORMAT` 误报；已在 `scripts/rel_gate.py` 跳过非发布目录的 `CHANGELOG.md` 并兼容前导 emoji 及常见 Conventional Changelog 小节名。
+  - [`celery/celery`](https://github.com/celery/celery)（Python 分布式任务队列，2,663 文件，`67.58s`，609 findings）：`be_gate` 高度克制（吞异常 19、可变默认参数 11），主要命中集中在老式测试写法（`TEST_NO_ASSERTION` 206、`TEST_UNREASONED_SKIP` 91、`TEST_SLEEP_WAIT` 85）。
+  - [`caddyserver/caddy`](https://github.com/caddyserver/caddy)（Go HTTP/TLS 服务器，667 文件，`24.94s`，121 findings，0 `unknown`）：`be_gate` Go 规则仅 4 条 `BE_GO_UNHANDLED_ERR_OR_GOROUTINE`，无并发基础设施误报。

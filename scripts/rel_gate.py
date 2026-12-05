@@ -59,7 +59,17 @@ VALID_CHANGELOG_SECTIONS = {
     "Changes",
     "Performance Improvements",
     "Security Fixes",
+    "Miscellaneous",
+    "Code Refactoring",
+    "Refactoring",
+    "Chores",
+    "Build System",
+    "Continuous Integration",
+    "Tests",
+    "Reverts",
+    "Styles",
 }
+_CHANGELOG_SKIP_PARTS = {"playground", "examples", "fixtures", "tests", "test", "__tests__", "docs"}
 READY_CHECK_HINTS = re.compile(
     r"\b(db|conn|session|pool|redis|ping|execute|select|check|probe|health|client|503|HTTPException|JSONResponse|raise|await|query|throw|catch)\b",
     re.I,
@@ -386,7 +396,7 @@ def _scan_changelog(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Findin
         m_sec = re.match(r"^###\s+(.+?)\s*$", line)
         if m_sec and has_ver:
             sec = m_sec.group(1)
-            sec_key = sec.lower()
+            sec_key = re.sub(r"^[^\w\s]+\s*", "", sec).strip().lower()
             if sec_key not in valid_secs or sec_key in seen_secs:
                 findings.append(
                     Finding(
@@ -547,7 +557,8 @@ def check_path_report(
                     )
                 )
             elif fp.name.lower() == "changelog.md":
-                all_findings.extend(_scan_changelog(raw, rel_str, messages))
+                if not ({p.lower() for p in fp.parts} & _CHANGELOG_SKIP_PARTS):
+                    all_findings.extend(_scan_changelog(raw, rel_str, messages))
             elif fp.suffix.lower() in {".yml", ".yaml"}:
                 all_findings.extend(_scan_k8s(raw, rel_str, messages))
             elif fp.suffix.lower() == ".py":

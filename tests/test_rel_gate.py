@@ -258,6 +258,22 @@ class TestRelGate(unittest.TestCase):
             rep = rel_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.findings, [])
 
+    def test_conventional_changelog_emoji_and_playground_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "CHANGELOG.md").write_text(
+                "# Changelog\n\n"
+                "## 5.0.0\n\n"
+                "### 🚀 Features\n\n- A\n\n"
+                "### Chores\n\n- B\n",
+                encoding="utf-8",
+            )
+            pg = base / "playground" / "demo"
+            pg.mkdir(parents=True)
+            (pg / "CHANGELOG.md").write_text("# Broken demo changelog\n", encoding="utf-8")
+            rep = rel_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

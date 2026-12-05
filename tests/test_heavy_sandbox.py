@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -254,6 +255,35 @@ class TestHeavySandbox(unittest.TestCase):
                     base, pg_dsn="postgres://localhost/db"
                 )
             self.assertEqual(rep_nested["status"], "PASS", rep_nested)
+
+    def test_alembic_monorepo_subdir_and_mysql_prisma_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ver = base / "backend" / "app" / "alembic" / "versions"
+            ver.mkdir(parents=True)
+            (ver / "001_bad.py").write_text(
+                "def upgrade():\n    pass\n", encoding="utf-8"
+            )
+            rep_bad = heavy_sandbox.run_pg_migration_replay(base)
+            self.assertEqual(rep_bad["status"], "FAIL", rep_bad)
+            self.assertIn("DB_ALEMBIC_MISSING_DOWNGRADE", rep_bad["reason"])
+
+            prisma_mig = base / "prisma" / "migrations" / "001_init"
+            prisma_mig.mkdir(parents=True)
+            (prisma_mig / "migration.sql").write_text(
+                "CREATE TABLE `users` (`id` VARCHAR(191) NOT NULL, "
+                "PRIMARY KEY (`id`)) DEFAULT CHARACTER SET utf8mb4;\n",
+                encoding="utf-8",
+            )
+            (ver / "001_bad.py").write_text(
+                "def upgrade():\n    pass\ndef downgrade():\n    return None\n",
+                encoding="utf-8",
+            )
+            with patch.object(heavy_sandbox, "_local_pg_image", return_value=""):
+                rep_mysql = heavy_sandbox.run_pg_migration_replay(
+                    base, require_runtime=False, sqlite_fallback=True, pg_dsn=""
+                )
+            self.assertEqual(rep_mysql["status"], "SKIPPED_MISSING_RUNTIME", rep_mysql)
 
 if __name__ == "__main__":
     unittest.main()
