@@ -102,11 +102,36 @@ def _collect_mutants(src_path: Path, rel_str: str, limit: int) -> list[tuple[int
     return mutants
 
 
+def _changed_py_from_diff(root: Path, diff_base: str) -> list[str]:
+    try:
+        gp = subprocess.run(
+            ["git", "diff", "--name-only", diff_base],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if gp.returncode != 0:
+        return []
+    out: list[str] = []
+    for ln in gp.stdout.splitlines():
+        rel = ln.strip().replace("\\", "/")
+        if rel.endswith(".py") and not _is_test_py(Path(rel)) and (root / rel).is_file():
+            out.append(rel)
+    return out
+
+
 def run_mutation_probe(
     root: Path,
     test_cmd: str | list[str],
     *,
     target_files: list[str] | None = None,
+    diff_base: str | None = None,
     max_mutants: int = 8,
     timeout_s: int = 15,
 ) -> MutationReport:
@@ -116,6 +141,11 @@ def run_mutation_probe(
     cmd = shlex.split(test_cmd) if isinstance(test_cmd, str) else list(test_cmd)
     if not cmd:
         return MutationReport("ERROR", False, 0, 0, 0, 0.0, [], "Empty test command")
+    if target_files is None and diff_base:
+        diff_files = _changed_py_from_diff(root, diff_base)
+        if not diff_files:
+            return MutationReport("PASS", True, 0, 0, 0, 1.0, [], "No changed Python files")
+        target_files = diff_files
 
     with tempfile.TemporaryDirectory(prefix="dev_skills_mut_") as tmp:
         sandbox = Path(tmp) / "repo"
@@ -248,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("target")
     chk.add_argument("--test-cmd", required=True)
     chk.add_argument("--files", nargs="*", default=None)
+    chk.add_argument("--diff-base", default=None)
     chk.add_argument("--max-mutants", type=int, default=8)
     chk.add_argument("--format", choices=("text", "json"), default="text")
     args = parser.parse_args(argv)
@@ -257,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.target),
         args.test_cmd,
         target_files=args.files,
+        diff_base=args.diff_base,
         max_mutants=args.max_mutants,
     )
     if args.format == "json":

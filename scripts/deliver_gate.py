@@ -684,6 +684,7 @@ def run_deliver_gate(
     cache_only_index: bool = False,
     allow_skipped_engines: bool = False,
     full_repo: bool = False,
+    mutation_test_cmd: str | None = None,
 ) -> dict[str, Any]:
     root = target.resolve()
     is_single = root.is_file()
@@ -1415,6 +1416,16 @@ def run_deliver_gate(
         )
         if not hs_rep.get("passed"):
             failures.extend(f"heavy_sandbox: {m}" for m in hs_rep.get("failures", []))
+        if mutation_test_cmd:
+            import mutation_probe
+
+            checked.append("mutation_probe")
+            mut_targets = [f for f in heavy_changed if f.endswith(".py")] or None
+            mut_rep = mutation_probe.run_mutation_probe(
+                root, mutation_test_cmd, target_files=mut_targets,
+            )
+            if not mut_rep.passed:
+                failures.append(f"mutation_probe: {mut_rep.detail}")
 
     if total_scanned == 0 and strict_unknown and not diff_active and not failures:
         failures.append("no_scannable_files: 0 files scanned across all gates")
@@ -1565,6 +1576,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--baseline", type=Path, default=None)
         p.add_argument("--tier", choices=["fast", "full", "heavy"], default="fast")
+        p.add_argument("--mutation-test-cmd", default=None)
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
         p.add_argument(
             "--full-repo",
@@ -2989,6 +3001,7 @@ def main(argv: list[str] | None = None) -> int:
         fail_on=args.fail_on,
         allow_skipped_engines=args.allow_skipped_engines,
         full_repo=getattr(args, "full_repo", False),
+        mutation_test_cmd=getattr(args, "mutation_test_cmd", None),
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

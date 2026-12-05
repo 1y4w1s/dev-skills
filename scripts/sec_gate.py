@@ -2180,6 +2180,14 @@ _BROWSER_JS_RE = re.compile(
 )
 
 
+def _strip_c_comments_keep_lines(text: str) -> str:
+    return re.sub(
+        r"//[^\n]*|/\*[\s\S]*?\*/",
+        lambda m: "\n" * m.group(0).count("\n"),
+        text,
+    )
+
+
 def _scan_go_rust(
     text: str,
     rel: str,
@@ -2190,6 +2198,7 @@ def _scan_go_rust(
 ) -> list[Finding]:
     if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
         return []
+    text = _strip_c_comments_keep_lines(text)
     findings: list[Finding] = []
 
     def add(rule_id: str, line: int, detail: str) -> None:
@@ -2265,6 +2274,7 @@ def _scan_java(
     norm = rel.replace("\\", "/").lower()
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
+    text = _strip_c_comments_keep_lines(text)
     findings: list[Finding] = []
 
     def add(rule_id: str, line: int, detail: str) -> None:

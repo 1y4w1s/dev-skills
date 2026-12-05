@@ -64,6 +64,10 @@ jobs:
           python scripts/ai_gate.py self-test
           python scripts/rel_gate.py self-test
           python scripts/contract_gate.py self-test
+          python scripts/mutation_probe.py self-test
+      - name: Verify optional Tree-sitter Go/Rust/Java parsers
+        run: |
+          python -c "import tree_sitter, tree_sitter_go, tree_sitter_rust, tree_sitter_java; print('tree-sitter go/rust/java OK')"
       - name: Validate eval suite and native linter aggregator
         run: |
           python evals/run_eval.py validate
@@ -126,6 +130,7 @@ jobs:
         run: |
           python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', '.', '--exclude', 'tests', '--lang', 'en', '--strict-unknown', '--no-suppress', '--format', 'json'], capture_output=True, text=True); d = json.loads(p.stdout); assert p.returncode == 0 and d['engine'] == 'semgrep+ast' and d['status'] == 'PASS', d"
           python -c "import json, pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); fp = d / 'taint.py'; fp.write_text('from flask import request\ndef f(cur):\n    u = request.args.get(\"id\")\n    cur.execute(f\"SELECT * FROM u WHERE id={u}\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(fp), '--lang', 'en', '--format', 'json'], capture_output=True, text=True); res = json.loads(p.stdout); assert p.returncode == 1 and res['engine'] == 'semgrep+ast' and any(f['rule_id'] == 'SEC_APP_INJECTION_SQL_OR_CMD' for f in res['findings']), res"
+          python -c "import json, pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); go = d / 'main.go'; go.write_text('package main\nfunc h(r *http.Request, db *sql.DB) {\n\tq := r.URL.Query().Get(\"id\")\n\tdb.Query(q)\n}\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/sec_gate.py', 'check', str(go), '--lang', 'en', '--format', 'json'], capture_output=True, text=True); res = json.loads(p.stdout); assert p.returncode == 1 and res['engine'] == 'semgrep+ast' and any(f['rule_id'] == 'SEC_APP_INJECTION_SQL_OR_CMD' for f in res['findings']), res"
 
   postgres-replay:
     runs-on: ubuntu-latest
