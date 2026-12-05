@@ -2007,6 +2007,33 @@ def _js_snip_has_authz_helper(
     return False
 
 
+_SERVER_JS_RE = re.compile(
+    r'\b(?:express|fastify|koa|hono|http|https|child_process|net|dns)\b'
+    r'|node:|req\.(?:query|body|params|headers)|process\.env\b'
+)
+_BROWSER_JS_RE = re.compile(
+    r'\b(?:window|document|HTMLElement|AbortController|TextDecoder|EventSource|localStorage|sessionStorage|navigator)\b'
+    r'|@tauri-apps/|\brenderer\b'
+)
+
+
+def _is_test_rel(rel: str) -> bool:
+    norm = rel.replace('\\', '/').lower()
+    parts = [p for p in norm.split('/') if p]
+    if any(p in {'test', 'tests', '__tests__', 'spec', 'specs'} for p in parts[:-1]):
+        return True
+    name = parts[-1] if parts else norm
+    return name.startswith('test_') or '.test.' in name or '.spec.' in name or '_test.' in name
+
+
+def _is_browser_client_js(rel: str, text: str) -> bool:
+    if _SERVER_JS_RE.search(text):
+        return False
+    if Path(rel).suffix.lower() in {'.vue', '.svelte', '.jsx', '.tsx'}:
+        return True
+    return bool(_BROWSER_JS_RE.search(text))
+
+
 def _scan_js_ts(
     text: str,
     rel: str,
@@ -2136,12 +2163,13 @@ def _scan_js_ts(
                     idx,
                     f"Blocklist-only authorization !{cname}; use explicit allowlist",
                 )
-        if re.search(r"\bnew\s+Function\s*\(", line):
-            add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
-        if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(
-            r"\bvm\.runIn(?:New|This)Context\s*\(", line
-        ):
-            add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic eval()/vm.runIn*Context()")
+        if not _is_test_rel(rel):
+            if re.search(r"\bnew\s+Function\s*\(", line):
+                add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
+            if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(
+                r"\bvm\.runIn(?:New|This)Context\s*\(", line
+            ):
+                add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic eval()/vm.runIn*Context()")
         if re.search(r"\bMath\.random\s*\(", line) and SECRET_NAME_RE.search(line):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Math.random() in secret/token context")
         if re.search(
@@ -2276,6 +2304,8 @@ def _scan_js_ts(
         if re.match(r"^`/(?!/)[^`]*`$", arg0_raw):
             continue
         if re.search(r"redirect\s*:\s*[\x27\x22](?:manual|error)[\x27\x22]", opts_raw):
+            continue
+        if _is_browser_client_js(rel, text):
             continue
         unknowns.append(
             UnknownItem(

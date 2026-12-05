@@ -151,6 +151,48 @@ _HOOK_EVENT_ALIASES = {
 }
 
 
+_CODE_EXTS = {
+    '.py', '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
+    '.mts', '.cts', '.vue', '.go', '.rs',
+}
+_CONTRACT_HINT_PARTS = {
+    'api', 'route', 'routes', 'router', 'routers', 'schema', 'schemas',
+    'contract', 'contracts', 'dto', 'client', 'types', 'endpoint', 'endpoints',
+    'config', 'settings',
+}
+
+
+def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str:
+    if profile != 'auto':
+        return profile
+    if root.is_file():
+        return 'lite'
+    if (
+        (root / '.github' / 'workflows').is_dir()
+        or (root / 'docs' / 'INDEX.md').is_file()
+        or (root / 'docs' / 'index.md').is_file()
+    ):
+        return 'standard'
+    code_count = 0
+    for p in gate_common.walk_files_pruned(root, sec_gate.SKIP_DIRS):
+        if p.is_file() and p.suffix.lower() in _CODE_EXTS:
+            rel = p.relative_to(root)
+            if not sec_gate._is_excluded(rel, excludes):
+                code_count += 1
+                if code_count >= 40:
+                    return 'standard'
+    return 'lite'
+
+
+def _is_contract_relevant_rel(rel: str) -> bool:
+    p = Path(rel)
+    name = p.name.lower()
+    if '.env' in name or name in {'package.json', 'pyproject.toml'} or 'requirements' in name:
+        return True
+    parts = {part.lower() for part in p.parts}
+    return bool(parts.intersection(_CONTRACT_HINT_PARTS))
+
+
 def _fmt_sample(items: list[Any], limit: int = 3) -> str:
     if not items:
         return ""
@@ -659,6 +701,20 @@ def run_deliver_gate(
                 }
             )
     excludes = sec_gate_mod._normalize_excludes(merged_excludes)
+    raw_profile = (
+        str(repo_cfg.get('profile') or profile)
+        if profile == 'strict' and 'profile' in repo_cfg
+        else profile
+    )
+    eff_profile = (
+        _resolve_profile(raw_profile, root, excludes)
+        if not is_single
+        else ('lite' if raw_profile == 'auto' else raw_profile)
+    )
+    is_lite = eff_profile == 'lite'
+    if is_lite:
+        strict_unknown = False
+    sec_profile = 'standard' if is_lite else eff_profile
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
@@ -727,7 +783,7 @@ def run_deliver_gate(
             )
 
     pre_idx = None
-    if diff_active:
+    if diff_active and any(Path(r).suffix.lower() in _CODE_EXTS for r in changed_rel_files):
         import repo_index
 
         pre_idx = repo_index.build_repo_index(root)
@@ -800,7 +856,8 @@ def run_deliver_gate(
         (root / "docs" / "INDEX.md").is_file() or (root / "docs" / "index.md").is_file()
     )
     if (
-        (root / "docs").is_dir()
+        not is_lite
+        and (root / "docs").is_dir()
         and (has_doc_index or no_suppress)
         and (not diff_active or bool(changed_doc_files))
     ):
@@ -828,7 +885,8 @@ def run_deliver_gate(
             failures.append(f"doc_gate: {len(doc_findings)} finding(s){_fmt_sample(doc_findings)}")
 
     if (
-        diff_active
+        not is_lite
+        and diff_active
         and (root / "docs").is_dir()
         and (has_doc_index or no_suppress)
         and changed_rel_files
@@ -967,7 +1025,7 @@ def run_deliver_gate(
                 ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
                 ".mts", ".cts", ".vue", ".yml", ".yaml", ".md",
             },
-            extra_kwargs={"profile": profile, "pre_index": pre_idx},
+            extra_kwargs={"profile": sec_profile, "pre_index": pre_idx},
         )
         total_scanned += sec_scanned
         all_findings.extend(_finding_to_dict("sec_gate", f, root) for f in sec_findings)
@@ -986,7 +1044,7 @@ def run_deliver_gate(
             root,
             lang=lang,
             exclude_paths=exclude_paths,
-            profile=profile,
+            profile=sec_profile,
             no_suppress=no_suppress,
             baseline_path=baseline_path,
             pre_index=pre_idx,
@@ -1006,7 +1064,18 @@ def run_deliver_gate(
         elif not no_sec and sec_rep.unknowns:
             _add_unknowns("sec_gate", sec_rep.unknowns)
 
-    run_db = (not is_single) or single_ext in {".py", ".sql", ".prisma", ".ts", ".js"}
+    has_db_artifacts = is_lite and (
+        is_single
+        or (root / 'migrations').is_dir()
+        or any(
+            p.suffix.lower() in {'.sql', '.prisma'}
+            for p in gate_common_mod.walk_files_pruned(root, sec_gate_mod.SKIP_DIRS)
+        )
+    )
+    run_db = (
+        (not is_single and (not is_lite or has_db_artifacts))
+        or single_ext in {".py", ".sql", ".prisma", ".ts", ".js"}
+    )
     if run_db:
         db_gate_mod = _ensure_gate("db_gate")
         checked.append("db_gate")
@@ -1043,7 +1112,7 @@ def run_deliver_gate(
                 f"{_fmt_sample(db_findings)}",
             )
 
-    run_test = (not is_single) or (
+    run_test = ((not is_single) and not is_lite) or (
         single_ext in {".py", ".js", ".ts", ".jsx", ".tsx"}
         and ("test" in root.name.lower() or "spec" in root.name.lower())
     )
@@ -1085,7 +1154,9 @@ def run_deliver_gate(
                 f"{_fmt_sample(test_findings)}"
             )
 
-    run_ai = (not is_single) or single_ext in {".py", ".ts", ".tsx", ".js", ".jsx"}
+    run_ai = ((not is_single) and not is_lite) or single_ext in {
+        ".py", ".ts", ".tsx", ".js", ".jsx",
+    }
     if run_ai:
         ai_gate_mod = _ensure_gate("ai_gate")
         checked.append("ai_gate")
@@ -1122,9 +1193,12 @@ def run_deliver_gate(
                 f"{_fmt_sample(ai_findings)}"
             )
 
-    run_rel = (not is_single) or (
-        single_ext in {".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""}
-        or root.name == "Dockerfile"
+    run_rel = ((not is_single) and not is_lite) or (
+        is_single
+        and (
+            single_ext in {".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""}
+            or root.name == "Dockerfile"
+        )
     )
     if run_rel:
         rel_gate_mod = _ensure_gate("rel_gate")
@@ -1163,13 +1237,9 @@ def run_deliver_gate(
                 f"{_fmt_sample(rel_findings)}"
             )
 
-    if (not is_single and not diff_active) or (
-        diff_active
-        and any(
-            Path(r).suffix.lower() in {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
-            or ".env" in Path(r).name.lower()
-            for r in changed_rel_files
-        )
+    if not is_lite and (
+        (not is_single and not diff_active)
+        or (diff_active and any(_is_contract_relevant_rel(r) for r in changed_rel_files))
     ):
         contract_gate_mod = _ensure_gate("contract_gate")
         checked.append("contract_gate")
@@ -1180,7 +1250,8 @@ def run_deliver_gate(
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
-        total_scanned += contract_rep.scanned_files
+        if not diff_active:
+            total_scanned += contract_rep.scanned_files
         contract_findings = _keep(contract_rep.findings)
         all_findings.extend(
             _finding_to_dict("contract_gate", f, root) for f in contract_findings
@@ -1427,7 +1498,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--manifest", type=Path, default=None)
         p.add_argument("--html", type=Path, action="append", default=[])
         p.add_argument("--exclude", action="append", default=[])
-        p.add_argument("--profile", choices=["standard", "strict"], default="strict")
+        p.add_argument(
+            "--profile", choices=["auto", "lite", "standard", "strict"], default="strict"
+        )
         p.add_argument("--baseline", type=Path, default=None)
         p.add_argument("--tier", choices=["fast", "full", "heavy"], default="fast")
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)

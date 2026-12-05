@@ -1486,5 +1486,23 @@ class TestDeliverGate(unittest.TestCase):
                 self.assertTrue(inv_fail['executionSuccessful'])
                 self.assertEqual(inv_fail['properties']['status'], 'FAIL')
 
+    def test_auto_profile_resolves_small_repo_to_lite_without_ceremony(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'app.py').write_text(
+                'def ok() -> int:\n    return 1\n',
+                encoding='utf-8',
+            )
+            (base / 'docs').mkdir()
+            (base / 'docs' / 'note.md').write_text('# Note\n', encoding='utf-8')
+            rep = deliver_gate.run_deliver_gate(base, profile='auto')
+            self.assertTrue(rep['passed'])
+            self.assertNotIn('doc_gate', rep['checked'])
+            self.assertNotIn('rel_gate', rep['checked'])
+            self.assertNotIn('contract_gate', rep['checked'])
+            self.assertIn('sec_gate', rep['checked'])
+            self.assertIn('be_gate', rep['checked'])
+
+
 if __name__ == "__main__":
     unittest.main()

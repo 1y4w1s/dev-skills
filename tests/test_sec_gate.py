@@ -1404,5 +1404,29 @@ class TestSecGate(unittest.TestCase):
             inj = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
             self.assertEqual(len(inj), 2, inj)
 
+    def test_js_test_eval_and_browser_fetch_exempted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / 'tests').mkdir()
+            (base / 'tests' / 'client.test.mjs').write_text(
+                'const fn = new Function("return 1");\n',
+                encoding='utf-8',
+            )
+            (base / 'src').mkdir()
+            (base / 'src' / 'api.ts').write_text(
+                'const c = new AbortController();\n'
+                'export const ping = (u: string) => fetch(u, { signal: c.signal });\n',
+                encoding='utf-8',
+            )
+            (base / 'src' / 'evil.ts').write_text(
+                'export const bad = new Function("return 1");\n',
+                encoding='utf-8',
+            )
+            rep = sec_gate.check_path_report(base, lang='en')
+            self.assertEqual([f.file for f in rep.findings], ['src/evil.ts'])
+            ssrf_unks = [u for u in rep.unknowns if u.code == 'SEC_SSRF_UNVALIDATED_DYNAMIC_URL']
+            self.assertEqual(ssrf_unks, [])
+
+
 if __name__ == "__main__":
     unittest.main()
