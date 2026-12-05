@@ -2344,10 +2344,13 @@ def _scan_js_ts(
             AGENT_CONFIG_WRITE_RE.search(raw_line) or (m_write.group(1) or "") in agent_path_vars
         ):
             add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", idx, "Write to IDE/agent config directory")
-        if re.search(
-            r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""",
-            raw_line,
-        ) or re.search(r"\bObject\.assign\s*\([^,]+,\s*(?:req\.body|body|payload|input)\b", line):
+        if not _is_test_rel(rel) and (
+            re.search(
+                r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""",
+                raw_line,
+            )
+            or re.search(r"\bObject\.assign\s*\([^,]+,\s*(?:req\.body|body|payload|input)\b", line)
+        ):
             add(
                 "SEC_APP_UNSAFE_DESER_OR_EVAL",
                 idx,

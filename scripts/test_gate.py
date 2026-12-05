@@ -604,7 +604,7 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
         if not re.search(r"=>\s*|\bfunction\b", body):
             continue
         if not re.search(
-            r"\b(?:expect|assert|verify)(?:\w*|\.[A-Za-z_]\w*)(?:<[^>\n]+>)?\s*\(",
+            r"\b(?:expect|assert|verify)(?:\w*|\.[A-Za-z_]\w*)(?:\s*\(|<(?=[A-Za-z_{'\"(]))|\bExpect\s*<|@ts-expect-error\b",
             body,
         ):
             ln = raw[: m_it.start()].count("\n") + 1

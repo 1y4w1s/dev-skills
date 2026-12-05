@@ -238,6 +238,10 @@ class TestTestGate(unittest.TestCase):
             vitest_cases.write_text(
                 "it('returns {brace}', () => expect(res).toBe(1));\n"
                 "it('generic', () => { expectTypeOf<string>('a').toBeString(); });\n"
+                "it('nested_generic', () => {\n"
+                "  expectTypeOf<IsLiteralUnion<'a' | 'b', string>>().toEqualTypeOf<true>();\n"
+                "});\n"
+                "it('type_expect', () => { type verify = Expect<Equal<A, B>>; });\n"
                 "it('helper', runSharedCase);\n",
                 encoding='utf-8',
             )

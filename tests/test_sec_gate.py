@@ -1484,6 +1484,23 @@ class TestSecGate(unittest.TestCase):
                 [f.rule_id for f in rep_xml.findings], ["SEC_APP_UNSAFE_DESER_OR_EVAL"]
             )
 
+            ts_proto_test = base / "body.test.ts"
+            ts_proto_test.write_text(
+                "it('blocks proto', () => { data.append('__proto__.polluted', 'x'); });\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(sec_gate.check_path_report(ts_proto_test, lang="en").findings, [])
+
+            ts_proto_prod = base / "body.ts"
+            ts_proto_prod.write_text(
+                "export function merge(dst: any, body: any) { return Object.assign(dst, body); }\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [f.rule_id for f in sec_gate.check_path_report(ts_proto_prod, lang="en").findings],
+                ["SEC_APP_UNSAFE_DESER_OR_EVAL"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
