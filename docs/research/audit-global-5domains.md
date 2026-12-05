@@ -69,4 +69,4 @@ Status: amended 2026-12-02
 - 2026-12-04 · Phase 1 落地：新增 `scripts/repo_index.py` 共享增量符号索引，并为 `doc_gate` 补齐 `DOC_BROKEN_SYMBOL_REF` 符号级漂移检查与 `--fix` 规则计数自动同步。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
-- 2026-12-04 · Diff/Sandbox 收口：`deliver_gate` 修复点号目录与非 ASCII `--diff-base` 路径解码、JSON 早退 `unknowns` 一致性、`PARTIAL_PASS`/`skipped_engines` 贯通 SARIF/summary/`action.yml`/`--fail-on critical`；`heavy_sandbox` 免除 SQL 引号/字面量内关键字误报。
+- 2026-12-04 · Diff/Sandbox 收口：`deliver_gate` 修复点号目录与非 ASCII `--diff-base` 路径解码、JSON 早退 `unknowns` 一致性、`--fail-on critical` 下 `l3b_runner` fail-closed、`PARTIAL_PASS`/`skipped_engines` 贯通 SARIF（`executionSuccessful: true`）/summary/`action.yml`；`heavy_sandbox` 免除 SQL 引号/美元引号/`E'...'` 字面量内关键字误报；CI Windows 负控步改用 `shell: bash`。

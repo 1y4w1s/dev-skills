@@ -201,7 +201,11 @@ def _unquote_git_path(raw: str) -> str:
                     oct_end = i + 2
                     while oct_end < min(i + 4, len(s)) and "0" <= s[oct_end] <= "7":
                         oct_end += 1
-                    buf.append(int(s[i + 1 : oct_end], 8))
+                    oct_val = int(s[i + 1 : oct_end], 8)
+                    if oct_val <= 255:
+                        buf.append(oct_val)
+                    else:
+                        buf.extend(s[i:oct_end].encode("utf-8"))
                     i = oct_end
                     continue
                 if nxt in esc_map:
@@ -530,7 +534,7 @@ def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
     skipped_engines = [str(e) for e in rep.get("skipped_engines", []) if e]
     invocations: list[dict[str, Any]] = [
         {
-            "executionSuccessful": bool(rep.get("passed")),
+            "executionSuccessful": True,
             "properties": {
                 "status": rep.get("status", "UNKNOWN"),
                 "skippedEngines": skipped_engines,
@@ -1349,6 +1353,7 @@ def run_deliver_gate(
                     "db_gate:",
                     "diff_anti_cheat:",
                     "handoff_gate:",
+                    "l3b_runner:",
                     "l3b_migration_replay:",
                     "no_scannable_files:",
                 )

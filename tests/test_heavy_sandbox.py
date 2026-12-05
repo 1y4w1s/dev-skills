@@ -63,6 +63,23 @@ class TestHeavySandbox(unittest.TestCase):
             )
             self.assertEqual(heavy_sandbox.run_pg_migration_replay(base)["status"], "PASS")
             (mig / "002_sqlite_only.sql").write_text(
+                "SELECT $$AUTOINCREMENT$$, $tag$STRICT$tag$, E'it\\'s AUTOINCREMENT';\n",
+                encoding="utf-8",
+            )
+            from unittest.mock import patch
+
+            with patch.object(
+                heavy_sandbox,
+                "_run_pg_dsn_replay",
+                return_value={"status": "PASS", "applied": 2, "engine": "postgres-dsn"},
+            ):
+                self.assertEqual(
+                    heavy_sandbox.run_pg_migration_replay(
+                        base, pg_dsn="postgres://u:p@h/d"
+                    )["status"],
+                    "PASS",
+                )
+            (mig / "002_sqlite_only.sql").write_text(
                 "SELECT datetime('now');\n",
                 encoding="utf-8",
             )

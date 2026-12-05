@@ -287,20 +287,28 @@ def run_pg_migration_replay(
     n = len(blob)
     depth = 0
     in_sq = False
+    in_sq_esc = False
     in_dq = False
+    dollar_tag = ""
     quote_start = -1
     quoted_spans: list[tuple[int, int]] = []
+    dollar_re = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
     while i < n:
         ch = blob[i]
         nxt = blob[i + 1] if i + 1 < n else ""
         if in_sq:
             out_chars.append(ch)
+            if in_sq_esc and ch == "\\" and nxt:
+                out_chars.append(nxt)
+                i += 2
+                continue
             if ch == "'":
                 if nxt == "'":
                     out_chars.append(nxt)
                     i += 2
                     continue
                 in_sq = False
+                in_sq_esc = False
                 quoted_spans.append((quote_start, len(out_chars) - 1))
             i += 1
             continue
@@ -313,6 +321,16 @@ def run_pg_migration_replay(
                     continue
                 in_dq = False
                 quoted_spans.append((quote_start, len(out_chars) - 1))
+            i += 1
+            continue
+        if dollar_tag:
+            if blob.startswith(dollar_tag, i):
+                out_chars.extend(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = ""
+                quoted_spans.append((quote_start, len(out_chars) - 1))
+                continue
+            out_chars.append(ch)
             i += 1
             continue
         if depth > 0:
@@ -339,8 +357,25 @@ def run_pg_migration_replay(
                 break
             i = nl
             continue
+        if ch in {"E", "e"} and nxt == "'":
+            in_sq = True
+            in_sq_esc = True
+            quote_start = len(out_chars) + 1
+            out_chars.append(ch)
+            out_chars.append(nxt)
+            i += 2
+            continue
+        if ch == "$":
+            dm = dollar_re.match(blob, i)
+            if dm:
+                dollar_tag = dm.group(0)
+                quote_start = len(out_chars)
+                out_chars.extend(dollar_tag)
+                i = dm.end()
+                continue
         if ch == "'":
             in_sq = True
+            in_sq_esc = False
             quote_start = len(out_chars)
         elif ch == '"':
             in_dq = True

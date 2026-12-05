@@ -43,4 +43,4 @@ source_files:
 | OQ-01 | `PreToolUse` Hook 是否拦截 `Read`/`Glob` 等只读工具？ | resolved | 不拦截，只读工具直接放行（退出码 `0`），仅阻断写入/执行类工具。 |
 
 - `--tier heavy`: delegates heavy sandbox checks (`heavy_sandbox.py`) in addition to `l3b_runner`.
-- `--diff-base` & `--allow-skipped-engines`: decodes non-ASCII and dot-prefixed subdirectory paths, guarantees `unknowns` on all JSON returns, and propagates `PARTIAL_PASS` / `skipped_engines` to JSON, text, summary, SARIF, `--fail-on critical`, and `action.yml`.
+- `--diff-base` & `--allow-skipped-engines`: decodes non-ASCII and dot-prefixed subdirectory paths, guarantees `unknowns` on all JSON returns, fails closed on `l3b_runner` under `--fail-on critical` unless allowed, and propagates `PARTIAL_PASS` / `skipped_engines` to JSON, text, summary, SARIF (`executionSuccessful: true`), and `action.yml`.

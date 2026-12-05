@@ -70,6 +70,7 @@ jobs:
           python scripts/native_lint.py check . --require-runtime
           python scripts/deliver_gate.py check . --tier full --allow-skipped-engines --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Negative-control gate checks (must FAIL on known-bad targets)
+        shell: bash
         run: |
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'bad.py').write_text('from pickle import loads\nloads(b\"x\")\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/deliver_gate.py', 'check', str(d)], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)"
           python -c "import pathlib, subprocess, sys, tempfile; d = pathlib.Path(tempfile.mkdtemp()); (d / 'docs').mkdir(); (d / 'docs' / 'INDEX.md').write_text('# Index\n- [PRD](prd.md)\n', encoding='utf-8'); (d / 'docs' / 'prd.md').write_text('# PRD\nThin\n', encoding='utf-8'); p = subprocess.run([sys.executable, 'scripts/doc_gate.py', 'check', str(d), '--profile', 'prd'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1 and 'DOC_PROFILE_MISSING' in (p.stdout + p.stderr), (p.returncode, p.stdout, p.stderr)"

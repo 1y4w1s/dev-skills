@@ -1383,6 +1383,7 @@ class TestDeliverGate(unittest.TestCase):
                 deliver_gate._unquote_git_path(r'"b/\344\270\255\346\226\207.py"'),
                 'b/中文.py',
             )
+            self.assertEqual(deliver_gate._unquote_git_path(r'"\400.py"'), r'\400.py')
 
     def test_diff_mode_early_returns_include_unknowns(self) -> None:
         import subprocess
@@ -1430,6 +1431,7 @@ class TestDeliverGate(unittest.TestCase):
                 self.assertEqual(rep['skipped_engines'], ['actionlint'])
                 sarif = deliver_gate._to_sarif(rep)
                 inv = sarif['runs'][0]['invocations'][0]
+                self.assertTrue(inv['executionSuccessful'])
                 self.assertEqual(inv['properties']['status'], 'PARTIAL_PASS')
                 self.assertEqual(inv['properties']['skippedEngines'], ['actionlint'])
                 note_txt = inv['toolConfigurationNotifications'][0]['message']['text']
@@ -1450,9 +1452,13 @@ class TestDeliverGate(unittest.TestCase):
             }
             with patch('l3b_runner.run_l3b', return_value=fake_l3b_fail):
                 rep_crit = deliver_gate.run_deliver_gate(base, tier='full', fail_on='critical')
-                self.assertTrue(rep_crit['passed'])
-                self.assertEqual(rep_crit['status'], 'PARTIAL_PASS')
+                self.assertFalse(rep_crit['passed'])
+                self.assertEqual(rep_crit['status'], 'FAIL')
                 self.assertEqual(rep_crit['skipped_engines'], ['semgrep'])
+                sarif_fail = deliver_gate._to_sarif(rep_crit)
+                inv_fail = sarif_fail['runs'][0]['invocations'][0]
+                self.assertTrue(inv_fail['executionSuccessful'])
+                self.assertEqual(inv_fail['properties']['status'], 'FAIL')
 
 if __name__ == "__main__":
     unittest.main()
