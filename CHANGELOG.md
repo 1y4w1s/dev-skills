@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-05
+
+### Added
+- **GitHub Marketplace readiness**: Added `branding` (`shield` / `blue`) and updated `profile` input description (`auto`, `lite`, `standard`, `strict`) in `action.yml`.
+
+### Fixed
+- **Cross-stack false-positive reductions**: Required exact-case `docs/INDEX.md` for `doc_gate` opt-in (avoiding MkDocs/VitePress `docs/index.md` collisions), scoped `--diff-base` migration replay to migration/SQL diffs, improved JS/TS Vitest assertion parsing (`_balanced_js_paren`, generic `expectTypeOf<T>()`), and exempted test files from JS/TS BOLA route checks.
+
 ## [0.5.1] - 2026-12-05
 
 ### Added

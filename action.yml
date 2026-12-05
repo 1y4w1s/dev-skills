@@ -1,6 +1,9 @@
 name: "dev-skills Gate"
 description: "Run deterministic dev-skills quality & security gates on PR diffs with SARIF 2.1.0 output."
 author: "1y4w1s"
+branding:
+  icon: "shield"
+  color: "blue"
 
 inputs:
   target:
@@ -12,7 +15,7 @@ inputs:
     required: false
     default: ""
   profile:
-    description: "Security profile (standard or strict)"
+    description: "Security profile (auto, lite, standard, or strict)"
     required: false
     default: "standard"
   tier:
