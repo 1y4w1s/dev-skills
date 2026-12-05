@@ -1528,6 +1528,34 @@ class TestSecGate(unittest.TestCase):
             ]
             self.assertEqual(bola, [("routes.go", 4)], rep.findings)
 
+    def test_java_spring_bola_with_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "AuthGuard.java").write_text(
+                "public class AuthGuard {\n"
+                "    public void verifyOwner(String actor_id) {\n"
+                "        if (actor_id == null) { throw new AccessDeniedException(\"no\"); }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "OrderController.java").write_text(
+                "public class OrderController {\n"
+                "    @GetMapping(\"/orders/{id}\")\n"
+                "    public String getOrder(String id) { verifyOwner(id); return id; }\n"
+                "    @DeleteMapping(\"/orders/{id}\")\n"
+                "    public void delOrder(String id) { repo.deleteById(id); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            bola = [
+                (f.file, f.line)
+                for f in rep.findings
+                if f.rule_id == "SEC_APP_BOLA_MISSING_AUTHZ"
+            ]
+            self.assertEqual(bola, [("OrderController.java", 4)], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

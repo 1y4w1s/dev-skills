@@ -61,6 +61,7 @@ SKIP_DIRS = {
 PY_EXTS = {".py"}
 JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 GO_RS_EXTS = {".go", ".rs"}
+JAVA_EXTS = {".java"}
 YAML_EXTS = {".yml", ".yaml"}
 SH_EXTS = {".sh", ".bash"}
 MCP_FILENAMES = {"mcp.json", ".mcp.json", "claude_desktop_config.json"}
@@ -68,6 +69,7 @@ SUPPORTED_EXTS = (
     PY_EXTS
     | JS_TS_EXTS
     | GO_RS_EXTS
+    | JAVA_EXTS
     | YAML_EXTS
     | SH_EXTS
     | {".vue", ".json", ".pth", ".txt", ".toml", ".lock"}
@@ -2253,6 +2255,73 @@ def _scan_go_rust(
     return findings
 
 
+def _scan_java(
+    text: str,
+    rel: str,
+    messages: dict[str, str],
+    repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
+) -> list[Finding]:
+    norm = rel.replace("\\", "/").lower()
+    if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
+        return []
+    findings: list[Finding] = []
+
+    def add(rule_id: str, line: int, detail: str) -> None:
+        findings.append(
+            Finding(rule_id, "error", rel, line, messages.get(rule_id, rule_id), detail)
+        )
+
+    for m in re.finditer(
+        r"\bObjectInputStream\s*\([^)]*\)\s*\.readObject\s*\(|\bnew\s+ObjectInputStream\b",
+        text,
+    ):
+        ln = text[: m.start()].count("\n") + 1
+        add("SEC_APP_UNSAFE_DESER_OR_EVAL", ln, "Java ObjectInputStream")
+    for m in re.finditer(r"\bRuntime\.getRuntime\(\)\.exec\s*\(", text):
+        add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Runtime.exec()")
+    for m in re.finditer(
+        r"@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\([^)]*\{[^}]*id[^}]*\}[^)]*\)",
+        text,
+        re.I,
+    ):
+        ln = text[: m.start()].count("\n") + 1
+        brace = text.find("{", m.end())
+        if brace == -1:
+            win = text[m.start() : m.end() + 300]
+        else:
+            depth = 0
+            b_end = brace
+            while b_end < len(text):
+                if text[b_end] == "{":
+                    depth += 1
+                elif text[b_end] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                b_end += 1
+            win = text[m.start() : b_end + 1]
+        has_authz = bool(
+            re.search(
+                r"@PreAuthorize|@Secured|@RolesAllowed|SecurityContextHolder|AccessDenied|40[13]",
+                win,
+                re.I,
+            )
+        )
+        if not has_authz and repo_authz_helpers:
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", win):
+                cn = cm.group(1)
+                short = cn.rsplit(".", 1)[-1]
+                if f"{cur_module}.{cn}" in repo_authz_helpers or any(
+                    a.endswith(f".{short}") for a in repo_authz_helpers
+                ):
+                    has_authz = True
+                    break
+        if not has_authz:
+            add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Spring ID route missing authz/ownership check")
+    return findings
+
+
 def _is_test_rel(rel: str) -> bool:
     norm = rel.replace('\\', '/').lower()
     parts = [p for p in norm.split('/') if p]
@@ -3194,6 +3263,7 @@ def check_path_report(
     py_candidates = [p for p in candidates if p.suffix.lower() in PY_EXTS]
     js_ts_candidates = [p for p in candidates if p.suffix.lower() in JS_TS_EXTS]
     go_rs_candidates = [p for p in candidates if p.suffix.lower() in GO_RS_EXTS]
+    java_candidates = [p for p in candidates if p.suffix.lower() in JAVA_EXTS]
     idx_root = target
     only_idx = None
     if is_single:
@@ -3209,7 +3279,7 @@ def check_path_report(
     else:
         repo_authz_helpers = (
             frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
-            if (py_candidates or js_ts_candidates or go_rs_candidates)
+            if (py_candidates or js_ts_candidates or go_rs_candidates or java_candidates)
             else frozenset()
         )
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
@@ -3348,6 +3418,23 @@ def check_path_report(
                     for f in f_gr
                 ]
             findings.extend(f_gr)
+        elif ext in JAVA_EXTS:
+            jv_rel_idx = (
+                p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
+            )
+            f_jv = _scan_java(
+                text,
+                jv_rel_idx if is_single else rel,
+                messages,
+                repo_authz_helpers=repo_authz_helpers,
+                cur_module=repo_index.rel_to_module(jv_rel_idx),
+            )
+            if is_single:
+                f_jv = [
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    for f in f_jv
+                ]
+            findings.extend(f_jv)
         elif ext in YAML_EXTS:
             if p.name.lower() in {"docker-compose.yml", "docker-compose.yaml"}:
                 for idx, ln in enumerate(text.splitlines(), start=1):

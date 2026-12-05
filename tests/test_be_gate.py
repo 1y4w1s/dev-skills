@@ -1018,5 +1018,29 @@ class TestBeGate(unittest.TestCase):
             n1_files = sorted(f.file for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO")
             self.assertEqual(n1_files, ["handler.go", "svc.rs"], rep.findings)
 
+    def test_java_cross_file_n_plus_one_and_empty_catch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "UserRepo.java").write_text(
+                "public class UserRepo {\n"
+                "    public void findUser(long id) { jdbcTemplate.queryForObject(\"S\", id); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "UserSvc.java").write_text(
+                "public class UserSvc {\n"
+                "    public void syncAll(long[] ids) {\n"
+                "        for (long id : ids) { findUser(id); }\n"
+                "        try { work(); } catch (Exception e) {}\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            rules = sorted(f.rule_id for f in rep.findings)
+            self.assertEqual(
+                rules, ["BE_BARE_OR_SILENT_EXCEPT", "BE_N_PLUS_ONE_LOOP_IO"], rep.findings
+            )
+
 if __name__ == "__main__":
     unittest.main()

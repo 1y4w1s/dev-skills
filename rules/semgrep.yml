@@ -86,3 +86,17 @@ rules:
     pattern-sinks:
       - pattern: Command::new(...)
       - pattern: sqlx::query(...)
+  - id: devskills.java.taint.injection
+    mode: taint
+    languages: [java]
+    severity: ERROR
+    message: Unsanitized Java request input reaches SQL/command sink (taint flow)
+    metadata:
+      sec_rule_id: SEC_APP_INJECTION_SQL_OR_CMD
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: $REQ.getHeader(...)
+    pattern-sinks:
+      - pattern: $STMT.executeQuery(...)
+      - pattern: $STMT.execute(...)
+      - pattern: Runtime.getRuntime().exec(...)

@@ -163,6 +163,30 @@ class TestRepoIndex(unittest.TestCase):
             self.assertIn("store.fetch_row", idx.io_helpers_fqn)
             self.assertIn("store.run_service", idx.io_helpers_fqn)
 
+    def test_java_indexing_and_propagation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "AuthGuard.java").write_text(
+                "public class AuthGuard {\n"
+                "    public void verifyOwner(String actor_id) {\n"
+                "        if (actor_id == null) { throw new AccessDeniedException(\"no\"); }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "OrderRepo.java").write_text(
+                "public class OrderRepo {\n"
+                "    public void loadOrder(long id) { jdbcTemplate.queryForObject(\"S\", id); }\n"
+                "    public void runBatch(long id) { loadOrder(id); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertIn("AuthGuard", idx.all_symbols)
+            self.assertIn("AuthGuard.verifyOwner", idx.authz_helpers_fqn)
+            self.assertIn("OrderRepo.loadOrder", idx.io_helpers_fqn)
+            self.assertIn("OrderRepo.runBatch", idx.io_helpers_fqn)
+
 
 if __name__ == "__main__":
     unittest.main()

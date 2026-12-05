@@ -2216,13 +2216,87 @@ def _scan_rust_file(
     return findings, []
 
 
+def _scan_java_file(
+    java_path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    root_is_test_dir: bool = False,
+    repo_io_helpers: set[str] | frozenset[str] = frozenset(),
+    cur_module: str = "",
+) -> tuple[list[Finding], list[UnknownItem]]:
+    rel_str = rel_path.as_posix()
+    norm = rel_str.lower()
+    if root_is_test_dir or "/src/test/" in norm or norm.endswith("test.java"):
+        return [], []
+    try:
+        raw = java_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [
+            UnknownItem(
+                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
+            )
+        ]
+    cleaned = _strip_js_comments_keep_lines(raw)
+    findings: list[Finding] = []
+    for m in re.finditer(r"\bcatch\s*\([^)]+\)\s*\{\s*\}", cleaned):
+        findings.append(
+            Finding(
+                "BE_BARE_OR_SILENT_EXCEPT",
+                "error",
+                rel_str,
+                cleaned[: m.start()].count("\n") + 1,
+                messages.get(
+                    "BE_BARE_OR_SILENT_EXCEPT",
+                    "Avoid empty catch blocks swallowing exceptions silently",
+                ),
+                "empty Java catch block",
+            )
+        )
+    if repo_io_helpers:
+        for m_lp in re.finditer(r"\b(?:for|while)\s*\([^)]*\)\s*\{", cleaned):
+            b_start = m_lp.end() - 1
+            depth = 0
+            b_end = b_start
+            while b_end < len(cleaned):
+                ch = cleaned[b_end]
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                b_end += 1
+            body = cleaned[b_start : b_end + 1]
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
+                cname = cm.group(1)
+                cands = {cname, cname.rsplit(".", 1)[-1]}
+                if cur_module and "." not in cname:
+                    cands.add(f"{cur_module}.{cname}")
+                if cands & repo_io_helpers:
+                    findings.append(
+                        Finding(
+                            "BE_N_PLUS_ONE_LOOP_IO",
+                            "error",
+                            rel_str,
+                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            messages.get(
+                                "BE_N_PLUS_ONE_LOOP_IO",
+                                "Avoid I/O or DB queries inside loops (N+1)",
+                            ),
+                            f"loop calls I/O helper {cname}()",
+                        )
+                    )
+                    break
+    return findings, []
+
+
 def _collect_backend_files(
     target: Path, exclude_paths: list[str] | tuple[str, ...] = ()
 ) -> list[tuple[Path, Path]]:
     excludes = [_norm_rel_prefix(p) for p in exclude_paths if p and p.strip()]
     if target.is_file():
         ext = target.suffix.lower()
-        if ext in {".py", ".go", ".rs"} or (
+        if ext in {".py", ".go", ".rs", ".java"} or (
             ext in JS_TS_EXTENSIONS and not target.name.endswith(".d.ts")
         ):
             return [(target, Path(target.name))]
@@ -2232,7 +2306,7 @@ def _collect_backend_files(
         if not p.is_file():
             continue
         ext = p.suffix.lower()
-        if ext not in {".py", ".go", ".rs"} and (
+        if ext not in {".py", ".go", ".rs", ".java"} and (
             ext not in JS_TS_EXTENSIONS or p.name.endswith(".d.ts")
         ):
             continue
@@ -2261,6 +2335,11 @@ def _scan_backend_worker(
         )
     elif ext == ".rs":
         f_list, u_list = _scan_rust_file(
+            py_path, rel_path, messages, root_is_test_dir,
+            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+        )
+    elif ext == ".java":
+        f_list, u_list = _scan_java_file(
             py_path, rel_path, messages, root_is_test_dir,
             repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
         )
@@ -2322,7 +2401,9 @@ def check_path_report(
         )
 
     py_abs = [
-        p for p, _ in py_files if p.suffix.lower() in {".py", ".go", ".rs", *JS_TS_EXTENSIONS}
+        p
+        for p, _ in py_files
+        if p.suffix.lower() in {".py", ".go", ".rs", ".java", *JS_TS_EXTENSIONS}
     ]
     idx_root = target
     only_idx = None

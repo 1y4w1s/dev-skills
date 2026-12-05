@@ -15,7 +15,7 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 6
+CACHE_SCHEMA = 7
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
@@ -25,6 +25,7 @@ PY_EXTS = {".py"}
 JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
 GO_EXTS = {".go"}
 RS_EXTS = {".rs"}
+JAVA_EXTS = {".java"}
 _AUTHZ_RE = re.compile(
     r"(?:current_user|actor_id|tenant_id|org_id|owner_id|authz|permission|authorize|principal|session_user)",
     re.I,
@@ -528,6 +529,110 @@ def _classify_rs_fn(
         io_fns.append(fname)
 
 
+_JAVA_TYPE_RE = re.compile(r"\b(?:class|interface|record|enum)\s+([A-Za-z_]\w*)\b")
+_JAVA_IMPORT_RE = re.compile(r"^\s*import\s+(?:static\s+)?([\w.]+)\s*;", re.M)
+_JAVA_FN_RE = re.compile(
+    r"(?:public|private|protected)\s+(?:static\s+)?(?:synchronized\s+)?"
+    r"[\w<>\[\], ?]+\s+([A-Za-z_]\w*)\s*\(([^)]*)\)[^{;]*\{"
+)
+_JAVA_CALL_RE = re.compile(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(")
+_JAVA_AUTHZ_REJECT_RE = re.compile(
+    r"(?:AccessDeniedException|HttpStatus\.(?:FORBIDDEN|UNAUTHORIZED)"
+    r"|SecurityContextHolder|@PreAuthorize|@Secured|@RolesAllowed|\b40[13]\b)",
+    re.I,
+)
+_JAVA_IO_CALL_RE = re.compile(
+    r"\b(?:jdbcTemplate|entityManager|restTemplate|webClient|\w+Repository|\w+Repo)\.\w+\s*\("
+    r"|\.(?:executeQuery|executeUpdate|save|findBy\w+|deleteBy\w+)\s*\("
+)
+
+
+def _index_java(text: str, rel: str = "") -> dict[str, Any]:
+    syms: set[str] = {m.group(1) for m in _JAVA_TYPE_RE.finditer(text)}
+    imports: dict[str, str] = {}
+    for im in _JAVA_IMPORT_RE.finditer(text):
+        fq = im.group(1)
+        imports[fq.rsplit(".", 1)[-1]] = fq
+    calls: dict[str, list[str]] = {}
+    authz: list[str] = []
+    io_fns: list[str] = []
+    used_ts = False
+    try:
+        import tree_sitter
+        import tree_sitter_java as tsjava
+
+        parser = tree_sitter.Parser(tree_sitter.Language(tsjava.language()))
+        raw_b = text.encode("utf-8")
+        root_node = parser.parse(raw_b).root_node
+        used_ts = True
+
+        def _walk_java(n: Any) -> None:
+            if n.type in {
+                "class_declaration", "interface_declaration",
+                "record_declaration", "enum_declaration",
+            }:
+                nm = n.child_by_field_name("name")
+                if nm:
+                    syms.add(_ts_text(raw_b, nm))
+            elif n.type == "method_declaration":
+                nm = n.child_by_field_name("name")
+                body_n = n.child_by_field_name("body")
+                params_n = n.child_by_field_name("parameters")
+                if nm and body_n:
+                    fname = _ts_text(raw_b, nm)
+                    syms.add(fname)
+                    body = _ts_text(raw_b, body_n)
+                    params = _ts_text(raw_b, params_n) if params_n else ""
+                    _classify_java_fn(fname, params, body, calls, authz, io_fns)
+                    return
+            for ch in n.children:
+                _walk_java(ch)
+
+        _walk_java(root_node)
+    except Exception:
+        used_ts = False
+    if not used_ts:
+        for m in _JAVA_FN_RE.finditer(text):
+            fname, params = m.group(1), m.group(2)
+            syms.add(fname)
+            body = _extract_brace_body(text, m.end() - 1)
+            _classify_java_fn(fname, params, body, calls, authz, io_fns)
+    return {
+        "symbols": sorted(syms),
+        "calls": calls,
+        "authz": sorted(set(authz)),
+        "io": sorted(set(io_fns)),
+        "imports": imports,
+    }
+
+
+def _classify_java_fn(
+    fname: str,
+    params: str,
+    body: str,
+    calls: dict[str, list[str]],
+    authz: list[str],
+    io_fns: list[str],
+) -> None:
+    callees = sorted(
+        {
+            cm.group(1)
+            for cm in _JAVA_CALL_RE.finditer(body)
+            if cm.group(1).split(".")[0] not in {"if", "for", "while", "switch", "catch", "return"}
+            and cm.group(1) != fname
+        }
+    )
+    if callees:
+        calls[fname] = callees
+    blob = params + "\n" + body
+    if _JAVA_AUTHZ_REJECT_RE.search(blob) and (
+        _AUTHZ_RE.search(blob) or (_AUTHZ_SOFT_RE.search(blob) and _AUTHZ_FN_RE.search(fname))
+    ):
+        authz.append(fname)
+    if _JAVA_IO_CALL_RE.search(body):
+        io_fns.append(fname)
+
+
 def _cache_file_for(root: Path) -> Path:
     key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
     return Path(tempfile.gettempdir()) / f"dev_skills_idx_{key}.json"
@@ -681,7 +786,7 @@ def build_repo_index(
         if not fp.is_file():
             continue
         ext = fp.suffix.lower()
-        if ext not in (PY_EXTS | JS_TS_EXTS | GO_EXTS | RS_EXTS):
+        if ext not in (PY_EXTS | JS_TS_EXTS | GO_EXTS | RS_EXTS | JAVA_EXTS):
             continue
         try:
             st = fp.stat()
@@ -709,8 +814,10 @@ def build_repo_index(
                 parsed = _index_js_ts(text, rel)
             elif ext in GO_EXTS:
                 parsed = _index_go(text, rel)
-            else:
+            elif ext in RS_EXTS:
                 parsed = _index_rust(text, rel)
+            else:
+                parsed = _index_java(text, rel)
             entry = {
                 "schema": CACHE_SCHEMA, "sha256": digest,
                 "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,
