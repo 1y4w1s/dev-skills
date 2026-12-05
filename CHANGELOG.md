@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-05
+
+### Added
+- **Four-tier engine & heavy sandbox verification**: Added `scripts/repo_index.py` (Python AST + JS/TS symbol, call-graph, `authz_helpers`, and `io_helpers` cache with 7-day TTL pruning), `scripts/heavy_sandbox.py` (copytree diff AST mutation probe, PostgreSQL 16 DSN/Docker/SQLite migration replay, and FastAPI `/readyz` ASGI fault probe), `scripts/ablation_bench.py`, and `scripts/heldout_bench.py`.
+- **Tier 1 pro-engine & browser integration**: Added `rules/semgrep.yml` (21 aligned `SEC_*` taint rules), `axe-core` WCAG injection in `scripts/ui_runtime_probe.py`, `allow-skipped-engines` input in `action.yml`, and dedicated `postgres-replay`, `browser-probe`, and `tier1-pro-engines` CI jobs.
+
+### Changed
+- **Fail-closed defaults & observability**: `l3b_runner.py` and `deliver_gate.py --tier full` / `--fail-on critical` now fail closed when runtimes or `rules/semgrep.yml` are missing unless `--allow-skipped-engines` is passed; `PARTIAL_PASS` and `skipped_engines` propagate across text, JSON, Markdown summary, and SARIF `invocations` (`executionSuccessful: true`), with platform install hints for skipped binaries.
+- **Packaging & hook resilience**: Included `rules*` and `locales*` package data in `pyproject.toml`, added Hook global watchdog budget (`DEV_SKILLS_HOOK_TIMEOUT_SEC`, `DEV_SKILLS_HOOK_FAIL_CLOSED`) and atomic state writes (`_save_json_dict`), and ran Windows CI negative controls under `shell: bash`.
+
+### Fixed
+- **Diff-mode path & rule accuracy**: Fixed `--diff-base` subdirectory `--show-prefix` stripping (including dot-prefixed `.config`/`.github`), non-ASCII & POSIX raw-byte path decoding (`-c core.quotePath=false` + `_unquote_git_path`), line-level `unknowns` filtering, JSON early-return `unknowns` parity, SQL comment/quoted/dollar-quoted/`E'...'` scanning, DAO `.get()` & multiline TS taint detection, and `docs/research/external-benchmark-v05.md` attribution.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

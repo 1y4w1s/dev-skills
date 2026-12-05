@@ -212,9 +212,9 @@ def _unquote_git_path(raw: str) -> str:
                     buf.extend(esc_map[nxt].encode("utf-8"))
                     i += 2
                     continue
-            buf.extend(ch.encode("utf-8"))
+            buf.extend(os.fsencode(ch))
             i += 1
-        return buf.decode("utf-8", errors="replace")
+        return os.fsdecode(bytes(buf))
     return s
 
 
@@ -249,7 +249,7 @@ def _collect_git_diff_hunks(
         capture_output=True,
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         timeout=15,
     )
     if proc.returncode != 0:
@@ -283,7 +283,7 @@ def _collect_git_diff_hunks(
         capture_output=True,
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         timeout=5,
     )
     git_prefix = (
@@ -431,7 +431,7 @@ def _collect_git_diff_hunks(
         capture_output=True,
         text=True,
         encoding="utf-8",
-        errors="replace",
+        errors="surrogateescape",
         timeout=10,
     )
     if st.returncode == 0:

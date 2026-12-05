@@ -27,4 +27,4 @@ source_files:
 - [x] **Phase 4 · 交互探针与多模型消融基准**：升级 `scripts/ui_runtime_probe.py`（WCAG 可访问名称与键盘 Tab/焦点环探针），补齐 `scripts/ablation_bench.py`（32 用例跨语言消融基准，Recall=1.0/Precision=1.0）与 `docs/research/ablation-30-ledger.md`。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
-- Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/dot-dir `--diff-base` paths, fails closed on `l3b_runner` under `--fail-on critical`, and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF (`executionSuccessful: true`)/summary/`action.yml`; `heavy_sandbox` ignores SQL keywords inside quoted/dollar-quoted/`E'...'` literals.
+- Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/POSIX raw-byte/dot-dir `--diff-base` paths (`os.fsdecode`), fails closed on `l3b_runner` under `--fail-on critical`, and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF (`executionSuccessful: true`)/summary/`action.yml`; `l3b_runner` adds install hints; `heavy_sandbox` ignores SQL keywords inside quoted/dollar-quoted/`E'...'` literals (`v0.5.0`).

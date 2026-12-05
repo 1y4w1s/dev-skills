@@ -356,11 +356,22 @@ def run_l3b(
         if any(f.suffix.lower() in {".ts", ".tsx", ".js", ".jsx"} for f in buckets["code"]):
             specs.append(("stryker", "testing", ["stryker", "run"]))
 
+    _install_hints = {
+        "semgrep": "pip install semgrep (Linux/WSL/CI; not native on Windows)",
+        "zizmor": "pip install zizmor / cargo install zizmor",
+        "actionlint": "winget / brew / go install actionlint",
+        "squawk": "npm i -g squawk-cli / cargo install squawk",
+        "hadolint": "scoop / brew install hadolint",
+    }
     for eng, dom, cmd in specs:
         if which_fn(eng) is None:
+            hint = _install_hints.get(eng)
+            msg = f"{eng} binary not found on PATH"
+            if hint:
+                msg += f" ({hint})"
             results.append(
                 EngineResult(
-                    eng, dom, "SKIPPED_MISSING_RUNTIME", None, f"{eng} binary not found on PATH"
+                    eng, dom, "SKIPPED_MISSING_RUNTIME", None, msg
                 )
             )
             continue

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -1384,6 +1385,31 @@ class TestDeliverGate(unittest.TestCase):
                 'b/中文.py',
             )
             self.assertEqual(deliver_gate._unquote_git_path(r'"\400.py"'), r'\400.py')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX raw non-UTF-8 bytes')
+    def test_diff_mode_posix_non_utf8_bytes(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+            )
+            raw_path = os.fsencode(str(root)) + b'/' + b'caf\xe9.py'
+            with open(raw_path, 'wb') as fh:
+                fh.write(b'x = 1\n')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+            )
+            with open(raw_path, 'wb') as fh:
+                fh.write(b'def bad(x: str):\n    return eval(x)\n')
+            rep = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
+            self.assertFalse(rep['passed'], rep)
+            self.assertTrue(any('caf' in f['file'] for f in rep['findings']), rep)
 
     def test_diff_mode_early_returns_include_unknowns(self) -> None:
         import subprocess

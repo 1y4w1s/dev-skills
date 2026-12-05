@@ -34,4 +34,4 @@ source_files:
 > 注（2026-12-04）：核心门禁与 Hook（Tier 0/1）继续保持零第三方依赖与无依赖回退；仅在 `[project.optional-dependencies] ast` 提供可选 Tree-sitter 多语言解析加速。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
-- Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/dot-dir `--diff-base` paths, fails closed on `l3b_runner` under `--fail-on critical`, and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF (`executionSuccessful: true`)/summary/`action.yml`; `heavy_sandbox` ignores SQL keywords inside quoted/dollar-quoted/`E'...'` literals.
+- Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/POSIX raw-byte/dot-dir `--diff-base` paths (`os.fsdecode`), fails closed on `l3b_runner` under `--fail-on critical`, and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF (`executionSuccessful: true`)/summary/`action.yml`; `l3b_runner` adds install hints; `heavy_sandbox` ignores SQL keywords inside quoted/dollar-quoted/`E'...'` literals (`v0.5.0`).
