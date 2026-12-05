@@ -15,6 +15,8 @@
 ```bash
 # 1) 一键接入当前项目（自动写宿主 Hook、生成 .dev-skills.json 并封存历史存量告警）
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
+# 未装 uv 时可用 pipx：
+# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate init .
 
 # 2) 或者不写任何配置，直接只查本次改动行
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto

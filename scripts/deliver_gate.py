@@ -2551,6 +2551,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.host == "auto":
             hosts = [h for h in ("claude", "codex", "cursor") if (root / f'.{h}').is_dir()]
             if not hosts:
+                home = Path.home()
+                hosts = [h for h in ("claude", "codex", "cursor") if (home / f'.{h}').is_dir()]
+            if not hosts:
                 hosts = ["claude"]
         elif args.host == "all":
             hosts = ["claude", "codex", "cursor"]

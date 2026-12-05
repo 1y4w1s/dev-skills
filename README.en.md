@@ -15,6 +15,8 @@ Run directly on any repository without cloning (checks only lines changed relati
 ```bash
 # 1) One-command setup (writes host hooks, .dev-skills.json, and seals legacy baseline)
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
+# Or without uv, using pipx:
+# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate init .
 
 # 2) Or run zero-config diff-only check right away
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto

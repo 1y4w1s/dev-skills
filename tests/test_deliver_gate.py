@@ -1545,7 +1545,10 @@ class TestDeliverGate(unittest.TestCase):
             )
             for cmd in (['git', 'add', '.'], ['git', 'commit', '-m', 'init']):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            self.assertEqual(deliver_gate.main(['init', str(repo)]), 0)
+            fake_home = Path(tmp) / 'fake_home'
+            fake_home.mkdir()
+            with patch.object(Path, 'home', return_value=fake_home):
+                self.assertEqual(deliver_gate.main(['init', str(repo)]), 0)
             self.assertTrue((repo / '.claude' / 'settings.json').is_file())
             self.assertTrue((repo / '.dev-skills.json').is_file())
             self.assertTrue((repo / '.dev-skills-baseline.json').is_file())
@@ -1555,6 +1558,14 @@ class TestDeliverGate(unittest.TestCase):
                 encoding='utf-8',
             )
             self.assertEqual(deliver_gate.main(['check', str(repo)]), 1)
+
+            cursor_repo = Path(tmp) / 'cursor_repo'
+            cursor_repo.mkdir()
+            (fake_home / '.cursor').mkdir()
+            with patch.object(Path, 'home', return_value=fake_home):
+                self.assertEqual(deliver_gate.main(['init', str(cursor_repo), '--no-baseline']), 0)
+            self.assertTrue((cursor_repo / '.cursor' / 'hooks.json').is_file())
+            self.assertFalse((cursor_repo / '.claude').exists())
 
 
 if __name__ == "__main__":
