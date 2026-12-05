@@ -144,15 +144,44 @@ def build_cases() -> list[BenchCase]:
         }),
         BenchCase("py-heavy-clean-pg", "sql", "heavy_pg", False, {
             "migrations/001.sql": "CREATE TABLE t (id INTEGER PRIMARY KEY);\n"}),
+        BenchCase("ui-nowrap-bad", "css", "ui", True, {
+            "a.css": ".pill { white-space: nowrap; }\n"}),
+        BenchCase("ui-nowrap-clean", "css", "ui", False, {
+            "a.css": (
+                ".pill { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }\n"
+            ),
+        }),
+        BenchCase("ai-call-unbounded", "python", "ai", True, {
+            "rag.py": (
+                "def ask(client, q):\n"
+                "    return client.chat.completions.create(\n"
+                "        model='gpt-4', messages=[{'role': 'user', 'content': q}]\n"
+                "    )\n"
+            ),
+        }),
+        BenchCase("ai-clean", "python", "ai", False, {
+            "rag.py": "def ok(x: int) -> int: return x + 1\n"}),
+        BenchCase("rel-docker-latest", "docker", "rel", True, {
+            "Dockerfile": "FROM python:latest\n"}),
+        BenchCase("rel-clean", "docker", "rel", False, {
+            "Dockerfile": "FROM python:3.11-slim\nHEALTHCHECK CMD true\nUSER app\n"}),
+        BenchCase("test-trivial-bad", "python", "test", True, {
+            "test_a.py": "def test_ok():\n    assert True\n"}),
+        BenchCase("test-clean", "python", "test", False, {
+            "test_a.py": "def test_ok():\n    assert 1 + 2 == 3\n"}),
     ]
 
 
 def _eval_case(c: BenchCase) -> tuple[bool, float]:
+    import ai_gate
     import be_gate
     import db_gate
     import doc_gate
     import heavy_sandbox
+    import rel_gate
     import sec_gate
+    import test_gate
+    import ui_gate
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -168,6 +197,14 @@ def _eval_case(c: BenchCase) -> tuple[bool, float]:
             failed = db_gate.check_path_report(base, lang="en").status == "FAIL"
         elif c.gate == "doc":
             failed = bool(doc_gate.check_repo(base, lang="en"))
+        elif c.gate == "ui":
+            failed = ui_gate.check_path_report(base, lang="en").status == "FAIL"
+        elif c.gate == "ai":
+            failed = ai_gate.check_path_report(base, lang="en").status == "FAIL"
+        elif c.gate == "rel":
+            failed = rel_gate.check_path_report(base, lang="en").status == "FAIL"
+        elif c.gate == "test":
+            failed = test_gate.check_path_report(base, lang="en").status == "FAIL"
         elif c.gate == "heavy_readyz":
             failed = heavy_sandbox.run_readyz_fault_probe(base)["status"] == "FAIL"
         else:
@@ -227,6 +264,7 @@ def run_benchmark() -> dict[str, Any]:
     cases = build_cases()
     tp = fp = tn = fn = 0
     rows: list[dict[str, Any]] = []
+    dom_counts: dict[str, dict[str, int]] = {}
     for c in cases:
         got_fail, ms = _eval_case(c)
         if c.expected_fail and got_fail:
@@ -237,8 +275,17 @@ def run_benchmark() -> dict[str, Any]:
             fp += 1
         else:
             tn += 1
+        dc = dom_counts.setdefault(c.gate, {"tp": 0, "fp": 0, "tn": 0, "fn": 0})
+        if c.expected_fail and got_fail:
+            dc["tp"] += 1
+        elif c.expected_fail and not got_fail:
+            dc["fn"] += 1
+        elif not c.expected_fail and got_fail:
+            dc["fp"] += 1
+        else:
+            dc["tn"] += 1
         rows.append({
-            "id": c.case_id, "lang": c.lang,
+            "id": c.case_id, "gate": c.gate, "lang": c.lang,
             "expected_fail": c.expected_fail, "got_fail": got_fail, "ms": ms,
         })
     recall = round(tp / max(1, tp + fn), 4)
@@ -252,6 +299,14 @@ def run_benchmark() -> dict[str, Any]:
         "baseline_tool": baseline["tool"],
         "baseline_recall": baseline["recall"],
         "baseline_precision": baseline["precision"],
+        "by_domain": {
+            g: {
+                **cnt,
+                "recall": round(cnt["tp"] / max(1, cnt["tp"] + cnt["fn"]), 4),
+                "precision": round(cnt["tp"] / max(1, cnt["tp"] + cnt["fp"]), 4),
+            }
+            for g, cnt in sorted(dom_counts.items())
+        },
         "rows": rows,
     }
 
