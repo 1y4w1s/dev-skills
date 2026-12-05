@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dev-skills"
-version = "0.5.0"
+version = "0.5.1"
 description = "Modular, auto-routed Agent Skills and zero-dependency deterministic quality gates (11-domain engineering roadmap)."
 readme = "README.md"
 license = { text = "MIT" }

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-05
+
+### Added
+- **Adaptive project-scale profiles**: Added `--profile lite` and `--profile auto` to `scripts/deliver_gate.py` so small/local repositories (<40 code files without CI workflows or `docs/INDEX.md`) run core safety and code gates without ceremony overhead (`doc_gate`, `rel_gate`, `contract_gate`, `test_gate`, `ai_gate`).
+
+### Changed
+- **Scoped `--diff-base` execution**: `deliver_gate.py --diff-base` now builds `repo_index` only when code files changed, triggers `contract_gate` only on contract-relevant diffs, and avoids inflating `scanned_files` with full-repo `contract_gate` counts.
+
+### Fixed
+- **JS/TS `sec_gate` precision**: Exempted test files (`tests/`, `*.test.*`, `*.spec.*`) from dynamic `new Function`/`eval` alerts and skipped server-side SSRF `fetch()` unknowns in browser/renderer client modules (`scripts/sec_gate.py`).
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
