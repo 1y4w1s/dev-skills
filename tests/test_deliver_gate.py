@@ -1530,5 +1530,32 @@ class TestDeliverGate(unittest.TestCase):
             self.assertNotIn('l3b_migration_replay', rep_diff['checked'])
 
 
+    def test_init_one_command_wheelchair_setup_and_auto_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ['git', 'init'],
+                ['git', 'config', 'user.email', 't@example.com'],
+                ['git', 'config', 'user.name', 'T'],
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / 'legacy.py').write_text(
+                'def f():\n    try:\n        return 1\n    except Exception:\n        return 0\n',
+                encoding='utf-8',
+            )
+            for cmd in (['git', 'add', '.'], ['git', 'commit', '-m', 'init']):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            self.assertEqual(deliver_gate.main(['init', str(repo)]), 0)
+            self.assertTrue((repo / '.claude' / 'settings.json').is_file())
+            self.assertTrue((repo / '.dev-skills.json').is_file())
+            self.assertTrue((repo / '.dev-skills-baseline.json').is_file())
+            self.assertEqual(deliver_gate.main(['check', str(repo)]), 0)
+            (repo / 'new_bad.py').write_text(
+                'import pickle\ndef load(b):\n    return pickle.loads(b)\n',
+                encoding='utf-8',
+            )
+            self.assertEqual(deliver_gate.main(['check', str(repo)]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

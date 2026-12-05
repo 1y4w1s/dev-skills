@@ -172,6 +172,24 @@ def _has_exact_doc_index(root: Path) -> bool:
         return False
 
 
+def _resolve_auto_diff_base(root: Path) -> str | None:
+    if not (root / '.git').exists():
+        chk = subprocess.run(
+            ['git', '-C', str(root), 'rev-parse', '--is-inside-work-tree'],
+            capture_output=True, text=True, timeout=5,
+        )
+        if chk.returncode != 0:
+            return None
+    for ref in ('origin/main', 'main', 'origin/master', 'master', 'HEAD'):
+        res = subprocess.run(
+            ['git', '-C', str(root), 'rev-parse', '--verify', ref],
+            capture_output=True, text=True, timeout=5,
+        )
+        if res.returncode == 0:
+            return ref
+    return 'HEAD'
+
+
 def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str:
     if profile != 'auto':
         return profile
@@ -665,6 +683,7 @@ def run_deliver_gate(
     fail_on: str | None = None,
     cache_only_index: bool = False,
     allow_skipped_engines: bool = False,
+    full_repo: bool = False,
 ) -> dict[str, Any]:
     root = target.resolve()
     is_single = root.is_file()
@@ -684,6 +703,14 @@ def run_deliver_gate(
     eff_fail_on = (fail_on or str(repo_cfg.get("fail_on") or "all")).lower()
     if eff_fail_on not in {"all", "critical"}:
         eff_fail_on = "all"
+    if baseline_path is None and isinstance(repo_cfg.get('baseline'), str):
+        cand_bl = (root if not is_single else root.parent) / str(repo_cfg['baseline'])
+        if cand_bl.is_file():
+            baseline_path = cand_bl
+    if diff_base is None and not full_repo and isinstance(repo_cfg.get('diff_base'), str):
+        diff_base = str(repo_cfg['diff_base'])
+    if diff_base and diff_base.strip().lower() == 'auto':
+        diff_base = _resolve_auto_diff_base(root if not is_single else root.parent)
     ignored_rules: set[str] = set()
     cfg_ignores = repo_cfg.get("ignore_rules")
     if isinstance(cfg_ignores, list):
@@ -820,7 +847,7 @@ def run_deliver_gate(
         had_error = False
         kw: dict[str, Any] = {
             "lang": lang,
-            "baseline_path": baseline_path,
+            "baseline_path": None,
             "no_suppress": no_suppress,
         }
         if extra_kwargs:
@@ -850,7 +877,11 @@ def run_deliver_gate(
                 if dataclasses.is_dataclass(unk):
                     unk = dataclasses.replace(unk, file=rel)
                 collected_unknowns.append(unk)
-        return scanned, _keep(collected), _keep(collected_unknowns), had_error
+        kept_findings = _keep(collected)
+        if baseline_path is not None and kept_findings:
+            bl_map = gate_common_mod.load_baseline(baseline_path, expected_root=root.name)
+            kept_findings, _ = gate_common_mod.filter_baseline(kept_findings, bl_map)
+        return scanned, kept_findings, _keep(collected_unknowns), had_error
 
     changed_doc_files = (
         {
@@ -1485,6 +1516,19 @@ def build_parser() -> argparse.ArgumentParser:
         description="Unified pre-delivery gate and BND-01 host hook boundary.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+    init_p = sub.add_parser(
+        "init", help="One-command setup: host hooks, .dev-skills.json, and sealed baseline."
+    )
+    init_p.add_argument("target", nargs="?", default=".")
+    init_p.add_argument(
+        "--host", choices=["auto", "claude", "codex", "cursor", "all"], default="auto"
+    )
+    init_p.add_argument(
+        "--local", action="store_true", help="Write local python hook path instead of uvx."
+    )
+    init_p.add_argument(
+        "--no-baseline", action="store_true", help="Skip sealing existing findings."
+    )
     ai_p = sub.add_parser("audit-ignores", help="Audit expiring gate-ignore exemptions.")
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
@@ -1516,6 +1560,11 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--baseline", type=Path, default=None)
         p.add_argument("--tier", choices=["fast", "full", "heavy"], default="fast")
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
+        p.add_argument(
+            "--full-repo",
+            action="store_true",
+            help="Force full-repo scan even if .dev-skills.json sets diff_base.",
+        )
         if name == "check":
             p.add_argument(
                 "--fix",
@@ -2495,6 +2544,54 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = target
     stop_run_tests = False
     cursor_mode = False
+    if args.command == "init":
+        import install_skills
+
+        root = Path(args.target).resolve()
+        if args.host == "auto":
+            hosts = [h for h in ("claude", "codex", "cursor") if (root / f'.{h}').is_dir()]
+            if not hosts:
+                hosts = ["claude"]
+        elif args.host == "all":
+            hosts = ["claude", "codex", "cursor"]
+        else:
+            hosts = [args.host]
+        for h in hosts:
+            install_skills.write_host_hooks(root, host=h, portable=not args.local)
+        cfg_path = root / '.dev-skills.json'
+        cfg_data: dict[str, Any] = {}
+        if cfg_path.is_file():
+            try:
+                loaded = json.loads(cfg_path.read_text(encoding='utf-8'))
+                if isinstance(loaded, dict):
+                    cfg_data = loaded
+            except (OSError, json.JSONDecodeError):
+                cfg_data = {}
+        cfg_data.setdefault('profile', 'auto')
+        cfg_data.setdefault('diff_base', 'auto')
+        cfg_data.setdefault('fail_on', 'critical')
+        cfg_data.setdefault('stop_tests', True)
+        sealed = 0
+        if not args.no_baseline:
+            rep_init = run_deliver_gate(root, profile=str(cfg_data['profile']), full_repo=True)
+            raw_findings = rep_init.get('findings', [])
+            if raw_findings:
+                bl_path = root / '.dev-skills-baseline.json'
+                objs = [
+                    type(
+                        '_F',
+                        (),
+                        {'rule_id': f['rule_id'], 'file': f['file'], 'detail': f.get('detail', '')},
+                    )()
+                    for f in raw_findings
+                ]
+                gc_mod = _ensure_gate('gate_common')
+                sealed = gc_mod.write_baseline(bl_path, objs, root_id=root.name)
+                cfg_data['baseline'] = '.dev-skills-baseline.json'
+        cfg_path.write_text(json.dumps(cfg_data, indent=2) + '\n', encoding='utf-8')
+        print(f'[INIT] hosts={hosts} config={cfg_path.name} baseline_sealed={sealed}')
+        return 0
+
     if args.command == "audit-ignores":
         _load_gates()
         ign = gate_common.scan_expiring_ignores(target, within_days=args.days)
@@ -2552,11 +2649,17 @@ def main(argv: list[str] | None = None) -> int:
                     payload["tool_input"] = {"file_path": payload.get("file_path", "")}
                 if hook_event == "Stop" and payload.get("stop_hook_active") is True:
                     return 0
+                _hook_cfg = (
+                    _ensure_gate("gate_common").load_repo_config(repo_root)
+                    if hook_event == "Stop"
+                    else {}
+                )
                 stop_run_tests = (
                     hook_event == "Stop"
                     and (
                         os.environ.get("DEV_SKILLS_STOP_TESTS") == "1"
                         or payload.get("run_affected_tests") is True
+                        or _hook_cfg.get("stop_tests") is True
                     )
                 )
                 hook_tool_name = ''
@@ -2876,6 +2979,7 @@ def main(argv: list[str] | None = None) -> int:
         diff_tracked_only=args.diff_tracked_only,
         fail_on=args.fail_on,
         allow_skipped_engines=args.allow_skipped_engines,
+        full_repo=getattr(args, "full_repo", False),
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

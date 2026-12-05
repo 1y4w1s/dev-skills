@@ -13,7 +13,11 @@
 不需要克隆仓库，直接在现有项目根目录试跑（只检查相对 `origin/main` 的新增/修改行）：
 
 ```bash
-uvx --from git+https://github.com/1y4w1s/dev-skills dev-skills-gate check . --diff-base origin/main --profile auto
+# 1) 一键接入当前项目（自动写宿主 Hook、生成 .dev-skills.json 并封存历史存量告警）
+uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
+
+# 2) 或者不写任何配置，直接只查本次改动行
+uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
 ```
 
 接入 GitHub PR（输出 SARIF 2.1.0 行级告警）：
