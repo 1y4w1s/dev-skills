@@ -48,6 +48,18 @@ description: Master automatic router for dev-skills. Classifies engineering task
 | Read-only review (`Writer != Reviewer`) | `skills/docs-reviewer/SKILL.md` |
 | Bidirectional drift audit (`Docs <-> Code`) | `skills/docs-audit/SKILL.md` |
 
+## Cross-Domain Production Clusters (1–2 Full Skills + Guardrails)
+Keep the 1–2 full-skill-per-phase cap to avoid context dilution, and enforce these phase handoffs + inline guardrails whenever a task spans multiple domains:
+
+| Production Cluster | Phase Handoff Sequence | Inline Non-Negotiable Guardrails |
+|---|---|---|
+| **Full-Stack Feature Slice** | `prd` -> `storage` + `backend` -> `contract_gate` -> `frontend` + `ux-design` -> `testing` | Lock DB migration idempotency + BOLA authz before building UI; verify API/TS contract parity |
+| **AI / RAG Pipeline** | `ai` (+ `security`/`storage` guardrails) -> `frontend` -> `testing` | Enforce tenant/`kb_id` vector filters, prompt-injection boundaries, `max_tokens`/timeouts, and SSE `AbortController` |
+| **Production Incident / Hotfix** | `systematic-debugging` -> `backend` / `storage` -> `release` | Minimal repro first; verify DB lock safety, cache invalidation, and rollback path before shipping |
+| **Cross-Stack Security Hardening** | `security` -> `backend` / `storage` / `frontend` -> `testing` | Cover input boundary -> DB RLS/ownership -> client token storage -> red-to-green negative test |
+| **Desktop / Cross-Process IPC** | `backend` + `frontend` -> `security` -> `release` | Never block UI/main thread on subprocess/network; normalize Windows paths; keep manifest versions synced |
+| **Architecture Evolution** | `change-impact` -> `arch` + `legacy-refactor` -> `docs` -> `testing` | Map all callers before moving boundaries; check AST import cycles and update `docs/` |
+
 ## Operating Guardrails (Precedence & Scale)
 1. **Precedence**: `User explicit decision + Project rules > Skill templates`. Never invent unrequested RBAC/multi-tenant/capacity/owners to fill template sections; mark non-blocking unknowns `[UNKNOWN]`.
 2. **Scale-Matched Entry**: Q&A, localized edit, or already-decided spec bypasses discovery/PRD/arch and `docs-orchestrator`+`reviewer` splits.

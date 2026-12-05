@@ -2824,8 +2824,9 @@ def main(argv: list[str] | None = None) -> int:
                                 if high_blast
                                 else f"shared symbol `{sym}` referenced across files; "
                             )
-                            + "confirm Two-Way vs One-Way reversibility per "
-                            "skills/change-impact/SKILL.md." + caller_note
+                            + "preserve caller contracts (prefer optional params/new helper), "
+                            "skip opportunistic edits outside target slice, and confirm "
+                            "reversibility per skills/change-impact/SKILL.md." + caller_note
                         )
                     if ctx_parts:
                         print(

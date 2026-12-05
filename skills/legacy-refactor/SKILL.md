@@ -8,6 +8,7 @@ description: Upper-funnel workflow for untangling legacy spaghetti codebases ("å
 ## Funnel Role & Bypass Boundary
 - **Role**: Upper-funnel workflow skill (`Cross-Cutting`). Runs **before** refactoring legacy, high-coupling, or under-tested code; pairs with `change-impact` for caller blast radius, activates affected domain skills (`backend`, `storage`, `frontend`, `testing`), and gates increments with `deliver_gate --diff-base`.
 - **Bypass**: Skip for greenfield files, trivial localized renames, or isolated bugfixes (`systematic-debugging`).
+- **Boundary**: Follow the 7-Scenario Brownfield Decision Gate in `skills/change-impact/SKILL.md`â€”never mix unrelated opportunistic cleanups or unverified legacy-shim deletions into the active slice.
 
 ## Mandatory 4-Step Untangling Protocol
 1. **Map Hotspots & Seams First (Read-Only)**:
