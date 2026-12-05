@@ -144,6 +144,8 @@ def build_cases() -> list[BenchCase]:
         }),
         BenchCase("py-heavy-clean-pg", "sql", "heavy_pg", False, {
             "migrations/001.sql": "CREATE TABLE t (id INTEGER PRIMARY KEY);\n"}),
+        BenchCase("sql-heavy-bad-pg", "sql", "heavy_pg", True, {
+            "migrations/001.sql": "DROP TABLE missing_users;\n"}),
         BenchCase("ui-nowrap-bad", "css", "ui", True, {
             "a.css": ".pill { white-space: nowrap; }\n"}),
         BenchCase("ui-nowrap-clean", "css", "ui", False, {

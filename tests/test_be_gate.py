@@ -967,5 +967,25 @@ class TestBeGate(unittest.TestCase):
             n1_2 = [f for f in rep2.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
             self.assertEqual([f.line for f in n1_2], [3], n1_2)
 
+    def test_http_missing_timeout_exempt_in_test_files_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "tests").mkdir()
+            (base / "tests" / "test_client.py").write_text(
+                "import requests\n"
+                "def test_ok():\n"
+                "    return requests.get('https://example.test')\n",
+                encoding="utf-8",
+            )
+            (base / "client.py").write_text(
+                "import requests\n"
+                "def fetch():\n"
+                "    return requests.get('https://example.test')\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            http_hits = [f.file for f in rep.findings if f.rule_id == "BE_HTTP_MISSING_TIMEOUT"]
+            self.assertEqual(http_hits, ["client.py"], rep.findings)
+
 if __name__ == "__main__":
     unittest.main()

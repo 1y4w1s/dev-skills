@@ -1039,7 +1039,7 @@ def _scan_python_file(
                                     f"{io_cname} inside loop (cross-function I/O)",
                                 )
                             )
-                    if is_http:
+                    if is_http and not is_test:
                         has_to, has_kwargs, explicit_none = _has_non_none_timeout(node)
                         has_pos_to = (
                             http_label.endswith("urlopen")

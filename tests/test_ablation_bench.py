@@ -16,6 +16,9 @@ class TestAblationBench(unittest.TestCase):
         self.assertGreaterEqual(rep["total_cases"], 30)
         self.assertEqual(rep["fn"], 0, rep)
         self.assertEqual(rep["fp"], 0, rep)
+        self.assertEqual(rep["by_domain"]["heavy_pg"]["tp"], 1, rep)
+        self.assertEqual(rep["by_domain"]["heavy_pg"]["recall"], 1.0, rep)
+        self.assertEqual(rep["by_domain"]["heavy_pg"]["precision"], 1.0, rep)
 
 
 if __name__ == "__main__":
