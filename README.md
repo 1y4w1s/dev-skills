@@ -59,7 +59,7 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # Playwright 4 视口 DOM 探针（未安装时显式返回 SKIPPED_MISSING_RUNTIME）
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
-# 本仓库自检与评测
+# 本仓库自检与评测（含 35 条独立盲测任务）
 python evals/run_eval.py validate && python evals/run_eval.py smoke && pytest -q
 ```
 
@@ -79,9 +79,12 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && pytest -q
 
 ---
 
-## 模块与规则清单
+## 模块与规则清单（11 / 11 已上线）
 
-工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（`locales/` 共 104 条规则）与 Tier 1/2 外部探针。
+- **已上线（Active · 11）**：**1. 产品/PRD** · **2. UI/UX 设计** · **3. 系统架构** · **4. 前端工程** · **5. 后端与并发** · **6. 数据与存储** · **7. AI/RAG 工程** · **8. 安全防线** · **9. 测试/测开** · **10. DevOps 与发布** · **11. 文档与知识治理**
+- **规划中（Planned · 0）**：无
+
+工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（共 104 条已声明规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约））与 Tier 1/2 外部探针。
 
 | 领域 / 作用 | Skill 目录 | 对应门禁脚本（规则数） |
 |---|---|---|

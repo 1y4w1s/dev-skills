@@ -59,7 +59,7 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # Playwright 4-viewport DOM probe (reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
-# Self-checks and test suite
+# Self-checks and test suite (includes 35 held-out tasks)
 python evals/run_eval.py validate && python evals/run_eval.py smoke && pytest -q
 ```
 
@@ -79,9 +79,12 @@ A passing gate means static rules and probes found no violations—it does not r
 
 ---
 
-## Skills & Gates Inventory
+## Skills & Gates Inventory (11 / 11 Active)
 
-Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (104 declared rules in `locales/`) and optional Tier 1/2 probes.
+- **Active (11)**: **1. Product & PRD** · **2. UI/UX Design** · **3. System Architecture** · **4. Frontend** · **5. Backend** · **6. Database & Storage** · **7. AI/RAG** · **8. Security** · **9. QA & Testing** · **10. DevOps & Release** · **11. Docs & Knowledge Ops**
+- **Planned (0)**: None
+
+Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (104 declared rules (13 docs + 14 UI + 17 Python backend + 21 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)) and optional Tier 1/2 probes.
 
 | Domain | Skill Path | Gate / Probe (Rules) |
 |---|---|---|

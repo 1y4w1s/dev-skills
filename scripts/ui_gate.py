@@ -96,8 +96,6 @@ OVERFLOW_GUARD_TW = {
     "overflow-x-hidden",
     "overflow-x-clip",
     "overflow-auto",
-    "text-ellipsis",
-    "text-clip",
 }
 OVERFLOW_GUARD_VALUES = {"hidden", "clip", "auto", "scroll"}
 CLASS_SELECTOR_RE = re.compile(r"\.([a-zA-Z_-][a-zA-Z0-9_-]*)")
@@ -447,8 +445,6 @@ def _has_css_overflow_guard(decl_map: dict[str, str]) -> bool:
     if "overflow" in decl_map:
         toks = [t for t in decl_map["overflow"].replace("!important", "").split() if t]
         return bool(toks) and toks[0] in OVERFLOW_GUARD_VALUES
-    if decl_map.get("text-overflow") in {"ellipsis", "clip"}:
-        return True
     return False
 
 
