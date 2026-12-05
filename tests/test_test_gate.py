@@ -266,10 +266,28 @@ class TestTestGate(unittest.TestCase):
                 "def test_fstring_skip(flag):\n"
                 "    if not flag:\n"
                 "        pytest.skip(f'missing {flag}')\n"
-                "    assert flag\n",
+                "    assert flag\n"
+                "class TestClassHelpers:\n"
+                "    def _verify(self, v):\n"
+                "        assert v == 1\n"
+                "    def test_nested_task_fixture(self):\n"
+                "        def test_task():\n"
+                "            pass\n"
+                "        self._verify(1)\n",
                 encoding="utf-8",
             )
             self.assertEqual(test_gate.check_path_report(vemrel_fp_cases, lang="en").status, "PASS")
+
+            import gate_common
+
+            (base / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+            (base / "examples").mkdir()
+            ctx = gate_common.detect_repo_context(base)
+            self.assertIn("python", ctx["languages"])
+            self.assertIn("pytest", ctx["test_frameworks"])
+            self.assertTrue(ctx["has_examples_dir"])
+            self.assertTrue(gate_common.is_non_prod_path(Path("examples/demo.py")))
+            self.assertFalse(gate_common.is_non_prod_path(Path("src/app.py")))
 
 
 if __name__ == "__main__":

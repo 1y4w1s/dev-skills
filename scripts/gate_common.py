@@ -122,6 +122,54 @@ def load_repo_config(root: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+_NON_PROD_DIRS = frozenset({
+    "examples", "example", "benches", "bench", "playground", "playgrounds", "fixtures", "fixture",
+})
+
+
+def is_non_prod_path(rel_path: Path) -> bool:
+    return any(part.lower() in _NON_PROD_DIRS for part in rel_path.parts[:-1])
+
+
+def detect_repo_context(root: Path) -> dict[str, Any]:
+    languages: list[str] = []
+    test_frameworks: list[str] = []
+    doc_engine = "markdown"
+    if (root / "pyproject.toml").is_file() or (root / "setup.py").is_file():
+        languages.append("python")
+        py_txt = ""
+        if (root / "pyproject.toml").is_file():
+            py_txt = (root / "pyproject.toml").read_text(encoding="utf-8", errors="replace").lower()
+        if (
+            "pytest" in py_txt
+            or (root / "pytest.ini").is_file()
+            or (root / "conftest.py").is_file()
+        ):
+            test_frameworks.append("pytest")
+    if (root / "package.json").is_file():
+        languages.append("js_ts")
+        pkg_txt = (root / "package.json").read_text(encoding="utf-8", errors="replace").lower()
+        for fw in ("vitest", "jest", "playwright", "mocha"):
+            if f'"{fw}"' in pkg_txt:
+                test_frameworks.append(fw)
+    if (root / "go.mod").is_file():
+        languages.append("go")
+        test_frameworks.append("go_test")
+    if (root / "Cargo.toml").is_file():
+        languages.append("rust")
+        test_frameworks.append("cargo_test")
+    if (root / "mkdocs.yml").is_file() or (root / "mkdocs.yaml").is_file():
+        doc_engine = "mkdocs"
+    elif (root / "docs" / "conf.py").is_file() or (root / "conf.py").is_file():
+        doc_engine = "sphinx"
+    return {
+        "languages": languages,
+        "test_frameworks": test_frameworks,
+        "doc_engine": doc_engine,
+        "has_examples_dir": any((root / d).is_dir() for d in ("examples", "example", "playground")),
+    }
+
+
 def is_line_suppressed(lines: Sequence[str], line_no: int, rule_id: str) -> bool:
     if not lines:
         return False

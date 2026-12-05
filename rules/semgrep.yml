@@ -46,3 +46,43 @@ rules:
       - pattern: $DB.query(...)
       - pattern: execSync(...)
       - pattern: exec(...)
+  - id: devskills.go.taint.injection
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: Unsanitized Go request input reaches SQL/command sink (taint flow)
+    metadata:
+      sec_rule_id: SEC_APP_INJECTION_SQL_OR_CMD
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+    pattern-sinks:
+      - pattern: $DB.Query(...)
+      - pattern: $DB.Exec(...)
+      - pattern: exec.Command(...)
+  - id: devskills.go.taint.ssrf
+    mode: taint
+    languages: [go]
+    severity: ERROR
+    message: Unsanitized Go request input reaches outbound HTTP request (SSRF)
+    metadata:
+      sec_rule_id: SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED
+    pattern-sources:
+      - pattern: $R.URL.Query().Get(...)
+      - pattern: $R.FormValue(...)
+    pattern-sinks:
+      - pattern: http.Get(...)
+      - pattern: http.Post(...)
+  - id: devskills.rust.taint.injection
+    mode: taint
+    languages: [rust]
+    severity: ERROR
+    message: Unsanitized Rust input reaches SQL/command sink (taint flow)
+    metadata:
+      sec_rule_id: SEC_APP_INJECTION_SQL_OR_CMD
+    pattern-sources:
+      - pattern: $REQ.uri()
+      - pattern: $QUERY.$FIELD
+    pattern-sinks:
+      - pattern: Command::new(...)
+      - pattern: sqlx::query(...)

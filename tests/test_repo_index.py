@@ -129,6 +129,40 @@ class TestRepoIndex(unittest.TestCase):
             self.assertTrue(new_fp.exists())
             self.assertTrue(other_fp.exists())
 
+    def test_go_and_rust_indexing_and_propagation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "auth.go").write_text(
+                "package main\n"
+                "import \"net/http\"\n"
+                "type Handler struct{}\n"
+                "func verifyOwner(actor_id string) int {\n"
+                "    if actor_id == \"\" { return http.StatusForbidden }\n"
+                "    return 200\n"
+                "}\n"
+                "func handleReq(actor_id string) int {\n"
+                "    return verifyOwner(actor_id)\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "store.rs").write_text(
+                "pub struct Repo;\n"
+                "pub async fn fetch_row(pool: &Pool) {\n"
+                "    sqlx::query(\"SELECT 1\").fetch_one(pool).await;\n"
+                "}\n"
+                "pub async fn run_service(pool: &Pool) {\n"
+                "    fetch_row(pool).await;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertIn("Handler", idx.all_symbols)
+            self.assertIn("Repo", idx.all_symbols)
+            self.assertIn("auth.verifyOwner", idx.authz_helpers_fqn)
+            self.assertIn("auth.handleReq", idx.authz_helpers_fqn)
+            self.assertIn("store.fetch_row", idx.io_helpers_fqn)
+            self.assertIn("store.run_service", idx.io_helpers_fqn)
+
 
 if __name__ == "__main__":
     unittest.main()

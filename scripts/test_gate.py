@@ -114,14 +114,25 @@ def _has_reason_arg(call: ast.Call, mark_name: str) -> bool:
     return False
 
 
+def _iter_module_and_class_fns(
+    tree: ast.Module,
+) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    fns: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    for item in tree.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fns.append(item)
+        elif isinstance(item, ast.ClassDef):
+            for member in item.body:
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    fns.append(member)
+    return fns
+
+
 def _collect_assert_helpers(tree: ast.Module) -> set[str]:
     direct: set[str] = set()
     calls_map: dict[str, set[str]] = {}
-    for top in tree.body:
-        if (
-            isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and not top.name.startswith("test_")
-        ):
+    for top in _iter_module_and_class_fns(tree):
+        if not top.name.startswith("test_"):
             callees: set[str] = set()
             has_a = False
             for sub in ast.walk(top):
@@ -132,14 +143,18 @@ def _collect_assert_helpers(tree: ast.Module) -> set[str]:
                     if _is_assertion_call(cn):
                         has_a = True
                     callees.add(cn)
+                    if "." in cn:
+                        callees.add(cn.split(".")[-1])
             if has_a:
                 direct.add(top.name)
+                direct.add(f"self.{top.name}")
             calls_map[top.name] = callees
     for _ in range(2):
         added = False
         for fn, callees in calls_map.items():
             if fn not in direct and (callees & direct):
                 direct.add(fn)
+                direct.add(f"self.{fn}")
                 added = True
         if not added:
             break
@@ -213,7 +228,7 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             if has_fail_or_assert:
                 for h in t_node.handlers:
                     safe_except_ids.add(id(h))
-    for node in ast.walk(tree):
+    for node in _iter_module_and_class_fns(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             mock_targets: set[str] = set()
             for dec in node.decorator_list:

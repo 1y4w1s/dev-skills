@@ -15,7 +15,7 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 5
+CACHE_SCHEMA = 6
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
@@ -23,6 +23,8 @@ SKIP_DIRS = {
 }
 PY_EXTS = {".py"}
 JS_TS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts"}
+GO_EXTS = {".go"}
+RS_EXTS = {".rs"}
 _AUTHZ_RE = re.compile(
     r"(?:current_user|actor_id|tenant_id|org_id|owner_id|authz|permission|authorize|principal|session_user)",
     re.I,
@@ -329,6 +331,203 @@ def _index_js_ts(text: str, rel: str = "") -> dict[str, Any]:
     }
 
 
+_GO_TYPE_RE = re.compile(r"\btype\s+([A-Za-z_]\w*)\s+(?:struct|interface)\b")
+_GO_FN_RE = re.compile(
+    r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(([^)]*)\)[^{;\n]*\{"
+)
+_GO_CALL_RE = re.compile(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(")
+_GO_AUTHZ_REJECT_RE = re.compile(
+    r"(?:StatusForbidden|StatusUnauthorized|ErrUnauthorized|ErrForbidden|\b40[13]\b)",
+    re.I,
+)
+_GO_IO_CALL_RE = re.compile(
+    r"\b(?:db|sql|http|client|os)\.\w+\s*\(|\.(?:Query|Exec|Do|Get|Post)\s*\("
+)
+_RS_TYPE_RE = re.compile(r"\b(?:struct|enum|trait)\s+([A-Za-z_]\w*)\b")
+_RS_FN_RE = re.compile(
+    r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)[^{;]*\{"
+)
+_RS_CALL_RE = re.compile(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(")
+_RS_AUTHZ_REJECT_RE = re.compile(
+    r"(?:StatusCode::FORBIDDEN|StatusCode::UNAUTHORIZED|Forbidden|Unauthorized|\b40[13]\b)",
+    re.I,
+)
+_RS_IO_CALL_RE = re.compile(
+    r"\b(?:sqlx::\w+|reqwest::\w+|std::fs::\w+)\s*\(|\.(?:fetch_all|fetch_one|execute|send)\s*\("
+)
+
+
+def _ts_text(raw_b: bytes, node: Any) -> str:
+    return raw_b[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _index_go(text: str, rel: str = "") -> dict[str, Any]:
+    syms: set[str] = {m.group(1) for m in _GO_TYPE_RE.finditer(text)}
+    calls: dict[str, list[str]] = {}
+    authz: list[str] = []
+    io_fns: list[str] = []
+    imports: dict[str, str] = {}
+    used_ts = False
+    try:
+        import tree_sitter
+        import tree_sitter_go as tsgo
+
+        parser = tree_sitter.Parser(tree_sitter.Language(tsgo.language()))
+        raw_b = text.encode("utf-8")
+        root_node = parser.parse(raw_b).root_node
+        used_ts = True
+
+        def _walk_go(n: Any) -> None:
+            if n.type == "type_spec":
+                nm = n.child_by_field_name("name")
+                if nm:
+                    syms.add(_ts_text(raw_b, nm))
+            elif n.type == "import_spec":
+                path_n = n.child_by_field_name("path")
+                alias_n = n.child_by_field_name("name")
+                if path_n:
+                    pkg = _ts_text(raw_b, path_n).strip('"').rsplit("/", 1)[-1]
+                    key = _ts_text(raw_b, alias_n) if alias_n else pkg
+                    if key and key not in {".", "_"}:
+                        imports[key] = pkg
+            elif n.type in {"function_declaration", "method_declaration"}:
+                nm = n.child_by_field_name("name")
+                body_n = n.child_by_field_name("body")
+                params_n = n.child_by_field_name("parameters")
+                if nm and body_n:
+                    fname = _ts_text(raw_b, nm)
+                    syms.add(fname)
+                    body = _ts_text(raw_b, body_n)
+                    params = _ts_text(raw_b, params_n) if params_n else ""
+                    _classify_go_fn(fname, params, body, calls, authz, io_fns)
+                    return
+            for ch in n.children:
+                _walk_go(ch)
+
+        _walk_go(root_node)
+    except Exception:
+        used_ts = False
+    if not used_ts:
+        for m in _GO_FN_RE.finditer(text):
+            fname, params = m.group(1), m.group(2)
+            syms.add(fname)
+            body = _extract_brace_body(text, m.end() - 1)
+            _classify_go_fn(fname, params, body, calls, authz, io_fns)
+    return {
+        "symbols": sorted(syms),
+        "calls": calls,
+        "authz": sorted(set(authz)),
+        "io": sorted(set(io_fns)),
+        "imports": imports,
+    }
+
+
+def _classify_go_fn(
+    fname: str,
+    params: str,
+    body: str,
+    calls: dict[str, list[str]],
+    authz: list[str],
+    io_fns: list[str],
+) -> None:
+    callees = sorted(
+        {
+            cm.group(1)
+            for cm in _GO_CALL_RE.finditer(body)
+            if cm.group(1).split(".")[0] not in {"if", "for", "switch", "return", "func"}
+            and cm.group(1) != fname
+        }
+    )
+    if callees:
+        calls[fname] = callees
+    blob = params + "\n" + body
+    if _GO_AUTHZ_REJECT_RE.search(body) and (
+        _AUTHZ_RE.search(blob) or (_AUTHZ_SOFT_RE.search(blob) and _AUTHZ_FN_RE.search(fname))
+    ):
+        authz.append(fname)
+    if _GO_IO_CALL_RE.search(body):
+        io_fns.append(fname)
+
+
+def _index_rust(text: str, rel: str = "") -> dict[str, Any]:
+    syms: set[str] = {m.group(1) for m in _RS_TYPE_RE.finditer(text)}
+    calls: dict[str, list[str]] = {}
+    authz: list[str] = []
+    io_fns: list[str] = []
+    used_ts = False
+    try:
+        import tree_sitter
+        import tree_sitter_rust as tsrs
+
+        parser = tree_sitter.Parser(tree_sitter.Language(tsrs.language()))
+        raw_b = text.encode("utf-8")
+        root_node = parser.parse(raw_b).root_node
+        used_ts = True
+
+        def _walk_rs(n: Any) -> None:
+            if n.type in {"struct_item", "enum_item", "trait_item"}:
+                nm = n.child_by_field_name("name")
+                if nm:
+                    syms.add(_ts_text(raw_b, nm))
+            elif n.type == "function_item":
+                nm = n.child_by_field_name("name")
+                body_n = n.child_by_field_name("body")
+                params_n = n.child_by_field_name("parameters")
+                if nm and body_n:
+                    fname = _ts_text(raw_b, nm)
+                    syms.add(fname)
+                    body = _ts_text(raw_b, body_n)
+                    params = _ts_text(raw_b, params_n) if params_n else ""
+                    _classify_rs_fn(fname, params, body, calls, authz, io_fns)
+                    return
+            for ch in n.children:
+                _walk_rs(ch)
+
+        _walk_rs(root_node)
+    except Exception:
+        used_ts = False
+    if not used_ts:
+        for m in _RS_FN_RE.finditer(text):
+            fname, params = m.group(1), m.group(2)
+            syms.add(fname)
+            body = _extract_brace_body(text, m.end() - 1)
+            _classify_rs_fn(fname, params, body, calls, authz, io_fns)
+    return {
+        "symbols": sorted(syms),
+        "calls": calls,
+        "authz": sorted(set(authz)),
+        "io": sorted(set(io_fns)),
+        "imports": {},
+    }
+
+
+def _classify_rs_fn(
+    fname: str,
+    params: str,
+    body: str,
+    calls: dict[str, list[str]],
+    authz: list[str],
+    io_fns: list[str],
+) -> None:
+    callees = sorted(
+        {
+            cm.group(1).replace("::", ".")
+            for cm in _RS_CALL_RE.finditer(body)
+            if cm.group(1).split(".")[0] not in {"if", "for", "while", "match", "return", "fn"}
+            and cm.group(1) != fname
+        }
+    )
+    if callees:
+        calls[fname] = callees
+    blob = params + "\n" + body
+    if _RS_AUTHZ_REJECT_RE.search(body) and (
+        _AUTHZ_RE.search(blob) or (_AUTHZ_SOFT_RE.search(blob) and _AUTHZ_FN_RE.search(fname))
+    ):
+        authz.append(fname)
+    if _RS_IO_CALL_RE.search(body):
+        io_fns.append(fname)
+
+
 def _cache_file_for(root: Path) -> Path:
     key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
     return Path(tempfile.gettempdir()) / f"dev_skills_idx_{key}.json"
@@ -482,7 +681,7 @@ def build_repo_index(
         if not fp.is_file():
             continue
         ext = fp.suffix.lower()
-        if ext not in PY_EXTS and ext not in JS_TS_EXTS:
+        if ext not in (PY_EXTS | JS_TS_EXTS | GO_EXTS | RS_EXTS):
             continue
         try:
             st = fp.stat()
@@ -504,7 +703,14 @@ def build_repo_index(
         else:
             text = raw.decode("utf-8", errors="replace")
             cur_mod = rel_to_module(rel)
-            parsed = _index_python(text, cur_mod) if ext in PY_EXTS else _index_js_ts(text, rel)
+            if ext in PY_EXTS:
+                parsed = _index_python(text, cur_mod)
+            elif ext in JS_TS_EXTS:
+                parsed = _index_js_ts(text, rel)
+            elif ext in GO_EXTS:
+                parsed = _index_go(text, rel)
+            else:
+                parsed = _index_rust(text, rel)
             entry = {
                 "schema": CACHE_SCHEMA, "sha256": digest,
                 "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,
