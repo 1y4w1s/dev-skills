@@ -2231,6 +2231,17 @@ def _scan_go_rust(
         for m in re.finditer(r'\bexec\.Command\s*\(\s*(?:"sh"|"bash")\s*,\s*"-c"', text):
             ln = text[: m.start()].count("\n") + 1
             add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "exec.Command shell")
+        for m in re.finditer(
+            r'\bdb\.(?:Query|Exec)\s*\(\s*(?:fmt\.Sprintf\b|"[^"]*"\s*\+)', text
+        ):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "Go dynamic SQL query")
+        for m in re.finditer(
+            r"\bfilepath\.Join\s*\([^)]*(?:\br\.|\breq\.|\bc\.|Param\(|Query\(|FormValue\()",
+            text,
+        ):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_PATH_TRAVERSAL_OR_EXTRACT", ln, "Go filepath.Join on request input")
         for m in re.finditer(r"\bInsecureSkipVerify\s*:\s*true\b", text):
             ln = text[: m.start()].count("\n") + 1
             add("SEC_APP_CRYPTO_JWT_CORS", ln, "TLS InsecureSkipVerify")
@@ -2250,6 +2261,9 @@ def _scan_go_rust(
         ):
             ln = text[: m.start()].count("\n") + 1
             add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "Command::new shell")
+        for m in re.finditer(r"\bsqlx::query\s*\(\s*&\s*format!\s*\(", text):
+            ln = text[: m.start()].count("\n") + 1
+            add("SEC_APP_INJECTION_SQL_OR_CMD", ln, "Rust format! SQL query")
         for m in re.finditer(r"\bdanger_accept_invalid_certs\s*\(\s*true\s*\)", text):
             add("SEC_APP_CRYPTO_JWT_CORS", text[: m.start()].count("\n") + 1, "TLS invalid certs")
         for m in re.finditer(
@@ -2288,8 +2302,19 @@ def _scan_java(
     ):
         ln = text[: m.start()].count("\n") + 1
         add("SEC_APP_UNSAFE_DESER_OR_EVAL", ln, "Java ObjectInputStream")
+    for m in re.finditer(r"\bDocumentBuilderFactory\.newInstance\s*\(", text):
+        ln = text[: m.start()].count("\n") + 1
+        win_xxe = text[m.start() : m.end() + 300]
+        if "disallow-doctype-decl" not in win_xxe:
+            add("SEC_APP_UNSAFE_DESER_OR_EVAL", ln, "Java XXE missing disallow-doctype-decl")
     for m in re.finditer(r"\bRuntime\.getRuntime\(\)\.exec\s*\(", text):
         add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Runtime.exec()")
+    for m in re.finditer(
+        r'\bexecute(?:Query|Update)\s*\(\s*(?:"[^"]*"\s*\+|[^)]*\+\s*[A-Za-z_])'
+        r"|@(?:Select|Update|Delete|Insert)\s*\([^)]*\$\{[A-Za-z_]\w*\}",
+        text,
+    ):
+        add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Java dynamic SQL")
     for m in re.finditer(
         r"@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\([^)]*\{[^}]*id[^}]*\}[^)]*\)",
         text,

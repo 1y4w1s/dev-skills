@@ -1591,6 +1591,26 @@ class TestDeliverGate(unittest.TestCase):
             parsed = json.loads(raw_bytes.decode('utf-8'))
             self.assertTrue(parsed['passed'])
 
+    def test_init_refresh_reseals_baseline_without_rewriting_hooks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            (repo / 'bad.py').write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding='utf-8'
+            )
+            self.assertEqual(deliver_gate.main(['init', str(repo), '--host', 'claude']), 0)
+            bl = json.loads((repo / '.dev-skills-baseline.json').read_text(encoding='utf-8'))
+            self.assertEqual(bl['count'], 1)
+            (repo / 'renamed.py').write_text(
+                (repo / 'bad.py').read_text(encoding='utf-8'), encoding='utf-8'
+            )
+            (repo / 'bad.py').unlink()
+            (repo / '.claude' / 'settings.json').unlink()
+            self.assertEqual(deliver_gate.main(['init', str(repo), '--refresh']), 0)
+            self.assertFalse((repo / '.claude' / 'settings.json').exists())
+            bl2 = json.loads((repo / '.dev-skills-baseline.json').read_text(encoding='utf-8'))
+            self.assertEqual(bl2['items'][0]['file'], 'renamed.py')
+
 
 if __name__ == "__main__":
     unittest.main()

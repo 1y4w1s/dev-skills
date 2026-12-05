@@ -1540,6 +1540,11 @@ def build_parser() -> argparse.ArgumentParser:
     init_p.add_argument(
         "--no-baseline", action="store_true", help="Skip sealing existing findings."
     )
+    init_p.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Refresh .dev-skills-baseline.json without rewriting host hooks.",
+    )
     ai_p = sub.add_parser("audit-ignores", help="Audit expiring gate-ignore exemptions.")
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
@@ -2577,8 +2582,9 @@ def main(argv: list[str] | None = None) -> int:
             hosts = ["claude", "codex", "cursor"]
         else:
             hosts = [args.host]
-        for h in hosts:
-            install_skills.write_host_hooks(root, host=h, portable=not args.local)
+        if not getattr(args, "refresh", False):
+            for h in hosts:
+                install_skills.write_host_hooks(root, host=h, portable=not args.local)
         cfg_path = root / '.dev-skills.json'
         cfg_data: dict[str, Any] = {}
         if cfg_path.is_file():

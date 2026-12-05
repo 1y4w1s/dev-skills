@@ -171,6 +171,53 @@ def build_cases() -> list[BenchCase]:
             "test_a.py": "def test_ok():\n    assert True\n"}),
         BenchCase("test-clean", "python", "test", False, {
             "test_a.py": "def test_ok():\n    assert 1 + 2 == 3\n"}),
+        BenchCase("sec-go-bola-bad", "go", "sec", True, {
+            "routes.go": (
+                "package main\nfunc s(r *Router) {\n"
+                '    r.DELETE("/items/:id", func(c *Context) { db.Delete(c.Param("id")) })\n'
+                "}\n"
+            ),
+        }),
+        BenchCase("sec-go-bola-ok", "go", "sec", False, {
+            "auth.go": (
+                "package main\nfunc verifyOwner(actor_id string) int {\n"
+                '    if actor_id == "" { return 403 }\n    return 200\n}\n'
+            ),
+            "routes.go": (
+                "package main\nfunc s(r *Router) {\n"
+                '    r.GET("/items/:id", func(c *Context) { verifyOwner(c.Param("id")) })\n'
+                "}\n"
+            ),
+        }),
+        BenchCase("be-rust-n1-bad", "rust", "be", True, {
+            "repo.rs": 'pub fn load(p: &Pool) { sqlx::query("S").fetch_one(p); }\n',
+            "svc.rs": "pub fn run(ids: Vec<i64>, p: &Pool) { for _i in ids { load(p); } }\n",
+        }),
+        BenchCase("be-rust-ok", "rust", "be", False, {
+            "svc.rs": "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        }),
+        BenchCase("sec-java-bola-bad", "java", "sec", True, {
+            "Ctrl.java": (
+                "public class Ctrl {\n"
+                '    @DeleteMapping("/orders/{id}")\n'
+                "    public void del(String id) { repo.deleteById(id); }\n"
+                "}\n"
+            ),
+        }),
+        BenchCase("sec-java-bola-ok", "java", "sec", False, {
+            "Auth.java": (
+                "public class Auth {\n"
+                "    public void verifyOwner(String actor_id) {\n"
+                '        if (actor_id == null) { throw new AccessDeniedException("no"); }\n'
+                "    }\n}\n"
+            ),
+            "Ctrl.java": (
+                "public class Ctrl {\n"
+                '    @GetMapping("/orders/{id}")\n'
+                "    public String get(String id) { verifyOwner(id); return id; }\n"
+                "}\n"
+            ),
+        }),
     ]
 
 

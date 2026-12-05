@@ -15,6 +15,8 @@
 ```bash
 # 1) 一键接入当前项目（自动写宿主 Hook、生成 .dev-skills.json 并封存历史存量告警）
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
+# 文件重命名/重构后仅刷新存量基线（不重写 Hook）：
+# uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init . --refresh
 # 未装 uv 时可用 pipx：
 # pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate init .
 

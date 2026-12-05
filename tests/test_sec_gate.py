@@ -1556,6 +1556,22 @@ class TestSecGate(unittest.TestCase):
             ]
             self.assertEqual(bola, [("OrderController.java", 4)], rep.findings)
 
+            (base / "LegacyDao.java").write_text(
+                "public class LegacyDao {\n"
+                "    @Select(\"SELECT * FROM users WHERE name = ${name}\")\n"
+                "    public void findByName(String name) {\n"
+                "        DocumentBuilderFactory.newInstance();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep_dao = sec_gate.check_path_report(base / "LegacyDao.java", lang="en")
+            self.assertEqual(
+                sorted(f.rule_id for f in rep_dao.findings),
+                ["SEC_APP_INJECTION_SQL_OR_CMD", "SEC_APP_UNSAFE_DESER_OR_EVAL"],
+                rep_dao.findings,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
