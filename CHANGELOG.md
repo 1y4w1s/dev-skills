@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-12-05
+
+### Added
+- **One-command project onboarding (`deliver-gate init`)**: Auto-detects `.claude`, `.codex`, and `.cursor` hosts, writes `.dev-skills.json` (`profile: auto`, `diff_base: auto`, `fail_on: critical`, `stop_tests: true`), and seals existing findings into `.dev-skills-baseline.json`.
+- **Cross-domain & brownfield orchestration**: Added 6 cross-domain production clusters (`skills/router/references/cross-domain-clusters.md`), a 7-scenario brownfield decision gate (`skills/change-impact/`, `skills/legacy-refactor/`), scale/context adaptation in `skills/ux-design/SKILL.md`, and sharper `PreToolUse` `CHANGE_IMPACT_HINT` guidance.
+- **Per-domain ablation scorecard**: Expanded `scripts/ablation_bench.py` to 40 cases across 9 gates with per-domain recall/precision reporting.
+
+### Fixed
+- **Diff baseline & CI parity**: Fixed `_scan_diff_gate` baseline root-name mismatch, restored `ui_gate.py` `UI_UNSAFE_NOWRAP` handling for `text-overflow` without clipping, kept `skills/router/SKILL.md` within its character budget, and aligned `README.md` / `README.en.md` SSoT counts.
+
 ## [0.5.2] - 2026-12-05
 
 ### Added
