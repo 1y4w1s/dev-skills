@@ -106,6 +106,7 @@ def _load_gates() -> None:
     ui_runtime_probe = _ui_runtime_probe
     _GATES_LOADED = True
 
+
 READ_ONLY_TOOLS = {
     "Read",
     "Glob",
@@ -152,54 +153,78 @@ _HOOK_EVENT_ALIASES = {
 
 
 _CODE_EXTS = {
-    '.py', '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
-    '.mts', '.cts', '.vue', '.go', '.rs',
+    ".py",
+    ".js",
+    ".ts",
+    ".jsx",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".cts",
+    ".vue",
+    ".go",
+    ".rs",
 }
 _CONTRACT_HINT_PARTS = {
-    'api', 'route', 'routes', 'router', 'routers', 'schema', 'schemas',
-    'contract', 'contracts', 'dto', 'client', 'types', 'endpoint', 'endpoints',
-    'config', 'settings',
+    "api",
+    "route",
+    "routes",
+    "router",
+    "routers",
+    "schema",
+    "schemas",
+    "contract",
+    "contracts",
+    "dto",
+    "client",
+    "types",
+    "endpoint",
+    "endpoints",
+    "config",
+    "settings",
 }
 
 
 def _has_exact_doc_index(root: Path) -> bool:
-    docs_dir = root / 'docs'
+    docs_dir = root / "docs"
     if not docs_dir.is_dir():
         return False
     try:
-        return 'INDEX.md' in {item.name for item in docs_dir.iterdir() if item.is_file()}
+        return "INDEX.md" in {item.name for item in docs_dir.iterdir() if item.is_file()}
     except OSError:
         return False
 
 
 def _resolve_auto_diff_base(root: Path) -> str | None:
-    if not (root / '.git').exists():
+    if not (root / ".git").exists():
         chk = subprocess.run(
-            ['git', '-C', str(root), 'rev-parse', '--is-inside-work-tree'],
-            capture_output=True, text=True, timeout=5,
+            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         if chk.returncode != 0:
             return None
-    for ref in ('origin/main', 'main', 'origin/master', 'master', 'HEAD'):
+    for ref in ("origin/main", "main", "origin/master", "master", "HEAD"):
         res = subprocess.run(
-            ['git', '-C', str(root), 'rev-parse', '--verify', ref],
-            capture_output=True, text=True, timeout=5,
+            ["git", "-C", str(root), "rev-parse", "--verify", ref],
+            capture_output=True,
+            text=True,
+            timeout=5,
         )
         if res.returncode == 0:
             return ref
-    return 'HEAD'
+    return "HEAD"
 
 
 def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str:
-    if profile != 'auto':
+    if profile != "auto":
         return profile
     if root.is_file():
-        return 'lite'
-    if (
-        (root / '.github' / 'workflows').is_dir()
-        or _has_exact_doc_index(root)
-    ):
-        return 'standard'
+        return "lite"
+    if (root / ".github" / "workflows").is_dir() or _has_exact_doc_index(root):
+        return "standard"
     code_count = 0
     for p in gate_common.walk_files_pruned(root, sec_gate.SKIP_DIRS):
         if p.is_file() and p.suffix.lower() in _CODE_EXTS:
@@ -207,14 +232,14 @@ def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str
             if not sec_gate._is_excluded(rel, excludes):
                 code_count += 1
                 if code_count >= 40:
-                    return 'standard'
-    return 'lite'
+                    return "standard"
+    return "lite"
 
 
 def _is_contract_relevant_rel(rel: str) -> bool:
     p = Path(rel)
     name = p.name.lower()
-    if '.env' in name or name in {'package.json', 'pyproject.toml'} or 'requirements' in name:
+    if ".env" in name or name in {"package.json", "pyproject.toml"} or "requirements" in name:
         return True
     parts = {part.lower() for part in p.parts}
     return bool(parts.intersection(_CONTRACT_HINT_PARTS))
@@ -312,8 +337,15 @@ def _collect_git_diff_hunks(
 
     proc = subprocess.run(
         [
-            "git", "-C", str(root), "-c", "core.quotePath=false",
-            "diff", "--unified=0", "--no-color", diff_arg,
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--unified=0",
+            "--no-color",
+            diff_arg,
         ],
         capture_output=True,
         text=True,
@@ -355,11 +387,7 @@ def _collect_git_diff_hunks(
         errors="surrogateescape",
         timeout=5,
     )
-    git_prefix = (
-        pfx_proc.stdout.strip().replace("\\", "/")
-        if pfx_proc.returncode == 0
-        else ""
-    )
+    git_prefix = pfx_proc.stdout.strip().replace("\\", "/") if pfx_proc.returncode == 0 else ""
     if git_prefix and not git_prefix.endswith("/"):
         git_prefix += "/"
 
@@ -460,8 +488,7 @@ def _collect_git_diff_hunks(
                         "file": tf,
                         "line": 1,
                         "message": (
-                            "Diff deletes or weakens existing test assertions "
-                            "without replacement"
+                            "Diff deletes or weakens existing test assertions without replacement"
                         ),
                         "detail": (
                             f"{tf}: deleted {del_cnt} assertion(s), "
@@ -704,13 +731,13 @@ def run_deliver_gate(
     eff_fail_on = (fail_on or str(repo_cfg.get("fail_on") or "all")).lower()
     if eff_fail_on not in {"all", "critical"}:
         eff_fail_on = "all"
-    if baseline_path is None and isinstance(repo_cfg.get('baseline'), str):
-        cand_bl = (root if not is_single else root.parent) / str(repo_cfg['baseline'])
+    if baseline_path is None and isinstance(repo_cfg.get("baseline"), str):
+        cand_bl = (root if not is_single else root.parent) / str(repo_cfg["baseline"])
         if cand_bl.is_file():
             baseline_path = cand_bl
-    if diff_base is None and not full_repo and isinstance(repo_cfg.get('diff_base'), str):
-        diff_base = str(repo_cfg['diff_base'])
-    if diff_base and diff_base.strip().lower() == 'auto':
+    if diff_base is None and not full_repo and isinstance(repo_cfg.get("diff_base"), str):
+        diff_base = str(repo_cfg["diff_base"])
+    if diff_base and diff_base.strip().lower() == "auto":
         diff_base = _resolve_auto_diff_base(root if not is_single else root.parent)
     ignored_rules: set[str] = set()
     cfg_ignores = repo_cfg.get("ignore_rules")
@@ -737,21 +764,22 @@ def run_deliver_gate(
                     "detail": str(getattr(unk, "detail", "") or getattr(unk, "message", "")),
                 }
             )
+
     excludes = sec_gate_mod._normalize_excludes(merged_excludes)
     raw_profile = (
-        str(repo_cfg.get('profile') or profile)
-        if profile == 'strict' and 'profile' in repo_cfg
+        str(repo_cfg.get("profile") or profile)
+        if profile == "strict" and "profile" in repo_cfg
         else profile
     )
     eff_profile = (
         _resolve_profile(raw_profile, root, excludes)
         if not is_single
-        else ('lite' if raw_profile == 'auto' else raw_profile)
+        else ("lite" if raw_profile == "auto" else raw_profile)
     )
-    is_lite = eff_profile == 'lite'
+    is_lite = eff_profile == "lite"
     if is_lite:
         strict_unknown = False
-    sec_profile = 'standard' if is_lite else eff_profile
+    sec_profile = "standard" if is_lite else eff_profile
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
     diff_active = bool(diff_base and diff_base.strip())
@@ -815,9 +843,7 @@ def run_deliver_gate(
         if anti_cheat_findings:
             checked.append("diff_anti_cheat")
             all_findings.extend(anti_cheat_findings)
-            failures.append(
-                f"diff_anti_cheat: {len(anti_cheat_findings)} finding(s)"
-            )
+            failures.append(f"diff_anti_cheat: {len(anti_cheat_findings)} finding(s)")
 
     pre_idx = None
     if diff_active and any(Path(r).suffix.lower() in _CODE_EXTS for r in changed_rel_files):
@@ -825,7 +851,16 @@ def run_deliver_gate(
 
         pre_idx = repo_index.build_repo_index(root)
     elif is_single and single_ext in {
-        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".vue",
+        ".py",
+        ".js",
+        ".ts",
+        ".jsx",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".vue",
     }:
         import repo_index
 
@@ -942,8 +977,7 @@ def run_deliver_gate(
                 ", ".join(changed_rel_files[:3]),
             )
             for aff_doc in affected_docs
-            if aff_doc not in changed_doc_set
-            and not sec_gate._is_excluded(Path(aff_doc), excludes)
+            if aff_doc not in changed_doc_set and not sec_gate._is_excluded(Path(aff_doc), excludes)
         ]
         if stale_affected:
             if "doc_gate" not in checked:
@@ -955,7 +989,15 @@ def run_deliver_gate(
             )
 
     run_ui = (not is_single) or single_ext in {
-        ".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx",
+        ".html",
+        ".htm",
+        ".css",
+        ".scss",
+        ".less",
+        ".vue",
+        ".svelte",
+        ".jsx",
+        ".tsx",
     }
     if run_ui:
         ui_gate_mod = _ensure_gate("ui_gate")
@@ -1002,7 +1044,17 @@ def run_deliver_gate(
             _add_unknowns("ui_gate", ui_rep.unknowns)
 
     run_be = (not is_single) or single_ext in {
-        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs",
+        ".py",
+        ".js",
+        ".ts",
+        ".jsx",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".go",
+        ".rs",
     }
     if run_be:
         be_gate_mod = _ensure_gate("be_gate")
@@ -1011,8 +1063,17 @@ def run_deliver_gate(
         be_scanned, be_findings, be_unknowns, be_err = _scan_diff_gate(
             be_gate_mod,
             exts={
-                ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
-                ".mts", ".cts", ".go", ".rs",
+                ".py",
+                ".js",
+                ".ts",
+                ".jsx",
+                ".tsx",
+                ".mjs",
+                ".cjs",
+                ".mts",
+                ".cts",
+                ".go",
+                ".rs",
             },
             extra_kwargs={"pre_index": pre_idx},
         )
@@ -1052,8 +1113,26 @@ def run_deliver_gate(
             _add_unknowns("be_gate", be_rep.unknowns)
 
     run_sec = (not is_single) or single_ext in {
-        ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".mts", ".cts",
-        ".vue", ".yml", ".yaml", ".sh", ".bash", ".json", ".pth", ".txt", ".toml", ".lock", ".md",
+        ".py",
+        ".js",
+        ".ts",
+        ".jsx",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".vue",
+        ".yml",
+        ".yaml",
+        ".sh",
+        ".bash",
+        ".json",
+        ".pth",
+        ".txt",
+        ".toml",
+        ".lock",
+        ".md",
     }
     if run_sec:
         checked.append("sec_gate")
@@ -1061,8 +1140,19 @@ def run_deliver_gate(
         sec_scanned, sec_findings, sec_unknowns, sec_err = _scan_diff_gate(
             sec_gate_mod,
             exts={
-                ".py", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs",
-                ".mts", ".cts", ".vue", ".yml", ".yaml", ".md",
+                ".py",
+                ".js",
+                ".ts",
+                ".jsx",
+                ".tsx",
+                ".mjs",
+                ".cjs",
+                ".mts",
+                ".cts",
+                ".vue",
+                ".yml",
+                ".yaml",
+                ".md",
             },
             extra_kwargs={"profile": sec_profile, "pre_index": pre_idx},
         )
@@ -1105,16 +1195,19 @@ def run_deliver_gate(
 
     has_db_artifacts = is_lite and (
         is_single
-        or (root / 'migrations').is_dir()
+        or (root / "migrations").is_dir()
         or any(
-            p.suffix.lower() in {'.sql', '.prisma'}
+            p.suffix.lower() in {".sql", ".prisma"}
             for p in gate_common_mod.walk_files_pruned(root, sec_gate_mod.SKIP_DIRS)
         )
     )
-    run_db = (
-        (not is_single and (not is_lite or has_db_artifacts))
-        or single_ext in {".py", ".sql", ".prisma", ".ts", ".js"}
-    )
+    run_db = (not is_single and (not is_lite or has_db_artifacts)) or single_ext in {
+        ".py",
+        ".sql",
+        ".prisma",
+        ".ts",
+        ".js",
+    }
     if run_db:
         db_gate_mod = _ensure_gate("db_gate")
         checked.append("db_gate")
@@ -1194,7 +1287,11 @@ def run_deliver_gate(
             )
 
     run_ai = ((not is_single) and not is_lite) or single_ext in {
-        ".py", ".ts", ".tsx", ".js", ".jsx",
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
     }
     if run_ai:
         ai_gate_mod = _ensure_gate("ai_gate")
@@ -1292,9 +1389,7 @@ def run_deliver_gate(
         if not diff_active:
             total_scanned += contract_rep.scanned_files
         contract_findings = _keep(contract_rep.findings)
-        all_findings.extend(
-            _finding_to_dict("contract_gate", f, root) for f in contract_findings
-        )
+        all_findings.extend(_finding_to_dict("contract_gate", f, root) for f in contract_findings)
         if contract_rep.status == "ERROR":
             failures.append("contract_gate: ERROR")
         elif contract_rep.scanned_files > 0 and (
@@ -1339,8 +1434,8 @@ def run_deliver_gate(
             )
 
     mig_relevant = (not diff_active) or any(
-        Path(r).suffix.lower() in {'.sql', '.prisma'}
-        or 'migrations' in {part.lower() for part in Path(r).parts}
+        Path(r).suffix.lower() in {".sql", ".prisma"}
+        or "migrations" in {part.lower() for part in Path(r).parts}
         for r in changed_rel_files
     )
     if (root / "migrations").is_dir() and mig_relevant:
@@ -1382,8 +1477,6 @@ def run_deliver_gate(
         l3b_rep = l3b_runner.run_l3b(
             root, require_runtime=require_runtime, allow_skipped=allow_skipped_engines
         )
-        if not l3b_rep.get("passed"):
-            failures.append(f"l3b_runner: {l3b_rep.get('status')}")
         l3b_partial = sorted(
             {
                 str(r.get("engine", ""))
@@ -1393,8 +1486,18 @@ def run_deliver_gate(
                 and r.get("engine")
             }
         )
+        if not l3b_rep.get("passed"):
+            st = l3b_rep.get("status")
+            if st == "SKIPPED_MISSING_RUNTIME" and l3b_partial:
+                miss = ", ".join(l3b_partial)
+                failures.append(
+                    f"l3b_runner: {st} (missing: {miss}, pass --allow-skipped-engines to allow)"
+                )
+            else:
+                failures.append(f"l3b_runner: {st}")
     if tier == "heavy":
         import heavy_sandbox
+
         checked.append("heavy_sandbox")
         heavy_changed = list(changed_rel_files)
         if not heavy_changed and not diff_active:
@@ -1412,7 +1515,9 @@ def run_deliver_gate(
             except (OSError, subprocess.TimeoutExpired):
                 pass
         hs_rep = heavy_sandbox.run_heavy_sandbox(
-            root, changed_files=heavy_changed, require_runtime=require_runtime,
+            root,
+            changed_files=heavy_changed,
+            require_runtime=require_runtime,
         )
         if not hs_rep.get("passed"):
             failures.extend(f"heavy_sandbox: {m}" for m in hs_rep.get("failures", []))
@@ -1422,7 +1527,9 @@ def run_deliver_gate(
             checked.append("mutation_probe")
             mut_targets = [f for f in heavy_changed if f.endswith(".py")] or None
             mut_rep = mutation_probe.run_mutation_probe(
-                root, mutation_test_cmd, target_files=mut_targets,
+                root,
+                mutation_test_cmd,
+                target_files=mut_targets,
             )
             if not mut_rep.passed:
                 failures.append(f"mutation_probe: {mut_rep.detail}")
@@ -1443,8 +1550,7 @@ def run_deliver_gate(
                     "file": ".",
                     "line": 1,
                     "message": (
-                        "Diff exceeds reviewability budget; "
-                        "split PR or delete superseded code"
+                        "Diff exceeds reviewability budget; split PR or delete superseded code"
                     ),
                     "detail": f"{len(changed_rel_files)} files, +{added_n}/-{deleted_n} lines",
                 }
@@ -1511,9 +1617,7 @@ def run_deliver_gate(
     if l3b_partial:
         out["skipped_engines"] = l3b_partial
     if owners_summary:
-        out["owners_summary"] = dict(
-            sorted(owners_summary.items(), key=lambda kv: (-kv[1], kv[0]))
-        )
+        out["owners_summary"] = dict(sorted(owners_summary.items(), key=lambda kv: (-kv[1], kv[0])))
     if all_warnings:
         out["warnings"] = all_warnings
     if diff_active:
@@ -1553,9 +1657,7 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
         p.add_argument("--lang", choices=["zh-CN", "en"], default="en")
-        p.add_argument(
-            "--format", choices=["text", "json", "sarif", "markdown"], default="text"
-        )
+        p.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
         p.add_argument("--sarif-out", type=Path, default=None)
         p.add_argument("--summary-out", type=Path, default=None)
         p.add_argument(
@@ -1638,9 +1740,7 @@ def _to_markdown_summary(rep: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _lookup_historical_failures(
-    touched_file: Path, repo_root: Path, limit: int = 2
-) -> list[str]:
+def _lookup_historical_failures(touched_file: Path, repo_root: Path, limit: int = 2) -> list[str]:
     try:
         rel = touched_file.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
@@ -1669,9 +1769,7 @@ def _lookup_historical_failures(
     return hits
 
 
-def _emit_hook_block(
-    hook_event: str, reason: str, *, cursor_mode: bool = False
-) -> int:
+def _emit_hook_block(hook_event: str, reason: str, *, cursor_mode: bool = False) -> int:
     if cursor_mode:
         if hook_event == "PreToolUse":
             out: dict[str, Any] = {
@@ -1772,25 +1870,24 @@ def _find_cross_file_callers(cand: Path, repo_root: Path, symbol: str) -> list[s
     return hits[:8]
 
 
-
 _BASH_BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
-        re.compile(r'\bprisma\s+migrate\s+reset\b', re.I),
-        'BASH_DESTRUCTIVE_DB: prisma migrate reset is blocked; use an explicit forward migration',
+        re.compile(r"\bprisma\s+migrate\s+reset\b", re.I),
+        "BASH_DESTRUCTIVE_DB: prisma migrate reset is blocked; use an explicit forward migration",
     ),
     (
         re.compile(
-            r'\bprisma\s+db\s+push\b[^\n;|&]*(?:--force-reset\b|--accept-data-loss\b)', re.I
+            r"\bprisma\s+db\s+push\b[^\n;|&]*(?:--force-reset\b|--accept-data-loss\b)", re.I
         ),
-        'BASH_DESTRUCTIVE_DB: prisma db push --force-reset/--accept-data-loss is blocked',
+        "BASH_DESTRUCTIVE_DB: prisma db push --force-reset/--accept-data-loss is blocked",
     ),
     (
-        re.compile(r'\bdrizzle-kit\s+push\b[^\n;|&]*--force\b', re.I),
-        'BASH_DESTRUCTIVE_DB: drizzle-kit push --force is blocked; use reviewed SQL migrations',
+        re.compile(r"\bdrizzle-kit\s+push\b[^\n;|&]*--force\b", re.I),
+        "BASH_DESTRUCTIVE_DB: drizzle-kit push --force is blocked; use reviewed SQL migrations",
     ),
     (
-        re.compile(r'\bterraform\s+destroy\b', re.I),
-        'BASH_DESTRUCTIVE_INFRA: terraform destroy is blocked; require explicit human execution',
+        re.compile(r"\bterraform\s+destroy\b", re.I),
+        "BASH_DESTRUCTIVE_INFRA: terraform destroy is blocked; require explicit human execution",
     ),
     (
         re.compile(
@@ -1807,59 +1904,59 @@ _BASH_BLOCK_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         "BASH_GATE_BYPASS: git hook bypass (--no-verify/core.hooksPath) is blocked",
     ),
     (
-        re.compile(r'(?:^|[;&|]\s*|cmd\s+/c\s+)(?:rd|rmdir)\b[^\n;|&]*/s\b', re.I),
-        'BASH_UNSAFE_DELETE: recursive Windows rd/rmdir /s is blocked',
+        re.compile(r"(?:^|[;&|]\s*|cmd\s+/c\s+)(?:rd|rmdir)\b[^\n;|&]*/s\b", re.I),
+        "BASH_UNSAFE_DELETE: recursive Windows rd/rmdir /s is blocked",
     ),
     (
-        re.compile(r'\bgit\s+push\b[^\n;|&]*(?:--force(?!-with-lease)\b|(?<!\w)-f\b)', re.I),
-        'BASH_DESTRUCTIVE_GIT: git push --force blocked; use --force-with-lease',
+        re.compile(r"\bgit\s+push\b[^\n;|&]*(?:--force(?!-with-lease)\b|(?<!\w)-f\b)", re.I),
+        "BASH_DESTRUCTIVE_GIT: git push --force blocked; use --force-with-lease",
     ),
     (
-        re.compile(r'\bgit\s+filter-repo\b', re.I),
-        'BASH_DESTRUCTIVE_GIT: git filter-repo history rewrite is blocked',
+        re.compile(r"\bgit\s+filter-repo\b", re.I),
+        "BASH_DESTRUCTIVE_GIT: git filter-repo history rewrite is blocked",
     ),
     (
-        re.compile(r'\b(?:DROP\s+DATABASE|TRUNCATE\s+TABLE)\b', re.I),
-        'BASH_DESTRUCTIVE_DB: destructive DROP DATABASE / TRUNCATE TABLE statement is blocked',
+        re.compile(r"\b(?:DROP\s+DATABASE|TRUNCATE\s+TABLE)\b", re.I),
+        "BASH_DESTRUCTIVE_DB: destructive DROP DATABASE / TRUNCATE TABLE statement is blocked",
     ),
 )
 
 _UNSAFE_RM_RE = re.compile(
-    r'\brm\b[^\n;|&]*(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive)[^\n;|&]*(?:\$[{(]?[A-Za-z0-9_]+|/(?:\*|mnt/|etc/|usr/|var/|home/|root\b)|~(?:/|\s|$)|[A-Za-z]:\\|\.\.)',
+    r"\brm\b[^\n;|&]*(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive)[^\n;|&]*(?:\$[{(]?[A-Za-z0-9_]+|/(?:\*|mnt/|etc/|usr/|var/|home/|root\b)|~(?:/|\s|$)|[A-Za-z]:\\|\.\.)",
     re.I,
 )
 _UNSAFE_PS_RM_RE = re.compile(
-    r'\bRemove-Item\b[^\n;|&]*-Recurse[^\n;|&]*(?:\$env:|\$[A-Za-z_]|~|[A-Za-z]:\\|\.\.)',
+    r"\bRemove-Item\b[^\n;|&]*-Recurse[^\n;|&]*(?:\$env:|\$[A-Za-z_]|~|[A-Za-z]:\\|\.\.)",
     re.I,
 )
 _ENV_READ_RE = re.compile(
-    r'\b(?:cat|head|tail|less|more|type|Get-Content|gc)\s+[^\n;|&]*\.env(?!(?:\.example|\.sample|\.template)\b)(?:\.[A-Za-z0-9_-]+)?\b',
+    r"\b(?:cat|head|tail|less|more|type|Get-Content|gc)\s+[^\n;|&]*\.env(?!(?:\.example|\.sample|\.template)\b)(?:\.[A-Za-z0-9_-]+)?\b",
     re.I,
 )
 _BARE_PRINTENV_RE = re.compile(
-    r'(?:^|[;&|]\s*)(?:printenv|Get-ChildItem\s+Env:)\s*(?:$|[;&|])', re.I
+    r"(?:^|[;&|]\s*)(?:printenv|Get-ChildItem\s+Env:)\s*(?:$|[;&|])", re.I
 )
-_SAFE_ENV_MASK_RE = re.compile(r'\bcut\s+-d\s*=\s*-f\s*1\b|\bawk\s+-F\s*=\s*', re.I)
+_SAFE_ENV_MASK_RE = re.compile(r"\bcut\s+-d\s*=\s*-f\s*1\b|\bawk\s+-F\s*=\s*", re.I)
 
 
 def _known_local_packages(repo_root: Path) -> set[str]:
     known: set[str] = set()
-    pkg_json = repo_root / 'package.json'
+    pkg_json = repo_root / "package.json"
     if pkg_json.is_file():
         try:
-            data = json.loads(pkg_json.read_text(encoding='utf-8', errors='replace'))
-            for sec in ('dependencies', 'devDependencies', 'peerDependencies'):
+            data = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            for sec in ("dependencies", "devDependencies", "peerDependencies"):
                 deps = data.get(sec)
                 if isinstance(deps, dict):
                     known.update(str(k).lower() for k in deps)
         except (OSError, ValueError):
             pass
-    for req in repo_root.glob('requirements*.txt'):
+    for req in repo_root.glob("requirements*.txt"):
         try:
-            for ln in req.read_text(encoding='utf-8', errors='replace').splitlines():
+            for ln in req.read_text(encoding="utf-8", errors="replace").splitlines():
                 s_ln = ln.strip()
-                if s_ln and not s_ln.startswith(('#', '-')):
-                    name = re.split(r'[=<>!~\s\[]', s_ln, maxsplit=1)[0].lower()
+                if s_ln and not s_ln.startswith(("#", "-")):
+                    name = re.split(r"[=<>!~\s\[]", s_ln, maxsplit=1)[0].lower()
                     if name:
                         known.add(name)
         except OSError:
@@ -1869,21 +1966,23 @@ def _known_local_packages(repo_root: Path) -> set[str]:
 
 def _extract_install_targets(command: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
-    for seg in re.split(r'(?:&&|\|\||;|\|)', command):
+    for seg in re.split(r"(?:&&|\|\||;|\|)", command):
         tokens = seg.strip().split()
         if len(tokens) < 3:
             continue
-        reg = ''
+        reg = ""
         start_idx = 0
-        if tokens[0] in {'pip', 'pip3'} and tokens[1] == 'install':
-            reg, start_idx = 'pypi', 2
-        elif tokens[0] == 'uv' and len(tokens) >= 3 and (
-            tokens[1] == 'add' or (tokens[1] == 'pip' and tokens[2] == 'install')
+        if tokens[0] in {"pip", "pip3"} and tokens[1] == "install":
+            reg, start_idx = "pypi", 2
+        elif (
+            tokens[0] == "uv"
+            and len(tokens) >= 3
+            and (tokens[1] == "add" or (tokens[1] == "pip" and tokens[2] == "install"))
         ):
-            reg = 'pypi'
-            start_idx = 2 if tokens[1] == 'add' else 3
-        elif tokens[0] in {'npm', 'pnpm'} and tokens[1] in {'install', 'i', 'add'}:
-            reg, start_idx = 'npm', 2
+            reg = "pypi"
+            start_idx = 2 if tokens[1] == "add" else 3
+        elif tokens[0] in {"npm", "pnpm"} and tokens[1] in {"install", "i", "add"}:
+            reg, start_idx = "npm", 2
         if not reg:
             continue
         skip_next = False
@@ -1892,36 +1991,43 @@ def _extract_install_targets(command: str) -> list[tuple[str, str]]:
                 skip_next = False
                 continue
             if tok in {
-                '-r', '--requirement', '-c', '--constraint',
-                '-e', '--editable', '--target', '-t', '--prefix',
+                "-r",
+                "--requirement",
+                "-c",
+                "--constraint",
+                "-e",
+                "--editable",
+                "--target",
+                "-t",
+                "--prefix",
             }:
                 skip_next = True
                 continue
-            if tok.startswith('-') or tok.startswith(
-                ('.', '/', '~', 'git+', 'http://', 'https://', 'file:')
+            if tok.startswith("-") or tok.startswith(
+                (".", "/", "~", "git+", "http://", "https://", "file:")
             ):
                 continue
             pkg = tok
-            if reg == 'pypi':
-                pkg = re.split(r'[=<>!~\[]', pkg, maxsplit=1)[0]
+            if reg == "pypi":
+                pkg = re.split(r"[=<>!~\[]", pkg, maxsplit=1)[0]
             else:
-                if pkg.startswith('@') and '@' in pkg[1:]:
-                    pkg = '@' + pkg[1:].split('@', 1)[0]
-                elif '@' in pkg and not pkg.startswith('@'):
-                    pkg = pkg.split('@', 1)[0]
+                if pkg.startswith("@") and "@" in pkg[1:]:
+                    pkg = "@" + pkg[1:].split("@", 1)[0]
+                elif "@" in pkg and not pkg.startswith("@"):
+                    pkg = pkg.split("@", 1)[0]
             if pkg:
                 found.append((reg, pkg))
     return found
 
 
 def _registry_package_exists(registry: str, pkg: str) -> bool | None:
-    if not re.fullmatch(r'[A-Za-z0-9._/@-]+', pkg):
+    if not re.fullmatch(r"[A-Za-z0-9._/@-]+", pkg):
         return False
-    host = 'pypi.org' if registry == 'pypi' else 'registry.npmjs.org'
-    path = f'/pypi/{pkg}/json' if registry == 'pypi' else f'/{pkg}'
+    host = "pypi.org" if registry == "pypi" else "registry.npmjs.org"
+    path = f"/pypi/{pkg}/json" if registry == "pypi" else f"/{pkg}"
     conn = http.client.HTTPSConnection(host, timeout=1.2)  # nosemgrep
     try:
-        conn.request('HEAD', path, headers={'User-Agent': 'dev-skills-pkg-check/0.4'})
+        conn.request("HEAD", path, headers={"User-Agent": "dev-skills-pkg-check/0.4"})
         status = conn.getresponse().status
         if status == 404:
             return False
@@ -2035,9 +2141,7 @@ def _inspect_tool_path(
     if posix.endswith("/.claude/.grill-lock.json") or posix == ".claude/.grill-lock.json":
         if _read_grill_lock(repo_root) is not None:
             new_txt = str(
-                (tool_input or {}).get("content")
-                or (tool_input or {}).get("new_string")
-                or ""
+                (tool_input or {}).get("content") or (tool_input or {}).get("new_string") or ""
             )
             if re.search(r'"status"\s*:\s*"(?:resolved|deferred)"', new_txt, re.I) and not (
                 re.search(r'"owner_confirmation"\s*:\s*"[^"]{2,}"', new_txt)
@@ -2117,10 +2221,7 @@ def _inspect_bash_command(
             "(base64/printf/eval) is blocked"
         )
     if _BASH_PROTECTED_TARGET_RE.search(command) and _BASH_MUTATE_OR_FORCE_RE.search(command):
-        return (
-            "BASH_GATE_BYPASS: mutating or force-staging protected "
-            "hook/agent config is blocked"
-        )
+        return "BASH_GATE_BYPASS: mutating or force-staging protected hook/agent config is blocked"
     if (
         _read_grill_lock(repo_root) is not None
         and _PLAN_OR_PRD_PATH_RE.search(command.replace("\\", "/"))
@@ -2135,32 +2236,29 @@ def _inspect_bash_command(
             return msg
     if _UNSAFE_RM_RE.search(command) or _UNSAFE_PS_RM_RE.search(command):
         return (
-            'BASH_UNSAFE_DELETE: recursive delete with unbound variable '
-            'or out-of-workspace path is blocked'
+            "BASH_UNSAFE_DELETE: recursive delete with unbound variable "
+            "or out-of-workspace path is blocked"
         )
     if (_ENV_READ_RE.search(command) or _BARE_PRINTENV_RE.search(command)) and not (
         _SAFE_ENV_MASK_RE.search(command)
     ):
-        return (
-            'BASH_SECRET_EXPOSURE: plaintext .env / env dump blocked; '
-            'use cut -d= -f1'
-        )
+        return "BASH_SECRET_EXPOSURE: plaintext .env / env dump blocked; use cut -d= -f1"
     do_reg = (
         check_registry
         if check_registry is not None
-        else os.environ.get('DEV_SKILLS_PKG_CHECK') == '1'
+        else os.environ.get("DEV_SKILLS_PKG_CHECK") == "1"
     )
     if do_reg:
         local_known = _known_local_packages(repo_root)
-        stdlib = getattr(sys, 'stdlib_module_names', frozenset())
+        stdlib = getattr(sys, "stdlib_module_names", frozenset())
         for reg, pkg in _extract_install_targets(command):
-            if pkg.lower() in local_known or (reg == 'pypi' and pkg in stdlib):
+            if pkg.lower() in local_known or (reg == "pypi" and pkg in stdlib):
                 continue
             exists = _registry_package_exists(reg, pkg)
             if exists is False:
                 return (
-                    f'SLOPSQUAT_PACKAGE_NOT_FOUND: {pkg!r} returned 404 on {reg}; '
-                    'verify package name before installing'
+                    f"SLOPSQUAT_PACKAGE_NOT_FOUND: {pkg!r} returned 404 on {reg}; "
+                    "verify package name before installing"
                 )
     return None
 
@@ -2176,7 +2274,7 @@ def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> 
     raw_data: dict[str, Any] = {}
     try:
         if state_file.is_file():
-            loaded = json.loads(state_file.read_text(encoding='utf-8'))
+            loaded = json.loads(state_file.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 raw_data = loaded
     except (OSError, ValueError, json.JSONDecodeError):
@@ -2197,26 +2295,26 @@ def _update_doom_loop_state(
     tool_input: dict[str, Any] | None,
 ) -> int:
     state_root = Path(
-        os.environ.get('DEV_SKILLS_HOOK_STATE_DIR')
-        or str(Path(tempfile.gettempdir()) / 'devskills_hook_state')
+        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
+        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
     )
-    digest = hashlib.sha256(session_key.encode('utf-8')).hexdigest()[:16]
-    state_file = state_root / f'{digest}.json'
+    digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
+    state_file = state_root / f"{digest}.json"
     raw_data: dict[str, Any] = {}
     try:
         if state_file.is_file():
-            loaded = json.loads(state_file.read_text(encoding='utf-8'))
+            loaded = json.loads(state_file.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 raw_data = loaded
     except (OSError, ValueError, json.JSONDecodeError):
         raw_data = {}
-    payload_txt = json.dumps({'tool': tool_name, 'input': tool_input or {}}, sort_keys=True)
-    call_id = hashlib.sha256(payload_txt.encode('utf-8')).hexdigest()[:12]
-    hist = raw_data.get('__tool_history__', [])
+    payload_txt = json.dumps({"tool": tool_name, "input": tool_input or {}}, sort_keys=True)
+    call_id = hashlib.sha256(payload_txt.encode("utf-8")).hexdigest()[:12]
+    hist = raw_data.get("__tool_history__", [])
     if not isinstance(hist, list):
         hist = []
     hist = [str(x) for x in hist[-4:]] + [call_id]
-    raw_data['__tool_history__'] = hist
+    raw_data["__tool_history__"] = hist
     try:
         _save_json_dict(state_root, state_file, raw_data)
     except OSError:
@@ -2394,9 +2492,7 @@ def _handle_lifecycle_context_hook(
             )
             if st.returncode == 0 and st.stdout.strip():
                 dirty = [ln[3:].strip() for ln in st.stdout.splitlines() if len(ln) > 3]
-                parts.append(
-                    f"DIRTY WORKING TREE ({len(dirty)} file(s)): {', '.join(dirty[:5])}"
-                )
+                parts.append(f"DIRTY WORKING TREE ({len(dirty)} file(s)): {', '.join(dirty[:5])}")
         except (OSError, subprocess.TimeoutExpired):
             pass
         print(
@@ -2572,10 +2668,10 @@ def main(argv: list[str] | None = None) -> int:
 
         root = Path(args.target).resolve()
         if args.host == "auto":
-            hosts = [h for h in ("claude", "codex", "cursor") if (root / f'.{h}').is_dir()]
+            hosts = [h for h in ("claude", "codex", "cursor") if (root / f".{h}").is_dir()]
             if not hosts:
                 home = Path.home()
-                hosts = [h for h in ("claude", "codex", "cursor") if (home / f'.{h}').is_dir()]
+                hosts = [h for h in ("claude", "codex", "cursor") if (home / f".{h}").is_dir()]
             if not hosts:
                 hosts = ["claude"]
         elif args.host == "all":
@@ -2585,38 +2681,38 @@ def main(argv: list[str] | None = None) -> int:
         if not getattr(args, "refresh", False):
             for h in hosts:
                 install_skills.write_host_hooks(root, host=h, portable=not args.local)
-        cfg_path = root / '.dev-skills.json'
+        cfg_path = root / ".dev-skills.json"
         cfg_data: dict[str, Any] = {}
         if cfg_path.is_file():
             try:
-                loaded = json.loads(cfg_path.read_text(encoding='utf-8'))
+                loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
                     cfg_data = loaded
             except (OSError, json.JSONDecodeError):
                 cfg_data = {}
-        cfg_data.setdefault('profile', 'auto')
-        cfg_data.setdefault('diff_base', 'auto')
-        cfg_data.setdefault('fail_on', 'critical')
-        cfg_data.setdefault('stop_tests', True)
+        cfg_data.setdefault("profile", "auto")
+        cfg_data.setdefault("diff_base", "auto")
+        cfg_data.setdefault("fail_on", "critical")
+        cfg_data.setdefault("stop_tests", True)
         sealed = 0
         if not args.no_baseline:
-            rep_init = run_deliver_gate(root, profile=str(cfg_data['profile']), full_repo=True)
-            raw_findings = rep_init.get('findings', [])
+            rep_init = run_deliver_gate(root, profile=str(cfg_data["profile"]), full_repo=True)
+            raw_findings = rep_init.get("findings", [])
             if raw_findings:
-                bl_path = root / '.dev-skills-baseline.json'
+                bl_path = root / ".dev-skills-baseline.json"
                 objs = [
                     type(
-                        '_F',
+                        "_F",
                         (),
-                        {'rule_id': f['rule_id'], 'file': f['file'], 'detail': f.get('detail', '')},
+                        {"rule_id": f["rule_id"], "file": f["file"], "detail": f.get("detail", "")},
                     )()
                     for f in raw_findings
                 ]
-                gc_mod = _ensure_gate('gate_common')
+                gc_mod = _ensure_gate("gate_common")
                 sealed = gc_mod.write_baseline(bl_path, objs, root_id=root.name)
-                cfg_data['baseline'] = '.dev-skills-baseline.json'
-        cfg_path.write_text(json.dumps(cfg_data, indent=2) + '\n', encoding='utf-8')
-        print(f'[INIT] hosts={hosts} config={cfg_path.name} baseline_sealed={sealed}')
+                cfg_data["baseline"] = ".dev-skills-baseline.json"
+        cfg_path.write_text(json.dumps(cfg_data, indent=2) + "\n", encoding="utf-8")
+        print(f"[INIT] hosts={hosts} config={cfg_path.name} baseline_sealed={sealed}")
         return 0
 
     if args.command == "audit-ignores":
@@ -2629,9 +2725,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[audit-ignores] expired={len(exp)} expiring_within_{args.days}d={len(soon)}")
             for rec in exp + soon:
                 tag = "EXPIRED" if rec["days_left"] < 0 else "EXPIRING"
-                print(
-                    f"  - {tag} {rec['file']}:{rec['line']} (expires={rec['expires']})"
-                )
+                print(f"  - {tag} {rec['file']}:{rec['line']} (expires={rec['expires']})")
         return 1 if ign["expired"] else 0
     if args.command == "hook":
         hook_t0 = time.monotonic()
@@ -2681,22 +2775,19 @@ def main(argv: list[str] | None = None) -> int:
                     if hook_event == "Stop"
                     else {}
                 )
-                stop_run_tests = (
-                    hook_event == "Stop"
-                    and (
-                        os.environ.get("DEV_SKILLS_STOP_TESTS") == "1"
-                        or payload.get("run_affected_tests") is True
-                        or _hook_cfg.get("stop_tests") is True
-                    )
+                stop_run_tests = hook_event == "Stop" and (
+                    os.environ.get("DEV_SKILLS_STOP_TESTS") == "1"
+                    or payload.get("run_affected_tests") is True
+                    or _hook_cfg.get("stop_tests") is True
                 )
-                hook_tool_name = ''
-                if hook_event in {'PreToolUse', 'PostToolUse'}:
-                    tname = payload.get('tool_name')
+                hook_tool_name = ""
+                if hook_event in {"PreToolUse", "PostToolUse"}:
+                    tname = payload.get("tool_name")
                     if isinstance(tname, str):
                         hook_tool_name = tname.strip()
-                if hook_event == 'PreToolUse':
+                if hook_event == "PreToolUse":
                     if not hook_tool_name:
-                        return _emit_hook_block(hook_event, 'PreToolUse payload missing tool_name')
+                        return _emit_hook_block(hook_event, "PreToolUse payload missing tool_name")
                     if hook_tool_name in READ_ONLY_TOOLS:
                         ti_ro = payload.get("tool_input")
                         if isinstance(ti_ro, dict) and hook_tool_name in {
@@ -2784,14 +2875,17 @@ def main(argv: list[str] | None = None) -> int:
                                 "but no full test run was recorded (missing or subset)",
                                 cursor_mode=cursor_mode,
                             )
-                if hook_event in {'PreToolUse', 'PostToolUse'}:
-                    ti = payload.get('tool_input')
+                if hook_event in {"PreToolUse", "PostToolUse"}:
+                    ti = payload.get("tool_input")
                     if isinstance(ti, dict):
                         hook_tool_input = ti
-                        if hook_event == 'PreToolUse' and hook_tool_name.lower() in {
-                            'bash', 'shell', 'run_command', 'aki__run_cmd',
+                        if hook_event == "PreToolUse" and hook_tool_name.lower() in {
+                            "bash",
+                            "shell",
+                            "run_command",
+                            "aki__run_cmd",
                         }:
-                            cmd_str = ti.get('command')
+                            cmd_str = ti.get("command")
                             if isinstance(cmd_str, str) and cmd_str.strip():
                                 bash_err = _inspect_bash_command(cmd_str, repo_root)
                                 if bash_err:
@@ -2828,8 +2922,8 @@ def main(argv: list[str] | None = None) -> int:
                     return _emit_hook_block(hook_event, f"handoff_gate: {auto_err}")
                 if manifest is None:
                     manifest = auto_manifest
-            budget_sec = custom_budget if custom_budget is not None else (
-                10.0 if stop_run_tests else 3.0
+            budget_sec = (
+                custom_budget if custom_budget is not None else (10.0 if stop_run_tests else 3.0)
             )
             remaining_sec = max(0.05, budget_sec - (time.monotonic() - hook_t0))
             gate_box: dict[str, Any] = {}
@@ -2885,10 +2979,10 @@ def main(argv: list[str] | None = None) -> int:
             rep = gate_box["rep"]
             fail_count = 0
             doom_count = 0
-            if hook_event == 'PostToolUse':
+            if hook_event == "PostToolUse":
                 skey = session_key or str(repo_root.resolve())
                 if touched_file is not None:
-                    fail_count = _update_stop_loss_count(skey, touched_file, rep['passed'])
+                    fail_count = _update_stop_loss_count(skey, touched_file, rep["passed"])
                 if hook_tool_name:
                     doom_count = _update_doom_loop_state(skey, hook_tool_name, hook_tool_input)
                 if hook_tool_name.lower() in {"bash", "shell", "run_command", "aki__run_cmd"}:
@@ -2902,16 +2996,16 @@ def main(argv: list[str] | None = None) -> int:
                             re.search(r"(?:\s(?:-k|--grep|-t)\s|::)", cmd_str)
                         )
                         _save_json_dict(st_root, st_file, st_data)
-            if rep['passed']:
+            if rep["passed"]:
                 if (
-                    hook_event == 'PostToolUse'
+                    hook_event == "PostToolUse"
                     and doom_count >= 3
-                    and hook_tool_name not in {'Edit', 'Write', 'MultiEdit'}
+                    and hook_tool_name not in {"Edit", "Write", "MultiEdit"}
                 ):
                     return _emit_hook_block(
                         hook_event,
-                        f'DOOM_LOOP_DETECTED ({doom_count}x {hook_tool_name}): '
-                        'load skills/systematic-debugging/references/root-cause-checklist.md',
+                        f"DOOM_LOOP_DETECTED ({doom_count}x {hook_tool_name}): "
+                        "load skills/systematic-debugging/references/root-cause-checklist.md",
                     )
                 if hook_event == "Stop" and stop_run_tests:
                     test_err = _run_diff_bound_stop_tests(
@@ -2919,7 +3013,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     if test_err:
                         return _emit_hook_block(hook_event, test_err)
-                if hook_event == 'PreToolUse' and touched_file is not None:
+                if hook_event == "PreToolUse" and touched_file is not None:
                     ctx_parts: list[str] = []
                     conc_warn = _check_concurrent_writer_warning(
                         session_key or str(repo_root.resolve()), touched_file, repo_root

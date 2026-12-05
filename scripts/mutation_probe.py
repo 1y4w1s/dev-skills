@@ -13,8 +13,16 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 SKIP_DIRS = {
-    ".git", ".venv", "venv", "__pycache__", "node_modules",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", "build",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
 }
 
 
@@ -38,12 +46,49 @@ class MutationReport:
     detail: str
 
 
+JS_EXTS = {".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs"}
+
+
 def _is_test_py(rel: Path) -> bool:
     parts = {p.lower() for p in rel.parts[:-1]}
     if parts & {"tests", "test", "__tests__"}:
         return True
     name = rel.name.lower()
-    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+    return (
+        name.startswith("test_")
+        or name.endswith(("_test.py", ".test.js", ".test.ts", ".spec.js", ".spec.ts"))
+        or name == "conftest.py"
+    )
+
+
+def _collect_js_mutants(src_path: Path, limit: int) -> list[tuple[int, str, str]]:
+    lines = src_path.read_text(encoding="utf-8-sig").splitlines()
+    mutants: list[tuple[int, str, str]] = []
+    repls = (
+        ("===", "!=="),
+        ("!==", "==="),
+        (">=", "<"),
+        ("<=", ">"),
+        ("&&", "||"),
+        ("||", "&&"),
+        (" true", " false"),
+        (" false", " true"),
+    )
+    for idx, ln in enumerate(lines):
+        if len(mutants) >= limit:
+            break
+        s = ln.lstrip()
+        if s.startswith(("//", "/*", "*", "import ", "export type ")):
+            continue
+        for old, new in repls:
+            if old in ln:
+                mut_lines = list(lines)
+                mut_lines[idx] = ln.replace(old, new, 1)
+                mutants.append(
+                    (idx + 1, f"js flip {old.strip()} -> {new.strip()}", "\n".join(mut_lines))
+                )
+                break
+    return mutants
 
 
 def _collect_mutants(src_path: Path, rel_str: str, limit: int) -> list[tuple[int, str, str]]:
@@ -121,7 +166,12 @@ def _changed_py_from_diff(root: Path, diff_base: str) -> list[str]:
     out: list[str] = []
     for ln in gp.stdout.splitlines():
         rel = ln.strip().replace("\\", "/")
-        if rel.endswith(".py") and not _is_test_py(Path(rel)) and (root / rel).is_file():
+        p = root / rel
+        if (
+            (rel.endswith(".py") or p.suffix.lower() in JS_EXTS)
+            and not _is_test_py(Path(rel))
+            and p.is_file()
+        ):
             out.append(rel)
     return out
 
@@ -176,10 +226,18 @@ def run_mutation_probe(
         if target_files:
             for rel in target_files:
                 fp = sandbox / rel
-                if fp.is_file() and fp.suffix.lower() == ".py" and not _is_test_py(Path(rel)):
+                if (
+                    fp.is_file()
+                    and (fp.suffix.lower() == ".py" or fp.suffix.lower() in JS_EXTS)
+                    and not _is_test_py(Path(rel))
+                ):
                     candidates.append((fp, rel.replace("\\", "/")))
         else:
-            for fp in sorted(sandbox.rglob("*.py")):
+            for fp in sorted(sandbox.rglob("*")):
+                if not fp.is_file() or (
+                    fp.suffix.lower() != ".py" and fp.suffix.lower() not in JS_EXTS
+                ):
+                    continue
                 rel_p = fp.relative_to(sandbox)
                 if any(pt in SKIP_DIRS for pt in rel_p.parts):
                     continue
@@ -192,7 +250,11 @@ def run_mutation_probe(
             if rem <= 0:
                 break
             try:
-                items = _collect_mutants(fp, rel_str, rem)
+                items = (
+                    _collect_mutants(fp, rel_str, rem)
+                    if fp.suffix.lower() == ".py"
+                    else _collect_js_mutants(fp, rem)
+                )
             except (OSError, SyntaxError):
                 continue
             for ln, desc, code in items:

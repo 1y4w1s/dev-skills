@@ -44,6 +44,29 @@ class TestMutationProbe(unittest.TestCase):
             self.assertEqual(rep_weak.status, "FAIL", rep_weak)
             self.assertGreater(rep_weak.survived, 0)
 
+    def test_js_ts_mutation_collection_and_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "util.ts").write_text(
+                "export function ok(a: number, b: number) { return a === b; }\n",
+                encoding="utf-8",
+            )
+            muts = mutation_probe._collect_js_mutants(base / "util.ts", 4)
+            self.assertEqual(len(muts), 1)
+            self.assertIn("!==", muts[0][2])
+            rep = mutation_probe.run_mutation_probe(
+                base,
+                [
+                    sys.executable,
+                    "-c",
+                    "import pathlib,sys; "
+                    "sys.exit(0 if '===' in pathlib.Path('util.ts').read_text() else 1)",
+                ],
+                target_files=["util.ts"],
+            )
+            self.assertEqual(rep.status, "PASS", rep)
+            self.assertEqual(rep.killed, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

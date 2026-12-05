@@ -37,6 +37,7 @@ SKIP_DIRS = {
 JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.[jt]sx?$", re.I)
 PY_TEST_RE = re.compile(r"^(?:test_.*|.*_test)\.py$", re.I)
 GO_RS_TEST_RE = re.compile(r".*_test\.(?:go|rs)$", re.I)
+JAVA_TEST_RE = re.compile(r".*(?:Test|Tests|IT)\.java$")
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def _is_test_file(path: Path) -> bool:
     name = path.name
     if PY_TEST_RE.match(name) or name == "conftest.py":
         return True
-    if JS_TEST_RE.match(name) or GO_RS_TEST_RE.match(name):
+    if JS_TEST_RE.match(name) or GO_RS_TEST_RE.match(name) or JAVA_TEST_RE.match(name):
         return True
     return False
 
@@ -294,12 +295,9 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                             and len(sub.test.ops) == 1
                             and isinstance(sub.test.ops[0], (ast.Eq, ast.Is))
                         ):
-                            if (
-                                ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0])
-                                and not any(
-                                    isinstance(n, ast.Call) for n in ast.walk(sub.test.left)
-                                )
-                            ):
+                            if ast.dump(sub.test.left) == ast.dump(
+                                sub.test.comparators[0]
+                            ) and not any(isinstance(n, ast.Call) for n in ast.walk(sub.test.left)):
                                 findings.append(
                                     Finding(
                                         "TEST_TRIVIAL_ASSERT",
@@ -522,21 +520,95 @@ def _balanced_js_paren(raw: str, open_idx: int) -> int:
     while i < len(raw):
         ch = raw[i]
         if quote is not None:
-            if ch == '\\':
+            if ch == "\\":
                 i += 2
                 continue
             if ch == quote:
                 quote = None
-        elif ch in ("'", '"', '`'):
+        elif ch in ("'", '"', "`"):
             quote = ch
-        elif ch == '(':
+        elif ch == "(":
             depth += 1
-        elif ch == ')':
+        elif ch == ")":
             depth -= 1
             if depth == 0:
                 return i
         i += 1
     return -1
+
+
+def _scan_java_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    raw = path.read_text(encoding="utf-8-sig")
+    findings: list[Finding] = []
+    for idx, line in enumerate(raw.splitlines(), 1):
+        if re.search(r"@Disabled(?![A-Za-z0-9_])", line) and not re.search(
+            r'@Disabled\s*\(\s*"[^"]+"', line
+        ):
+            findings.append(
+                Finding(
+                    "TEST_UNREASONED_SKIP",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_UNREASONED_SKIP"],
+                    "@Disabled without reason",
+                )
+            )
+        if re.search(r"\bThread\.sleep\s*\(", line):
+            findings.append(
+                Finding(
+                    "TEST_SLEEP_WAIT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_SLEEP_WAIT"],
+                    "Thread.sleep() in Java test",
+                )
+            )
+        if re.search(r"\b(?:assertTrue\s*\(\s*true\s*\)|assertFalse\s*\(\s*false\s*\))", line):
+            findings.append(
+                Finding(
+                    "TEST_TRIVIAL_ASSERT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_TRIVIAL_ASSERT"],
+                    line.strip()[:60],
+                )
+            )
+    for m in re.finditer(r"@Test(?:\s*\([^)]*\))?", raw):
+        ann = m.group(0)
+        if "expected" in ann:
+            continue
+        brace = raw.find("{", m.end())
+        if brace == -1:
+            continue
+        depth = 0
+        end = brace
+        while end < len(raw):
+            if raw[end] == "{":
+                depth += 1
+            elif raw[end] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            end += 1
+        body = raw[brace : end + 1]
+        if not re.search(
+            r"(?:\b(?:assert\w*|Assertions\.\w+|assertThat\w*|verify\w*|fail)\s*\(|\.(?:andExpect|andExpectAll|expectStatus|expectBody|expectHeader|statusCode)\s*\(|StepVerifier\.)",
+            body,
+        ):
+            findings.append(
+                Finding(
+                    "TEST_NO_ASSERTION",
+                    "error",
+                    rel_str,
+                    raw[: m.start()].count("\n") + 1,
+                    msgs["TEST_NO_ASSERTION"],
+                    "Java @Test method has no assertion",
+                )
+            )
+    return findings
 
 
 def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
@@ -558,9 +630,7 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             r"\b(?:it|test|describe)\.(?:skip|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\("
             r"|\bt\.Skip(?:Now)?\s*\(\s*\)|#\[ignore\]",
             line,
-        ) and not re.search(
-            r"\btest\.skip\s*\([^,]+,\s*[\x27\x22`][^\x27\x22`]+[\x27\x22`]", line
-        ):
+        ) and not re.search(r"\btest\.skip\s*\([^,]+,\s*[\x27\x22`][^\x27\x22`]+[\x27\x22`]", line):
             findings.append(
                 Finding(
                     "TEST_UNREASONED_SKIP",
@@ -745,6 +815,8 @@ def check_path_report(
                 all_findings.extend(_scan_py_test(tp, rel_str, messages))
             elif tp.suffix.lower() in {".go", ".rs"}:
                 all_findings.extend(_scan_go_rs_test(tp, rel_str, messages))
+            elif tp.suffix.lower() == ".java":
+                all_findings.extend(_scan_java_test(tp, rel_str, messages))
             else:
                 all_findings.extend(_scan_js_test(tp, rel_str, messages))
         except (OSError, UnicodeDecodeError, SyntaxError) as exc:

@@ -394,66 +394,65 @@ class TestDeliverGate(unittest.TestCase):
             self.assertIn("orders.py", ctx)
             self.assertIn("test_tax.py", ctx)
 
-
     def test_pretooluse_bash_guards_and_doom_loop_and_slopsquat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             for bad_cmd in (
-                'npx prisma migrate reset --force',
-                'npx drizzle-kit push --force',
-                'terraform destroy -auto-approve',
-                'git commit --no-verify -m wip',
+                "npx prisma migrate reset --force",
+                "npx drizzle-kit push --force",
+                "terraform destroy -auto-approve",
+                "git commit --no-verify -m wip",
                 'rm -rf "\$1"/*',
-                'cat .env',
+                "cat .env",
             ):
                 ev = {
-                    'cwd': str(base),
-                    'hook_event_name': 'PreToolUse',
-                    'tool_name': 'Bash',
-                    'tool_input': {'command': bad_cmd},
+                    "cwd": str(base),
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": bad_cmd},
                 }
-                with patch.object(sys, 'stdin', io.StringIO(json.dumps(ev))):
-                    self.assertEqual(deliver_gate.main(['hook']), 2, bad_cmd)
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(ev))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2, bad_cmd)
 
             safe_ev = {
-                'cwd': str(base),
-                'hook_event_name': 'PreToolUse',
-                'tool_name': 'Bash',
-                'tool_input': {'command': 'pytest -q'},
+                "cwd": str(base),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "pytest -q"},
             }
-            with patch.object(sys, 'stdin', io.StringIO(json.dumps(safe_ev))):
-                self.assertEqual(deliver_gate.main(['hook']), 0)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(safe_ev))):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
 
             with (
-                patch.dict('os.environ', {'DEV_SKILLS_PKG_CHECK': '1'}),
-                patch.object(deliver_gate, '_registry_package_exists', return_value=False),
+                patch.dict("os.environ", {"DEV_SKILLS_PKG_CHECK": "1"}),
+                patch.object(deliver_gate, "_registry_package_exists", return_value=False),
             ):
                 slop_ev = {
-                    'cwd': str(base),
-                    'hook_event_name': 'PreToolUse',
-                    'tool_name': 'Bash',
-                    'tool_input': {'command': 'pip install nonexist-slopsquat-pkg'},
+                    "cwd": str(base),
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "pip install nonexist-slopsquat-pkg"},
                 }
-                with patch.object(sys, 'stdin', io.StringIO(json.dumps(slop_ev))):
-                    self.assertEqual(deliver_gate.main(['hook']), 2)
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(slop_ev))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2)
 
-            (base / 'clean.py').write_text(
+            (base / "clean.py").write_text(
                 'import requests\nrequests.get("https://x.test", timeout=5)\n',
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            with patch.dict('os.environ', {'DEV_SKILLS_HOOK_STATE_DIR': str(base / 'state')}):
+            with patch.dict("os.environ", {"DEV_SKILLS_HOOK_STATE_DIR": str(base / "state")}):
                 post_ev = {
-                    'cwd': str(base),
-                    'session_id': 's-doom',
-                    'hook_event_name': 'PostToolUse',
-                    'tool_name': 'Grep',
-                    'tool_input': {'pattern': 'foo', 'file_path': str(base / 'clean.py')},
+                    "cwd": str(base),
+                    "session_id": "s-doom",
+                    "hook_event_name": "PostToolUse",
+                    "tool_name": "Grep",
+                    "tool_input": {"pattern": "foo", "file_path": str(base / "clean.py")},
                 }
                 for _ in range(2):
-                    with patch.object(sys, 'stdin', io.StringIO(json.dumps(post_ev))):
-                        self.assertEqual(deliver_gate.main(['hook']), 0)
-                with patch.object(sys, 'stdin', io.StringIO(json.dumps(post_ev))):
-                    self.assertEqual(deliver_gate.main(['hook']), 2)
+                    with patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))):
+                        self.assertEqual(deliver_gate.main(["hook"]), 0)
+                with patch.object(sys, "stdin", io.StringIO(json.dumps(post_ev))):
+                    self.assertEqual(deliver_gate.main(["hook"]), 2)
 
     def test_compact_recovery_concurrent_warning_and_stop_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -566,48 +565,55 @@ class TestDeliverGate(unittest.TestCase):
         import io
         import subprocess
         from contextlib import redirect_stdout
+
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             cmds = (
-                ['git', 'init'],
-                ['git', 'config', 'user.email', 'a@b.c'],
-                ['git', 'config', 'user.name', 'T'],
+                ["git", "init"],
+                ["git", "config", "user.email", "a@b.c"],
+                ["git", "config", "user.name", "T"],
             )
             for cmd in cmds:
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            legacy = repo / 'legacy.py'
-            bad_src = 'def old_bad(x):\n    return eval(x)\n\ndef ok():\n    return 1\n'
-            legacy.write_text(bad_src, encoding='utf-8')
-            subprocess.run(['git', 'add', 'legacy.py'], cwd=repo, check=True, capture_output=True)
+            legacy = repo / "legacy.py"
+            bad_src = "def old_bad(x):\n    return eval(x)\n\ndef ok():\n    return 1\n"
+            legacy.write_text(bad_src, encoding="utf-8")
+            subprocess.run(["git", "add", "legacy.py"], cwd=repo, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=repo, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
             )
-            legacy.write_text(bad_src.replace('1', '2'), encoding='utf-8')
-            self.assertEqual(deliver_gate.main(['check', str(repo), '--diff-base', 'HEAD']), 0)
-            added = repo / 'new_mod.py'
-            added.write_text('def bad_new(cmd):\n    return eval(cmd)\n', encoding='utf-8')
-            sarif_path = repo / 'out.sarif'
+            legacy.write_text(bad_src.replace("1", "2"), encoding="utf-8")
+            self.assertEqual(deliver_gate.main(["check", str(repo), "--diff-base", "HEAD"]), 0)
+            added = repo / "new_mod.py"
+            added.write_text("def bad_new(cmd):\n    return eval(cmd)\n", encoding="utf-8")
+            sarif_path = repo / "out.sarif"
             buf = io.StringIO()
             argv = [
-                'check', str(repo), '--diff-base', 'HEAD',
-                '--format', 'sarif', '--sarif-out', str(sarif_path),
+                "check",
+                str(repo),
+                "--diff-base",
+                "HEAD",
+                "--format",
+                "sarif",
+                "--sarif-out",
+                str(sarif_path),
             ]
             with redirect_stdout(buf):
                 rc = deliver_gate.main(argv)
             self.assertEqual(rc, 1)
             sarif = json.loads(buf.getvalue())
-            self.assertEqual(sarif['version'], '2.1.0')
-            results = sarif['runs'][0]['results']
+            self.assertEqual(sarif["version"], "2.1.0")
+            results = sarif["runs"][0]["results"]
             uris = {
-                r['locations'][0]['physicalLocation']['artifactLocation']['uri']
-                for r in results
+                r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results
             }
-            self.assertIn('new_mod.py', uris)
-            self.assertNotIn('legacy.py', uris)
+            self.assertIn("new_mod.py", uris)
+            self.assertNotIn("legacy.py", uris)
             self.assertTrue(sarif_path.is_file())
 
     def test_diff_bloat_warning_emitted_non_blocking(self):
         import subprocess
+
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
             for cmd in (("git", "init"), ("git", "config", "user.email", "a@b.c")):
@@ -623,9 +629,9 @@ class TestDeliverGate(unittest.TestCase):
             w_ids = [w["rule_id"] for w in res.get("warnings", [])]
             self.assertEqual(w_ids, ["DIFF_BLOAT_WARNING"])
 
-
     def test_handoff_gate_warns_untested_cap(self):
         import handoff_gate
+
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             prd = base / "prd.md"
@@ -639,9 +645,9 @@ class TestDeliverGate(unittest.TestCase):
             w_ids = [w["rule_id"] for w in rep.get("warnings", [])]
             self.assertEqual(w_ids, ["HANDOFF_UNTESTED_CAP"])
 
-
     def test_handoff_gate_warns_cap_without_assertions(self):
         import handoff_gate
+
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
             prd = base / "prd.md"
@@ -722,9 +728,7 @@ class TestDeliverGate(unittest.TestCase):
                 "    except ValueError:\n        raise\n",
                 encoding="utf-8",
             )
-            subprocess.run(
-                ["git", "add", "mod.py"], cwd=repo, check=True, capture_output=True
-            )
+            subprocess.run(["git", "add", "mod.py"], cwd=repo, check=True, capture_output=True)
             subprocess.run(
                 ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
             )
@@ -743,9 +747,7 @@ class TestDeliverGate(unittest.TestCase):
             reg = repo / "models_reg.py"
             reg.write_text("import app.models.user  # noqa: F401\n", encoding="utf-8")
             res_reg = deliver_gate.run_deliver_gate(repo, diff_base="HEAD")
-            reg_rules = [
-                f["rule_id"] for f in res_reg["findings"] if f["file"] == "models_reg.py"
-            ]
+            reg_rules = [f["rule_id"] for f in res_reg["findings"] if f["file"] == "models_reg.py"]
             self.assertEqual(reg_rules, [])
 
     def test_grill_lock_blocks_plan_write_subagent_wakeup_and_stop_pseudo_plan(self) -> None:
@@ -1024,7 +1026,6 @@ class TestDeliverGate(unittest.TestCase):
                 ):
                     self.assertEqual(deliver_gate.main(["hook"]), code, plan_fp)
 
-
     def test_cursor_hook_payload_normalization_and_denial(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
@@ -1063,7 +1064,6 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(code2, 2)
             self.assertEqual(json.loads(buf2.getvalue()).get("permission"), "deny")
 
-
     def test_markdown_summary_codeowners_and_historical_failure_hint(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
@@ -1073,9 +1073,9 @@ class TestDeliverGate(unittest.TestCase):
             sum_fp = repo / "summary.md"
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = deliver_gate.main([
-                    "check", str(repo), "--format", "markdown", "--summary-out", str(sum_fp)
-                ])
+                rc = deliver_gate.main(
+                    ["check", str(repo), "--format", "markdown", "--summary-out", str(sum_fp)]
+                )
             self.assertEqual(rc, 1)
             md = sum_fp.read_text(encoding="utf-8")
             self.assertIn("### Findings by CODEOWNER", md)
@@ -1103,7 +1103,6 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(hrc, 0)
             self.assertIn("HISTORICAL_FAILURE_HINT", hbuf.getvalue())
 
-
     def test_scan_expiring_ignores_and_audit_ignores_subcommand(self) -> None:
         from datetime import date, timedelta
 
@@ -1117,9 +1116,9 @@ class TestDeliverGate(unittest.TestCase):
             )
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = deliver_gate.main([
-                    "audit-ignores", str(repo), "--days", "14", "--format", "json"
-                ])
+                rc = deliver_gate.main(
+                    ["audit-ignores", str(repo), "--days", "14", "--format", "json"]
+                )
             self.assertEqual(rc, 1)
             rep = json.loads(buf.getvalue())
             self.assertEqual(len(rep["expired"]), 1)
@@ -1128,137 +1127,139 @@ class TestDeliverGate(unittest.TestCase):
     def test_diff_base_flags_stale_affected_doc_on_code_only_change(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)
-            (repo / 'src').mkdir()
-            (repo / 'src' / 'app.py').write_text(
-                'def run() -> int:\n    return 1\n', encoding='utf-8'
+            (repo / "src").mkdir()
+            (repo / "src" / "app.py").write_text(
+                "def run() -> int:\n    return 1\n", encoding="utf-8"
             )
-            (repo / 'docs').mkdir()
-            (repo / 'docs' / 'INDEX.md').write_text('# Index\n- [App](app.md)\n', encoding='utf-8')
-            (repo / 'docs' / 'app.md').write_text(
-                '---\ndoc_type: architecture\nstatus: active\nsource_files: [src/app.py]\n'
-                '---\n# App\n',
-                encoding='utf-8',
+            (repo / "docs").mkdir()
+            (repo / "docs" / "INDEX.md").write_text("# Index\n- [App](app.md)\n", encoding="utf-8")
+            (repo / "docs" / "app.md").write_text(
+                "---\ndoc_type: architecture\nstatus: active\nsource_files: [src/app.py]\n"
+                "---\n# App\n",
+                encoding="utf-8",
             )
-            subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
-            subprocess.run(['git', 'config', 'user.email', 't@e.com'], cwd=repo, check=True)
-            subprocess.run(['git', 'config', 'user.name', 'T'], cwd=repo, check=True)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.email", "t@e.com"], cwd=repo, check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True)
             subprocess.run(
-                ['git', 'add', 'src/app.py', 'docs/INDEX.md', 'docs/app.md'],
-                cwd=repo, check=True,
+                ["git", "add", "src/app.py", "docs/INDEX.md", "docs/app.md"],
+                cwd=repo,
+                check=True,
             )
-            subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True)
-            (repo / 'src' / 'app.py').write_text(
-                'def run() -> int:\n    return 2\n', encoding='utf-8'
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+            (repo / "src" / "app.py").write_text(
+                "def run() -> int:\n    return 2\n", encoding="utf-8"
             )
-            rep = deliver_gate.run_deliver_gate(
-                repo, diff_base='HEAD', diff_tracked_only=True
-            )
-            self.assertFalse(rep['passed'])
+            rep = deliver_gate.run_deliver_gate(repo, diff_base="HEAD", diff_tracked_only=True)
+            self.assertFalse(rep["passed"])
             self.assertTrue(
                 any(
-                    f['rule_id'] == 'AFFECTED_DOC_STALE' and f['file'] == 'docs/app.md'
-                    for f in rep['findings']
+                    f["rule_id"] == "AFFECTED_DOC_STALE" and f["file"] == "docs/app.md"
+                    for f in rep["findings"]
                 )
             )
             rep_crit = deliver_gate.run_deliver_gate(
-                repo, diff_base='HEAD', diff_tracked_only=True, fail_on='critical'
+                repo, diff_base="HEAD", diff_tracked_only=True, fail_on="critical"
             )
-            self.assertTrue(rep_crit['passed'])
+            self.assertTrue(rep_crit["passed"])
 
     def test_deliver_gate_check_fix_repairs_safe_sec_issue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            py_fp = Path(tmp) / 'health.py'
+            py_fp = Path(tmp) / "health.py"
             py_fp.write_text(
                 "def is_health(path: str) -> bool:\n    return path.startswith('/health')\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            rc = deliver_gate.main(['check', str(py_fp), '--fix', '--lang', 'en'])
+            rc = deliver_gate.main(["check", str(py_fp), "--fix", "--lang", "en"])
             self.assertEqual(rc, 0)
 
     def test_brownfield_docs_without_index_skips_doc_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'docs').mkdir()
-            (root / 'docs' / 'notes.md').write_text(
-                '# Notes\nPlain brownfield doc.\n', encoding='utf-8'
+            (root / "docs").mkdir()
+            (root / "docs" / "notes.md").write_text(
+                "# Notes\nPlain brownfield doc.\n", encoding="utf-8"
             )
-            (root / 'app.py').write_text(
+            (root / "app.py").write_text(
                 "import requests\nrequests.get('https://x.test', timeout=5)\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
             rep = deliver_gate.run_deliver_gate(root)
-            self.assertTrue(rep['passed'], rep)
-            self.assertNotIn('doc_gate', rep['checked'])
+            self.assertTrue(rep["passed"], rep)
+            self.assertNotIn("doc_gate", rep["checked"])
 
     def test_diff_mode_preserves_cross_file_n_plus_one(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            (root / 'db.py').write_text(
+            (root / "db.py").write_text(
                 "def fetch_row(cur, k: str):\n    return cur.execute('SELECT 1', (k,))\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            (root / 'app.py').write_text("def ok():\n    return 1\n", encoding='utf-8')
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            (root / "app.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            (root / 'app.py').write_text(
+            (root / "app.py").write_text(
                 "from db import fetch_row\n"
                 "def run(cur, keys):\n"
                 "    for k in keys:\n"
                 "        fetch_row(cur, k)\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            rep = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
-            self.assertFalse(rep['passed'])
+            rep = deliver_gate.run_deliver_gate(root, diff_base="HEAD")
+            self.assertFalse(rep["passed"])
             self.assertTrue(
-                any(f['rule_id'] == 'BE_N_PLUS_ONE_LOOP_IO' for f in rep['findings']),
-                rep['findings'],
+                any(f["rule_id"] == "BE_N_PLUS_ONE_LOOP_IO" for f in rep["findings"]),
+                rep["findings"],
             )
 
     def test_diff_mode_subdirectory_files_not_dropped(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            (root / 'app' / 'pkg').mkdir(parents=True)
-            (root / 'app' / 'client.js').write_text("export const ok = 1;\n", encoding='utf-8')
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            (root / "app" / "pkg").mkdir(parents=True)
+            (root / "app" / "client.js").write_text("export const ok = 1;\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            (root / 'app' / 'client.js').write_text(
+            (root / "app" / "client.js").write_text(
                 "export function ping(req) {\n"
                 "  const q = req.query.sql;\n"
                 "  return db.query(q);\n"
                 "}\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            (root / 'app' / 'pkg' / 'new_bad.py').write_text(
-                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            (root / "app" / "pkg" / "new_bad.py").write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding="utf-8"
             )
-            rep_diff = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
-            self.assertFalse(rep_diff['passed'], rep_diff)
-            files_hit = {f['file'] for f in rep_diff['findings']}
-            self.assertIn('app/client.js', files_hit)
-            self.assertIn('app/pkg/new_bad.py', files_hit)
+            rep_diff = deliver_gate.run_deliver_gate(root, diff_base="HEAD")
+            self.assertFalse(rep_diff["passed"], rep_diff)
+            files_hit = {f["file"] for f in rep_diff["findings"]}
+            self.assertIn("app/client.js", files_hit)
+            self.assertIn("app/pkg/new_bad.py", files_hit)
 
     def test_hook_watchdog_timeout_respects_budget_and_fail_closed_flag(self) -> None:
         import threading
+
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -1302,207 +1303,208 @@ class TestDeliverGate(unittest.TestCase):
 
     def test_diff_mode_subdir_target_and_unknown_line_filtering(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            (root / 'app' / 'pkg').mkdir(parents=True)
-            (root / 'app' / 'pkg' / 'keep.py').write_text("KEEP = 1\n", encoding='utf-8')
-            (root / 'app' / 'ssrf.py').write_text(
-                "import requests\n"
-                "def ping(url: str):\n"
-                "    return requests.get(url, timeout=3)\n",
-                encoding='utf-8',
+            (root / "app" / "pkg").mkdir(parents=True)
+            (root / "app" / "pkg" / "keep.py").write_text("KEEP = 1\n", encoding="utf-8")
+            (root / "app" / "ssrf.py").write_text(
+                "import requests\ndef ping(url: str):\n    return requests.get(url, timeout=3)\n",
+                encoding="utf-8",
             )
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            (root / 'app' / 'pkg' / 'bad.py').write_text(
-                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            (root / "app" / "pkg" / "bad.py").write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding="utf-8"
             )
-            rep_sub = deliver_gate.run_deliver_gate(root / 'app', diff_base='HEAD')
-            self.assertFalse(rep_sub['passed'], rep_sub)
-            self.assertIn('pkg/bad.py', {f['file'] for f in rep_sub['findings']})
-            self.assertIn('unknowns', rep_sub)
+            rep_sub = deliver_gate.run_deliver_gate(root / "app", diff_base="HEAD")
+            self.assertFalse(rep_sub["passed"], rep_sub)
+            self.assertIn("pkg/bad.py", {f["file"] for f in rep_sub["findings"]})
+            self.assertIn("unknowns", rep_sub)
 
-            (root / 'app' / 'pkg' / 'bad.py').unlink()
-            (root / 'app' / 'ssrf.py').write_text(
+            (root / "app" / "pkg" / "bad.py").unlink()
+            (root / "app" / "ssrf.py").write_text(
                 "import requests  # touched header only\n"
                 "def ping(url: str):\n"
                 "    return requests.get(url, timeout=3)\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            rep_unk = deliver_gate.run_deliver_gate(root / 'app', diff_base='HEAD')
-            self.assertTrue(rep_unk['passed'], rep_unk)
-            self.assertEqual(rep_unk['unknowns'], [])
+            rep_unk = deliver_gate.run_deliver_gate(root / "app", diff_base="HEAD")
+            self.assertTrue(rep_unk["passed"], rep_unk)
+            self.assertEqual(rep_unk["unknowns"], [])
 
     def test_diff_mode_dotdir_and_non_ascii_paths(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            (root / '.config').mkdir()
-            (root / '.config' / 'bad.py').write_text("x = 1\n", encoding='utf-8')
-            (root / '中文').mkdir()
-            (root / '中文' / 'mod.py').write_text("x = 1\n", encoding='utf-8')
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            (root / ".config").mkdir()
+            (root / ".config" / "bad.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "中文").mkdir()
+            (root / "中文" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            (root / '.config' / 'bad.py').write_text(
-                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            (root / ".config" / "bad.py").write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding="utf-8"
             )
-            rep_dot = deliver_gate.run_deliver_gate(root / '.config', diff_base='HEAD')
-            self.assertFalse(rep_dot['passed'], rep_dot)
-            self.assertIn('bad.py', {f['file'] for f in rep_dot['findings']})
+            rep_dot = deliver_gate.run_deliver_gate(root / ".config", diff_base="HEAD")
+            self.assertFalse(rep_dot["passed"], rep_dot)
+            self.assertIn("bad.py", {f["file"] for f in rep_dot["findings"]})
 
-            (root / '中文' / 'mod.py').write_text(
-                "def bad(x: str):\n    return eval(x)\n", encoding='utf-8'
+            (root / "中文" / "mod.py").write_text(
+                "def bad(x: str):\n    return eval(x)\n", encoding="utf-8"
             )
-            (root / '中文_new.py').write_text(
-                "def bad2(x: str):\n    return eval(x)\n", encoding='utf-8'
+            (root / "中文_new.py").write_text(
+                "def bad2(x: str):\n    return eval(x)\n", encoding="utf-8"
             )
-            rep_uni = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
-            self.assertFalse(rep_uni['passed'], rep_uni)
-            uni_files = {f['file'] for f in rep_uni['findings']}
-            self.assertIn('中文/mod.py', uni_files)
-            self.assertIn('中文_new.py', uni_files)
+            rep_uni = deliver_gate.run_deliver_gate(root, diff_base="HEAD")
+            self.assertFalse(rep_uni["passed"], rep_uni)
+            uni_files = {f["file"] for f in rep_uni["findings"]}
+            self.assertIn("中文/mod.py", uni_files)
+            self.assertIn("中文_new.py", uni_files)
 
             self.assertEqual(
                 deliver_gate._unquote_git_path(r'"b/\344\270\255\346\226\207.py"'),
-                'b/中文.py',
+                "b/中文.py",
             )
-            self.assertEqual(deliver_gate._unquote_git_path(r'"\400.py"'), r'\400.py')
+            self.assertEqual(deliver_gate._unquote_git_path(r'"\400.py"'), r"\400.py")
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX raw non-UTF-8 bytes')
+    @unittest.skipIf(os.name == "nt", "POSIX raw non-UTF-8 bytes")
     def test_diff_mode_posix_non_utf8_bytes(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            raw_path = os.fsencode(str(root)) + b'/' + b'caf\xe9.py'
-            with open(raw_path, 'wb') as fh:
-                fh.write(b'x = 1\n')
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            raw_path = os.fsencode(str(root)) + b"/" + b"caf\xe9.py"
+            with open(raw_path, "wb") as fh:
+                fh.write(b"x = 1\n")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            with open(raw_path, 'wb') as fh:
-                fh.write(b'def bad(x: str):\n    return eval(x)\n')
-            rep = deliver_gate.run_deliver_gate(root, diff_base='HEAD')
-            self.assertFalse(rep['passed'], rep)
-            self.assertTrue(any('caf' in f['file'] for f in rep['findings']), rep)
+            with open(raw_path, "wb") as fh:
+                fh.write(b"def bad(x: str):\n    return eval(x)\n")
+            rep = deliver_gate.run_deliver_gate(root, diff_base="HEAD")
+            self.assertFalse(rep["passed"], rep)
+            self.assertTrue(any("caf" in f["file"] for f in rep["findings"]), rep)
 
     def test_diff_mode_early_returns_include_unknowns(self) -> None:
         import subprocess
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            subprocess.run(['git', 'init'], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'config', 'user.email', 't@e.st'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
             )
             subprocess.run(
-                ['git', 'config', 'user.name', 'Test'], cwd=root, check=True, capture_output=True
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
             )
-            (root / 'locked.py').write_text("x = 1\n", encoding='utf-8')
-            subprocess.run(['git', 'add', '.'], cwd=root, check=True, capture_output=True)
+            (root / "locked.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
             subprocess.run(
-                ['git', 'commit', '-m', 'init'], cwd=root, check=True, capture_output=True
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
             )
-            (root / 'locked.py').write_text("x = 2\n", encoding='utf-8')
+            (root / "locked.py").write_text("x = 2\n", encoding="utf-8")
 
-            rep_bad_base = deliver_gate.run_deliver_gate(root, diff_base='nonexistent_ref_xyz')
-            self.assertFalse(rep_bad_base['passed'])
-            self.assertIn('unknowns', rep_bad_base)
+            rep_bad_base = deliver_gate.run_deliver_gate(root, diff_base="nonexistent_ref_xyz")
+            self.assertFalse(rep_bad_base["passed"])
+            self.assertIn("unknowns", rep_bad_base)
 
             rep_excl = deliver_gate.run_deliver_gate(
-                root, exclude_paths=['locked.py'], diff_base='HEAD'
+                root, exclude_paths=["locked.py"], diff_base="HEAD"
             )
-            self.assertTrue(rep_excl['passed'])
-            self.assertEqual(rep_excl['unknowns'], [])
-            self.assertIn('diff_base', rep_excl)
+            self.assertTrue(rep_excl["passed"])
+            self.assertEqual(rep_excl["unknowns"], [])
+            self.assertIn("diff_base", rep_excl)
 
     def test_full_tier_partial_pass_surfaces_skipped_engines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            (base / 'app.py').write_text("def ok() -> int:\n    return 1\n", encoding='utf-8')
+            (base / "app.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
             fake_l3b = {
-                'status': 'PARTIAL_PASS',
-                'passed': True,
-                'results': [{'engine': 'actionlint', 'status': 'SKIPPED_MISSING_RUNTIME'}],
+                "status": "PARTIAL_PASS",
+                "passed": True,
+                "results": [{"engine": "actionlint", "status": "SKIPPED_MISSING_RUNTIME"}],
             }
-            with patch('l3b_runner.run_l3b', return_value=fake_l3b):
-                rep = deliver_gate.run_deliver_gate(
-                    base, tier='full', allow_skipped_engines=True
-                )
-                self.assertEqual(rep['status'], 'PARTIAL_PASS')
-                self.assertEqual(rep['skipped_engines'], ['actionlint'])
+            with patch("l3b_runner.run_l3b", return_value=fake_l3b):
+                rep = deliver_gate.run_deliver_gate(base, tier="full", allow_skipped_engines=True)
+                self.assertEqual(rep["status"], "PARTIAL_PASS")
+                self.assertEqual(rep["skipped_engines"], ["actionlint"])
                 sarif = deliver_gate._to_sarif(rep)
-                inv = sarif['runs'][0]['invocations'][0]
-                self.assertTrue(inv['executionSuccessful'])
-                self.assertEqual(inv['properties']['status'], 'PARTIAL_PASS')
-                self.assertEqual(inv['properties']['skippedEngines'], ['actionlint'])
-                note_txt = inv['toolConfigurationNotifications'][0]['message']['text']
-                self.assertIn('actionlint', note_txt)
-                self.assertIn('Skipped Engines', deliver_gate._to_markdown_summary(rep))
+                inv = sarif["runs"][0]["invocations"][0]
+                self.assertTrue(inv["executionSuccessful"])
+                self.assertEqual(inv["properties"]["status"], "PARTIAL_PASS")
+                self.assertEqual(inv["properties"]["skippedEngines"], ["actionlint"])
+                note_txt = inv["toolConfigurationNotifications"][0]["message"]["text"]
+                self.assertIn("actionlint", note_txt)
+                self.assertIn("Skipped Engines", deliver_gate._to_markdown_summary(rep))
                 with redirect_stdout(buf := io.StringIO()):
-                    rc = deliver_gate.main([
-                        'check', str(base), '--tier', 'full', '--allow-skipped-engines'
-                    ])
+                    rc = deliver_gate.main(
+                        ["check", str(base), "--tier", "full", "--allow-skipped-engines"]
+                    )
                 self.assertEqual(rc, 0)
-                self.assertIn('[PARTIAL_PASS]', buf.getvalue())
-                self.assertIn('l3b_runner: PARTIAL_PASS (skipped: actionlint)', buf.getvalue())
+                self.assertIn("[PARTIAL_PASS]", buf.getvalue())
+                self.assertIn("l3b_runner: PARTIAL_PASS (skipped: actionlint)", buf.getvalue())
 
             fake_l3b_fail = {
-                'status': 'SKIPPED_MISSING_RUNTIME',
-                'passed': False,
-                'results': [{'engine': 'semgrep', 'status': 'SKIPPED_MISSING_RUNTIME'}],
+                "status": "SKIPPED_MISSING_RUNTIME",
+                "passed": False,
+                "results": [{"engine": "semgrep", "status": "SKIPPED_MISSING_RUNTIME"}],
             }
-            with patch('l3b_runner.run_l3b', return_value=fake_l3b_fail):
-                rep_crit = deliver_gate.run_deliver_gate(base, tier='full', fail_on='critical')
-                self.assertFalse(rep_crit['passed'])
-                self.assertEqual(rep_crit['status'], 'FAIL')
-                self.assertEqual(rep_crit['skipped_engines'], ['semgrep'])
+            with patch("l3b_runner.run_l3b", return_value=fake_l3b_fail):
+                rep_crit = deliver_gate.run_deliver_gate(base, tier="full", fail_on="critical")
+                self.assertFalse(rep_crit["passed"])
+                self.assertEqual(rep_crit["status"], "FAIL")
+                self.assertEqual(rep_crit["skipped_engines"], ["semgrep"])
+                self.assertIn("semgrep", rep_crit["failures"][0])
+                self.assertIn("--allow-skipped-engines", rep_crit["failures"][0])
                 sarif_fail = deliver_gate._to_sarif(rep_crit)
-                inv_fail = sarif_fail['runs'][0]['invocations'][0]
-                self.assertTrue(inv_fail['executionSuccessful'])
-                self.assertEqual(inv_fail['properties']['status'], 'FAIL')
+                inv_fail = sarif_fail["runs"][0]["invocations"][0]
+                self.assertTrue(inv_fail["executionSuccessful"])
+                self.assertEqual(inv_fail["properties"]["status"], "FAIL")
 
     def test_auto_profile_resolves_small_repo_to_lite_without_ceremony(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            (base / 'app.py').write_text(
-                'def ok() -> int:\n    return 1\n',
-                encoding='utf-8',
+            (base / "app.py").write_text(
+                "def ok() -> int:\n    return 1\n",
+                encoding="utf-8",
             )
-            (base / 'docs').mkdir()
-            (base / 'docs' / 'note.md').write_text('# Note\n', encoding='utf-8')
-            rep = deliver_gate.run_deliver_gate(base, profile='auto')
-            self.assertTrue(rep['passed'])
-            self.assertNotIn('doc_gate', rep['checked'])
-            self.assertNotIn('rel_gate', rep['checked'])
-            self.assertNotIn('contract_gate', rep['checked'])
-            self.assertIn('sec_gate', rep['checked'])
-            self.assertIn('be_gate', rep['checked'])
-
+            (base / "docs").mkdir()
+            (base / "docs" / "note.md").write_text("# Note\n", encoding="utf-8")
+            rep = deliver_gate.run_deliver_gate(base, profile="auto")
+            self.assertTrue(rep["passed"])
+            self.assertNotIn("doc_gate", rep["checked"])
+            self.assertNotIn("rel_gate", rep["checked"])
+            self.assertNotIn("contract_gate", rep["checked"])
+            self.assertIn("sec_gate", rep["checked"])
+            self.assertIn("be_gate", rep["checked"])
 
     def test_lowercase_docs_index_not_auto_opted_in_and_diff_skips_unrelated_migrations(
         self,
@@ -1510,106 +1512,107 @@ class TestDeliverGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             for cmd in (
-                ['git', 'init'],
-                ['git', 'config', 'user.email', 't@example.com'],
-                ['git', 'config', 'user.name', 'T'],
+                ["git", "init"],
+                ["git", "config", "user.email", "t@example.com"],
+                ["git", "config", "user.name", "T"],
             ):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            (repo / 'docs').mkdir()
-            (repo / 'docs' / 'index.md').write_text('# MkDocs Home\n', encoding='utf-8')
-            (repo / 'migrations').mkdir()
-            sql_fp = repo / 'migrations' / '001.sql'
-            sql_fp.write_text('CREATE TABLE t (id INT);\n', encoding='utf-8')
-            (repo / 'app.py').write_text('def ok() -> int:\n    return 1\n', encoding='utf-8')
-            for cmd in (['git', 'add', '.'], ['git', 'commit', '-m', 'init']):
+            (repo / "docs").mkdir()
+            (repo / "docs" / "index.md").write_text("# MkDocs Home\n", encoding="utf-8")
+            (repo / "migrations").mkdir()
+            sql_fp = repo / "migrations" / "001.sql"
+            sql_fp.write_text("CREATE TABLE t (id INT);\n", encoding="utf-8")
+            (repo / "app.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+            for cmd in (["git", "add", "."], ["git", "commit", "-m", "init"]):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            (repo / 'app.py').write_text('def ok() -> int:\n    return 2\n', encoding='utf-8')
-            rep_full = deliver_gate.run_deliver_gate(repo, profile='auto')
-            self.assertNotIn('doc_gate', rep_full['checked'])
-            rep_diff = deliver_gate.run_deliver_gate(repo, diff_base='HEAD', profile='auto')
-            self.assertNotIn('l3b_migration_replay', rep_diff['checked'])
-
+            (repo / "app.py").write_text("def ok() -> int:\n    return 2\n", encoding="utf-8")
+            rep_full = deliver_gate.run_deliver_gate(repo, profile="auto")
+            self.assertNotIn("doc_gate", rep_full["checked"])
+            rep_diff = deliver_gate.run_deliver_gate(repo, diff_base="HEAD", profile="auto")
+            self.assertNotIn("l3b_migration_replay", rep_diff["checked"])
 
     def test_init_one_command_wheelchair_setup_and_auto_diff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             for cmd in (
-                ['git', 'init'],
-                ['git', 'config', 'user.email', 't@example.com'],
-                ['git', 'config', 'user.name', 'T'],
+                ["git", "init"],
+                ["git", "config", "user.email", "t@example.com"],
+                ["git", "config", "user.name", "T"],
             ):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            (repo / 'legacy.py').write_text(
-                'def f():\n    try:\n        return 1\n    except Exception:\n        return 0\n',
-                encoding='utf-8',
+            (repo / "legacy.py").write_text(
+                "def f():\n    try:\n        return 1\n    except Exception:\n        return 0\n",
+                encoding="utf-8",
             )
-            for cmd in (['git', 'add', '.'], ['git', 'commit', '-m', 'init']):
+            for cmd in (["git", "add", "."], ["git", "commit", "-m", "init"]):
                 subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-            fake_home = Path(tmp) / 'fake_home'
+            fake_home = Path(tmp) / "fake_home"
             fake_home.mkdir()
-            with patch.object(Path, 'home', return_value=fake_home):
-                self.assertEqual(deliver_gate.main(['init', str(repo)]), 0)
-            self.assertTrue((repo / '.claude' / 'settings.json').is_file())
-            self.assertTrue((repo / '.dev-skills.json').is_file())
-            self.assertTrue((repo / '.dev-skills-baseline.json').is_file())
-            self.assertEqual(deliver_gate.main(['check', str(repo)]), 0)
-            (repo / 'new_bad.py').write_text(
-                'import pickle\ndef load(b):\n    return pickle.loads(b)\n',
-                encoding='utf-8',
+            with patch.object(Path, "home", return_value=fake_home):
+                self.assertEqual(deliver_gate.main(["init", str(repo)]), 0)
+            self.assertTrue((repo / ".claude" / "settings.json").is_file())
+            self.assertTrue((repo / ".dev-skills.json").is_file())
+            self.assertTrue((repo / ".dev-skills-baseline.json").is_file())
+            self.assertEqual(deliver_gate.main(["check", str(repo)]), 0)
+            (repo / "new_bad.py").write_text(
+                "import pickle\ndef load(b):\n    return pickle.loads(b)\n",
+                encoding="utf-8",
             )
-            self.assertEqual(deliver_gate.main(['check', str(repo)]), 1)
+            self.assertEqual(deliver_gate.main(["check", str(repo)]), 1)
 
-            cursor_repo = Path(tmp) / 'cursor_repo'
+            cursor_repo = Path(tmp) / "cursor_repo"
             cursor_repo.mkdir()
-            (fake_home / '.cursor').mkdir()
-            with patch.object(Path, 'home', return_value=fake_home):
-                self.assertEqual(deliver_gate.main(['init', str(cursor_repo), '--no-baseline']), 0)
-            self.assertTrue((cursor_repo / '.cursor' / 'hooks.json').is_file())
-            self.assertFalse((cursor_repo / '.claude').exists())
+            (fake_home / ".cursor").mkdir()
+            with patch.object(Path, "home", return_value=fake_home):
+                self.assertEqual(deliver_gate.main(["init", str(cursor_repo), "--no-baseline"]), 0)
+            self.assertTrue((cursor_repo / ".cursor" / "hooks.json").is_file())
+            self.assertFalse((cursor_repo / ".claude").exists())
 
     def test_check_output_writes_utf8_json_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / 'repo'
+            repo = Path(tmp) / "repo"
             repo.mkdir()
-            (repo / 'ok.py').write_text('def run() -> int:\n    return 1\n', encoding='utf-8')
-            out_fp = Path(tmp) / 'out' / 'report.json'
+            (repo / "ok.py").write_text("def run() -> int:\n    return 1\n", encoding="utf-8")
+            out_fp = Path(tmp) / "out" / "report.json"
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = deliver_gate.main([
-                    'check',
-                    str(repo),
-                    '--profile',
-                    'lite',
-                    '--format',
-                    'json',
-                    '--output',
-                    str(out_fp),
-                ])
+                rc = deliver_gate.main(
+                    [
+                        "check",
+                        str(repo),
+                        "--profile",
+                        "lite",
+                        "--format",
+                        "json",
+                        "--output",
+                        str(out_fp),
+                    ]
+                )
             self.assertEqual(rc, 0)
             raw_bytes = out_fp.read_bytes()
-            self.assertFalse(raw_bytes.startswith(b'\xff\xfe'))
-            parsed = json.loads(raw_bytes.decode('utf-8'))
-            self.assertTrue(parsed['passed'])
+            self.assertFalse(raw_bytes.startswith(b"\xff\xfe"))
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            self.assertTrue(parsed["passed"])
 
     def test_init_refresh_reseals_baseline_without_rewriting_hooks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / 'repo'
+            repo = Path(tmp) / "repo"
             repo.mkdir()
-            (repo / 'bad.py').write_text(
-                'from pickle import loads\nloads(b"x")\n', encoding='utf-8'
+            (repo / "bad.py").write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding="utf-8"
             )
-            self.assertEqual(deliver_gate.main(['init', str(repo), '--host', 'claude']), 0)
-            bl = json.loads((repo / '.dev-skills-baseline.json').read_text(encoding='utf-8'))
-            self.assertEqual(bl['count'], 1)
-            (repo / 'renamed.py').write_text(
-                (repo / 'bad.py').read_text(encoding='utf-8'), encoding='utf-8'
+            self.assertEqual(deliver_gate.main(["init", str(repo), "--host", "claude"]), 0)
+            bl = json.loads((repo / ".dev-skills-baseline.json").read_text(encoding="utf-8"))
+            self.assertEqual(bl["count"], 1)
+            (repo / "renamed.py").write_text(
+                (repo / "bad.py").read_text(encoding="utf-8"), encoding="utf-8"
             )
-            (repo / 'bad.py').unlink()
-            (repo / '.claude' / 'settings.json').unlink()
-            self.assertEqual(deliver_gate.main(['init', str(repo), '--refresh']), 0)
-            self.assertFalse((repo / '.claude' / 'settings.json').exists())
-            bl2 = json.loads((repo / '.dev-skills-baseline.json').read_text(encoding='utf-8'))
-            self.assertEqual(bl2['items'][0]['file'], 'renamed.py')
+            (repo / "bad.py").unlink()
+            (repo / ".claude" / "settings.json").unlink()
+            self.assertEqual(deliver_gate.main(["init", str(repo), "--refresh"]), 0)
+            self.assertFalse((repo / ".claude" / "settings.json").exists())
+            bl2 = json.loads((repo / ".dev-skills-baseline.json").read_text(encoding="utf-8"))
+            self.assertEqual(bl2["items"][0]["file"], "renamed.py")
 
 
 if __name__ == "__main__":

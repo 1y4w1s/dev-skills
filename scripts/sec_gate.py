@@ -2315,11 +2315,18 @@ def _scan_java(
         text,
     ):
         add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Java dynamic SQL")
+    class_m = re.search(r"\b(?:class|interface)\s+[A-Za-z_]\w*", text)
+    class_hdr = text[: class_m.start()] if class_m else ""
+    class_authz = bool(
+        re.search(r"@(?:PreAuthorize|Secured|RolesAllowed)\b", class_hdr)
+    )
     for m in re.finditer(
         r"@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\([^)]*\{[^}]*id[^}]*\}[^)]*\)",
         text,
         re.I,
     ):
+        if class_authz:
+            continue
         ln = text[: m.start()].count("\n") + 1
         brace = text.find("{", m.end())
         if brace == -1:

@@ -1572,6 +1572,19 @@ class TestSecGate(unittest.TestCase):
                 rep_dao.findings,
             )
 
+            (base / "AdminController.java").write_text(
+                "@PreAuthorize(\"hasRole('ADMIN')\")\n"
+                "public class AdminController {\n"
+                "    @GetMapping(\"/admin/{id}\")\n"
+                "    public String get(String id) { return id; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                sec_gate.check_path_report(base / "AdminController.java", lang="en").findings,
+                [],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

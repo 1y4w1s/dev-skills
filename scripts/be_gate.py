@@ -309,6 +309,7 @@ def _collect_bindings(
                 for ch in reversed(list(ast.iter_child_nodes(cur))):
                     if not isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                         stk.append(ch)
+
     nodes_it = (
         _iter_scope(tree) if isinstance(tree, list) else _iter_scope(getattr(tree, "body", [tree]))
     )
@@ -602,9 +603,7 @@ _PROD_MOCK_MOD_RE = re.compile(
     r"|^unittest\.mock(?:\.|$)",
     re.I,
 )
-_LOOPBACK_URL_RE = re.compile(
-    r"^https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b", re.I
-)
+_LOOPBACK_URL_RE = re.compile(r"^https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b", re.I)
 _IO_AUTH_EXC_NAMES = {
     "RequestException",
     "HTTPError",
@@ -1014,17 +1013,15 @@ def _scan_python_file(
                         if (
                             (cands & repo_io_helpers)
                             or (
-                                isinstance(node.func, ast.Attribute)
-                                and io_short in repo_io_helpers
+                                isinstance(node.func, ast.Attribute) and io_short in repo_io_helpers
                             )
                         ) and (
                             isinstance(node.func, ast.Name)
                             or is_dao_get
                             or (
                                 isinstance(node.func, ast.Attribute)
-                                and io_short not in {
-                                    "get", "post", "put", "delete", "patch", "request"
-                                }
+                                and io_short
+                                not in {"get", "post", "put", "delete", "patch", "request"}
                             )
                         ):
                             findings.append(
@@ -1046,7 +1043,7 @@ def _scan_python_file(
                             and len(node.args) >= 3
                             and not (
                                 isinstance(node.args[2], ast.Constant)
-                            and node.args[2].value is None
+                                and node.args[2].value is None
                             )
                         )
                         if explicit_none:
@@ -1203,7 +1200,7 @@ def _scan_python_file(
                                                     node.lineno,
                                                     messages["BE_HARDCODED_SECRET_FALLBACK"],
                                                     f"{dotted}({arg0.value!r}, "
-                                            "<non-empty literal>)",
+                                                    "<non-empty literal>)",
                                                 )
                                             )
                                     else:
@@ -1702,15 +1699,15 @@ def _scan_js_ts_file(
                 "silent .catch() handler",
             )
         )
-    for m_fe in re.finditer(r'\.forEach\s*\(\s*async\b', cleaned):
+    for m_fe in re.finditer(r"\.forEach\s*\(\s*async\b", cleaned):
         findings.append(
             Finding(
-                'BE_FOREACH_ASYNC',
-                'error',
+                "BE_FOREACH_ASYNC",
+                "error",
                 rel_str,
-                cleaned[: m_fe.start()].count('\n') + 1,
-                messages.get('BE_FOREACH_ASYNC', 'Avoid async callback in Array.forEach()'),
-                'Array.forEach(async ...) does not await callbacks; use for..of or Promise.all',
+                cleaned[: m_fe.start()].count("\n") + 1,
+                messages.get("BE_FOREACH_ASYNC", "Avoid async callback in Array.forEach()"),
+                "Array.forEach(async ...) does not await callbacks; use for..of or Promise.all",
             )
         )
     js_peak = _max_brace_nesting(cleaned)
@@ -1734,13 +1731,10 @@ def _scan_js_ts_file(
         r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
     )
     for m_lp in js_loop_re.finditer(cleaned):
-        if (
-            re.search(r"\b(?:retry|retries|backoff)\b", m_lp.group(0), re.I)
-            or re.search(
-                r"\bfor\s*\(\s*(?:let|var)\s+(?:attempt|attempts)\s*=",
-                m_lp.group(0),
-                re.I,
-            )
+        if re.search(r"\b(?:retry|retries|backoff)\b", m_lp.group(0), re.I) or re.search(
+            r"\bfor\s*\(\s*(?:let|var)\s+(?:attempt|attempts)\s*=",
+            m_lp.group(0),
+            re.I,
         ):
             continue
         b_start = m_lp.end() - 1
@@ -1973,6 +1967,120 @@ def _max_brace_nesting(cleaned: str) -> int:
     return peak
 
 
+_GO_BUILTINS = frozenset(
+    {
+        "delete",
+        "append",
+        "copy",
+        "len",
+        "cap",
+        "make",
+        "new",
+        "close",
+        "panic",
+        "recover",
+        "print",
+        "println",
+        "clear",
+        "min",
+        "max",
+    }
+)
+_STDLIB_NON_IO_PKGS = frozenset(
+    {
+        "url",
+        "fmt",
+        "strings",
+        "strconv",
+        "bytes",
+        "errors",
+        "math",
+        "sort",
+        "slices",
+        "maps",
+        "time",
+        "reflect",
+        "sync",
+        "atomic",
+        "context",
+        "unicode",
+        "utf8",
+        "path",
+        "filepath",
+        "regexp",
+        "json",
+        "template",
+        "html",
+    }
+)
+_GENERIC_SHORT_METHODS = frozenset(
+    {
+        "delete",
+        "clean",
+        "parse",
+        "open",
+        "close",
+        "get",
+        "set",
+        "add",
+        "put",
+        "static",
+        "init",
+        "reset",
+        "clear",
+        "stop",
+        "start",
+        "run",
+        "wait",
+        "check",
+        "valid",
+        "validate",
+        "format",
+        "render",
+        "build",
+        "create",
+        "update",
+        "remove",
+        "find",
+        "list",
+        "load",
+        "save",
+        "read",
+        "write",
+        "send",
+        "post",
+        "fetch",
+    }
+)
+
+
+def _match_repo_io_helper(
+    cname: str,
+    cur_module: str,
+    repo_io_helpers: set[str] | frozenset[str],
+    builtins: frozenset[str] = frozenset(),
+) -> bool:
+    if "." not in cname:
+        if cname in builtins:
+            return False
+        cands = {cname}
+        if cur_module:
+            cands.add(f"{cur_module}.{cname}")
+        return bool(cands & repo_io_helpers)
+    recv, short = cname.split(".", 1)
+    if recv in _STDLIB_NON_IO_PKGS:
+        return False
+    if cname in repo_io_helpers:
+        return True
+    if cur_module and (
+        f"{cur_module}.{cname}" in repo_io_helpers or f"{cur_module}.{short}" in repo_io_helpers
+    ):
+        return True
+    if short.lower() in _GENERIC_SHORT_METHODS:
+        return False
+    return short in repo_io_helpers
+
+
 def _scan_go_file(
     go_path: Path,
     rel_path: Path,
@@ -2037,10 +2145,7 @@ def _scan_go_file(
         if repo_io_helpers:
             for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
                 cname = cm.group(1)
-                cands = {cname, cname.rsplit(".", 1)[-1]}
-                if cur_module and "." not in cname:
-                    cands.add(f"{cur_module}.{cname}")
-                if cands & repo_io_helpers:
+                if _match_repo_io_helper(cname, cur_module, repo_io_helpers, _GO_BUILTINS):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
@@ -2180,10 +2285,7 @@ def _scan_rust_file(
             body = cleaned[b_start : b_end + 1]
             for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", body):
                 cname = cm.group(1).replace("::", ".")
-                cands = {cname, cname.rsplit(".", 1)[-1]}
-                if cur_module and "." not in cname:
-                    cands.add(f"{cur_module}.{cname}")
-                if cands & repo_io_helpers:
+                if _match_repo_io_helper(cname, cur_module, repo_io_helpers):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
@@ -2269,10 +2371,7 @@ def _scan_java_file(
             body = cleaned[b_start : b_end + 1]
             for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
                 cname = cm.group(1)
-                cands = {cname, cname.rsplit(".", 1)[-1]}
-                if cur_module and "." not in cname:
-                    cands.add(f"{cur_module}.{cname}")
-                if cands & repo_io_helpers:
+                if _match_repo_io_helper(cname, cur_module, repo_io_helpers):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
@@ -2325,28 +2424,48 @@ def _scan_backend_worker(
     ext = py_path.suffix.lower()
     if ext == ".py":
         f_list, u_list = _scan_python_file(
-            py_path, rel_path, messages, root_is_test_dir,
-            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+            py_path,
+            rel_path,
+            messages,
+            root_is_test_dir,
+            repo_io_helpers=repo_io_helpers,
+            cur_module=cur_mod,
         )
     elif ext == ".go":
         f_list, u_list = _scan_go_file(
-            py_path, rel_path, messages, root_is_test_dir,
-            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+            py_path,
+            rel_path,
+            messages,
+            root_is_test_dir,
+            repo_io_helpers=repo_io_helpers,
+            cur_module=cur_mod,
         )
     elif ext == ".rs":
         f_list, u_list = _scan_rust_file(
-            py_path, rel_path, messages, root_is_test_dir,
-            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+            py_path,
+            rel_path,
+            messages,
+            root_is_test_dir,
+            repo_io_helpers=repo_io_helpers,
+            cur_module=cur_mod,
         )
     elif ext == ".java":
         f_list, u_list = _scan_java_file(
-            py_path, rel_path, messages, root_is_test_dir,
-            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+            py_path,
+            rel_path,
+            messages,
+            root_is_test_dir,
+            repo_io_helpers=repo_io_helpers,
+            cur_module=cur_mod,
         )
     else:
         f_list, u_list = _scan_js_ts_file(
-            py_path, rel_path, messages, root_is_test_dir,
-            repo_io_helpers=repo_io_helpers, cur_module=cur_mod,
+            py_path,
+            rel_path,
+            messages,
+            root_is_test_dir,
+            repo_io_helpers=repo_io_helpers,
+            cur_module=cur_mod,
         )
     if is_gen:
         f_list = [
@@ -2438,9 +2557,7 @@ def check_path_report(
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
     use_mp = (
-        not target.is_file()
-        and len(py_files) >= 200
-        and os.environ.get("DEV_SKILLS_NO_MP") != "1"
+        not target.is_file() and len(py_files) >= 200 and os.environ.get("DEV_SKILLS_NO_MP") != "1"
     )
     mp_done = False
     if use_mp:
@@ -2456,7 +2573,8 @@ def check_path_report(
                     repo_io_helpers,
                     repo_index.rel_to_module(
                         py_path.relative_to(idx_root).as_posix()
-                        if py_path.is_relative_to(idx_root) else str(rel_path)
+                        if py_path.is_relative_to(idx_root)
+                        else str(rel_path)
                     ),
                 )
                 for py_path, rel_path in py_files
@@ -2482,7 +2600,8 @@ def check_path_report(
                     repo_io_helpers,
                     repo_index.rel_to_module(
                         py_path.relative_to(idx_root).as_posix()
-                        if py_path.is_relative_to(idx_root) else str(rel_path)
+                        if py_path.is_relative_to(idx_root)
+                        else str(rel_path)
                     ),
                 )
             )

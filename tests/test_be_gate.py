@@ -630,24 +630,22 @@ class TestBeGate(unittest.TestCase):
             rep_good = be_gate.check_path_report(good, lang="en")
             self.assertEqual(rep_good.status, "PASS", rep_good.findings)
 
-
     def test_js_foreach_async_flagged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            js = Path(tmp) / 'worker.ts'
-            js.write_text('items.forEach(async (x) => await save(x));\n', encoding='utf-8')
-            rep = be_gate.check_path_report(js, lang='en')
-            self.assertEqual(rep.status, 'FAIL')
-            self.assertEqual(rep.findings[0].rule_id, 'BE_FOREACH_ASYNC')
-
+            js = Path(tmp) / "worker.ts"
+            js.write_text("items.forEach(async (x) => await save(x));\n", encoding="utf-8")
+            rep = be_gate.check_path_report(js, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertEqual(rep.findings[0].rule_id, "BE_FOREACH_ASYNC")
 
     def test_go_and_rust_native_gates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "svc.go").write_text(
                 "package main\n"
-                "import \"net/http\"\n"
+                'import "net/http"\n'
                 "func fetchAll(urls []string) {\n"
-                "    http.Get(\"https://example.com\")\n"
+                '    http.Get("https://example.com")\n'
                 "    for _, u := range urls {\n"
                 "        go func(x string) { _ = x }(u)\n"
                 "    }\n"
@@ -655,7 +653,7 @@ class TestBeGate(unittest.TestCase):
                 encoding="utf-8",
             )
             (base / "svc_test.go").write_text(
-                "package main\nimport \"net/http\"\nfunc TestX() { http.Get(\"https://x\") }\n",
+                'package main\nimport "net/http"\nfunc TestX() { http.Get("https://x") }\n',
                 encoding="utf-8",
             )
             (base / "build.rs").write_text("fn main() { Some(1).unwrap(); }\n", encoding="utf-8")
@@ -691,18 +689,18 @@ class TestBeGate(unittest.TestCase):
 
     def test_ts_retry_loop_not_flagged_as_n_plus_one(self) -> None:
         code = (
-            'async function retryFetch(url: string, signal: AbortSignal) {\n'
-            '  for (let attempt = 0; attempt <= 2; attempt++) {\n'
-            '    const res = await fetch(url, { signal });\n'
-            '    if (res.ok) return res;\n'
-            '  }\n'
-            '}\n'
+            "async function retryFetch(url: string, signal: AbortSignal) {\n"
+            "  for (let attempt = 0; attempt <= 2; attempt++) {\n"
+            "    const res = await fetch(url, { signal });\n"
+            "    if (res.ok) return res;\n"
+            "  }\n"
+            "}\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
-            fp = Path(tmp) / 'client.ts'
-            fp.write_text(code, encoding='utf-8')
-            rep = be_gate.check_path_report(fp, lang='en')
-            n1 = [f for f in rep.findings if f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO']
+            fp = Path(tmp) / "client.ts"
+            fp.write_text(code, encoding="utf-8")
+            rep = be_gate.check_path_report(fp, lang="en")
+            n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
             self.assertEqual(n1, [])
 
     def test_readability_complexity_warning_non_blocking(self) -> None:
@@ -797,9 +795,7 @@ class TestBeGate(unittest.TestCase):
                 "    except OSError:\n        return None\n",
                 encoding="utf-8",
             )
-            (src / "bad_auth.py").write_text(
-                'ALL_SCOPES = ["read", "admin"]\n', encoding="utf-8"
-            )
+            (src / "bad_auth.py").write_text('ALL_SCOPES = ["read", "admin"]\n', encoding="utf-8")
             (src / "bad_tls.ts").write_text(
                 "import { seed } from '../mocks/db';\n"
                 'const API = process.env.API_URL || "http://localhost:3000";\n'
@@ -865,25 +861,24 @@ class TestBeGate(unittest.TestCase):
             rep_ok = be_gate.check_path_report(ok_dir, lang="en")
             self.assertEqual(rep_ok.findings, [])
 
-
     def test_cross_file_n_plus_one_helper_detected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            (base / 'db_helpers.py').write_text(
+            (base / "db_helpers.py").write_text(
                 "def fetch_user(cur, uid: str):\n    return cur.execute('SELECT 1', (uid,))\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            (base / 'service.py').write_text(
+            (base / "service.py").write_text(
                 "from db_helpers import fetch_user\n"
                 "def load_all(cur, ids):\n"
                 "    out = []\n"
                 "    for uid in ids:\n"
                 "        out.append(fetch_user(cur, uid))\n"
                 "    return out\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            rep = be_gate.check_path_report(base, lang='en')
-            self.assertTrue(any(f.rule_id == 'BE_N_PLUS_ONE_LOOP_IO' for f in rep.findings))
+            rep = be_gate.check_path_report(base, lang="en")
+            self.assertTrue(any(f.rule_id == "BE_N_PLUS_ONE_LOOP_IO" for f in rep.findings))
 
     def test_retry_loop_exempt_from_n_plus_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -978,9 +973,7 @@ class TestBeGate(unittest.TestCase):
                 encoding="utf-8",
             )
             (base / "client.py").write_text(
-                "import requests\n"
-                "def fetch():\n"
-                "    return requests.get('https://example.test')\n",
+                "import requests\ndef fetch():\n    return requests.get('https://example.test')\n",
                 encoding="utf-8",
             )
             rep = be_gate.check_path_report(base, lang="en")
@@ -991,8 +984,18 @@ class TestBeGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "store.go").write_text(
+                "package main\nfunc fetchRow(id string) { db.Query(id) }\n",
+                encoding="utf-8",
+            )
+            (base / "ui.js").write_text(
+                "export async function delete(id) { return await fetch(id); }\n",
+                encoding="utf-8",
+            )
+            (base / "clean.go").write_text(
                 "package main\n"
-                "func fetchRow(id string) { db.Query(id) }\n",
+                "func cleanMap(m map[string]int, ids []string) {\n"
+                "    for _, id := range ids { delete(m, id); url.Parse(id) }\n"
+                "}\n",
                 encoding="utf-8",
             )
             (base / "handler.go").write_text(
@@ -1004,7 +1007,7 @@ class TestBeGate(unittest.TestCase):
             )
             (base / "repo.rs").write_text(
                 "pub async fn load_item(pool: &Pool) {\n"
-                "    sqlx::query(\"SELECT 1\").fetch_one(pool).await;\n"
+                '    sqlx::query("SELECT 1").fetch_one(pool).await;\n'
                 "}\n",
                 encoding="utf-8",
             )
@@ -1023,7 +1026,7 @@ class TestBeGate(unittest.TestCase):
             base = Path(tmp)
             (base / "UserRepo.java").write_text(
                 "public class UserRepo {\n"
-                "    public void findUser(long id) { jdbcTemplate.queryForObject(\"S\", id); }\n"
+                '    public void findUser(long id) { jdbcTemplate.queryForObject("S", id); }\n'
                 "}\n",
                 encoding="utf-8",
             )
@@ -1041,6 +1044,7 @@ class TestBeGate(unittest.TestCase):
             self.assertEqual(
                 rules, ["BE_BARE_OR_SILENT_EXCEPT", "BE_N_PLUS_ONE_LOOP_IO"], rep.findings
             )
+
 
 if __name__ == "__main__":
     unittest.main()

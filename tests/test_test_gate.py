@@ -162,7 +162,6 @@ class TestTestGate(unittest.TestCase):
             rep = test_gate.check_path_report(p, lang="en")
             self.assertEqual(rep.status, "PASS", rep.findings)
 
-
     def test_playwright_destructured_param_not_flagged(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "admin.spec.ts"
@@ -171,7 +170,7 @@ class TestTestGate(unittest.TestCase):
                 'test("shows heading", async ({ page }) => {\n'
                 '  await page.goto("/admin");\n'
                 '  await expect(page.getByRole("heading")).toBeVisible();\n'
-                '});\n',
+                "});\n",
                 encoding="utf-8",
             )
             rep = test_gate.check_path_report(p, lang="en")
@@ -197,8 +196,7 @@ class TestTestGate(unittest.TestCase):
             )
             rs_ok = base / "ok_test.rs"
             rs_ok.write_text(
-                '#[test]\n#[ignore = "requires network"]\n'
-                "fn it_works() { assert_eq!(1, 1); }\n",
+                '#[test]\n#[ignore = "requires network"]\nfn it_works() { assert_eq!(1, 1); }\n',
                 encoding="utf-8",
             )
             self.assertEqual(
@@ -234,7 +232,7 @@ class TestTestGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(test_gate.check_path_report(node_assert, lang="en").status, "PASS")
-            vitest_cases = base / 'vitest_cases.test.ts'
+            vitest_cases = base / "vitest_cases.test.ts"
             vitest_cases.write_text(
                 "it('returns {brace}', () => expect(res).toBe(1));\n"
                 "it('generic', () => { expectTypeOf<string>('a').toBeString(); });\n"
@@ -243,9 +241,9 @@ class TestTestGate(unittest.TestCase):
                 "});\n"
                 "it('type_expect', () => { type verify = Expect<Equal<A, B>>; });\n"
                 "it('helper', runSharedCase);\n",
-                encoding='utf-8',
+                encoding="utf-8",
             )
-            self.assertEqual(test_gate.check_path_report(vitest_cases, lang='en').status, 'PASS')
+            self.assertEqual(test_gate.check_path_report(vitest_cases, lang="en").status, "PASS")
 
             vemrel_fp_cases = base / "test_vemrel_fp.py"
             vemrel_fp_cases.write_text(
@@ -288,6 +286,38 @@ class TestTestGate(unittest.TestCase):
             self.assertTrue(ctx["has_examples_dir"])
             self.assertTrue(gate_common.is_non_prod_path(Path("examples/demo.py")))
             self.assertFalse(gate_common.is_non_prod_path(Path("src/app.py")))
+
+            java_bad = base / "OrderServiceTest.java"
+            java_bad.write_text(
+                "public class OrderServiceTest {\n"
+                "    @Test\n"
+                "    public void noAssert() { doWork(); }\n"
+                "    @Disabled\n"
+                "    @Test\n"
+                "    public void skipped() { assertEquals(1, 1); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep_jb = test_gate.check_path_report(java_bad, lang="en")
+            self.assertEqual(
+                sorted(f.rule_id for f in rep_jb.findings),
+                ["TEST_NO_ASSERTION", "TEST_UNREASONED_SKIP"],
+                rep_jb.findings,
+            )
+
+            java_ok = base / "OrderGoodTest.java"
+            java_ok.write_text(
+                "@DisabledInNativeImage\n"
+                "public class OrderGoodTest {\n"
+                '    @Disabled("waiting for upstream fix")\n'
+                "    @Test\n"
+                "    public void ok() { assertThat(1).isEqualTo(1); }\n"
+                "    @Test\n"
+                "    public void mvc() { mockMvc.perform(get(1)).andExpect(status().isOk()); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(java_ok, lang="en").status, "PASS")
 
 
 if __name__ == "__main__":
