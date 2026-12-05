@@ -94,16 +94,56 @@ def _call_name(node: ast.AST) -> str:
     return ""
 
 
+def _is_nonempty_reason_expr(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Constant):
+        return isinstance(expr.value, str) and bool(expr.value.strip())
+    if isinstance(expr, ast.JoinedStr):
+        return bool(expr.values)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        return _is_nonempty_reason_expr(expr.left) or _is_nonempty_reason_expr(expr.right)
+    return False
+
+
 def _has_reason_arg(call: ast.Call, mark_name: str) -> bool:
     for kw in call.keywords:
-        if kw.arg == "reason" and isinstance(kw.value, ast.Constant):
-            if isinstance(kw.value.value, str) and kw.value.value.strip():
-                return True
+        if kw.arg == "reason" and _is_nonempty_reason_expr(kw.value):
+            return True
     if mark_name != "skipif" and call.args:
-        a0 = call.args[0]
-        if isinstance(a0, ast.Constant) and isinstance(a0.value, str) and a0.value.strip():
+        if _is_nonempty_reason_expr(call.args[0]):
             return True
     return False
+
+
+def _collect_assert_helpers(tree: ast.Module) -> set[str]:
+    direct: set[str] = set()
+    calls_map: dict[str, set[str]] = {}
+    for top in tree.body:
+        if (
+            isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not top.name.startswith("test_")
+        ):
+            callees: set[str] = set()
+            has_a = False
+            for sub in ast.walk(top):
+                if isinstance(sub, ast.Assert):
+                    has_a = True
+                elif isinstance(sub, ast.Call):
+                    cn = _call_name(sub.func)
+                    if _is_assertion_call(cn):
+                        has_a = True
+                    callees.add(cn)
+            if has_a:
+                direct.add(top.name)
+            calls_map[top.name] = callees
+    for _ in range(2):
+        added = False
+        for fn, callees in calls_map.items():
+            if fn not in direct and (callees & direct):
+                direct.add(fn)
+                added = True
+        if not added:
+            break
+    return direct
 
 
 def _is_assertion_call(name: str) -> bool:
@@ -160,6 +200,19 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             for al in top.names:
                 aliases[al.asname or al.name] = f"{top.module}.{al.name}"
     has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
+    assert_helpers = _collect_assert_helpers(tree)
+    safe_except_ids: set[int] = set()
+    for t_node in ast.walk(tree):
+        if isinstance(t_node, ast.Try) and t_node.orelse:
+            has_fail_or_assert = any(
+                isinstance(s, (ast.Raise, ast.Assert))
+                or (isinstance(s, ast.Call) and _call_name(s.func) in {"pytest.fail", "self.fail"})
+                for st in t_node.orelse
+                for s in ast.walk(st)
+            )
+            if has_fail_or_assert:
+                for h in t_node.handlers:
+                    safe_except_ids.add(id(h))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             mock_targets: set[str] = set()
@@ -226,7 +279,12 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                             and len(sub.test.ops) == 1
                             and isinstance(sub.test.ops[0], (ast.Eq, ast.Is))
                         ):
-                            if ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0]):
+                            if (
+                                ast.dump(sub.test.left) == ast.dump(sub.test.comparators[0])
+                                and not any(
+                                    isinstance(n, ast.Call) for n in ast.walk(sub.test.left)
+                                )
+                            ):
                                 findings.append(
                                     Finding(
                                         "TEST_TRIVIAL_ASSERT",
@@ -237,7 +295,7 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                                         "tautological self-comparison",
                                     )
                                 )
-                    elif isinstance(sub, ast.ExceptHandler):
+                    elif isinstance(sub, ast.ExceptHandler) and id(sub) not in safe_except_ids:
                         for h_node in ast.walk(sub):
                             if isinstance(h_node, ast.Assert) or (
                                 isinstance(h_node, ast.Call)
@@ -261,7 +319,11 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                             aliases.get(head_part, head_part)
                             + ("." + rest_parts[0] if rest_parts else ""),
                         )
-                        if _is_assertion_call(cname):
+                        if (
+                            _is_assertion_call(cname)
+                            or raw_cname in assert_helpers
+                            or cname in assert_helpers
+                        ):
                             has_assert = True
                         if (
                             cname in {"self.assertTrue", "self.assertFalse"}

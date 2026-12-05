@@ -1542,6 +1542,12 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--sarif-out", type=Path, default=None)
         p.add_argument("--summary-out", type=Path, default=None)
+        p.add_argument(
+            "--output",
+            type=Path,
+            default=None,
+            help="Write formatted output (--format) to file as UTF-8.",
+        )
         p.add_argument("--diff-base", type=str, default=None)
         p.add_argument("--diff-tracked-only", action="store_true")
         p.add_argument("--allow-unknown", action="store_true")
@@ -2995,23 +3001,22 @@ def main(argv: list[str] | None = None) -> int:
         with args.summary_out.open("a", encoding="utf-8") as sf:
             sf.write(_to_markdown_summary(rep))
     if args.format == "json":
-        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        rendered = json.dumps(rep, ensure_ascii=False, indent=2) + "\n"
     elif args.format == "markdown":
-        print(_to_markdown_summary(rep), end="")
+        rendered = _to_markdown_summary(rep)
     elif args.format == "sarif":
-        print(json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2))
+        rendered = json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2) + "\n"
     elif rep["passed"]:
         skipped_eng = rep.get("skipped_engines") or []
         if skipped_eng:
-            print(
+            rendered = (
                 f"[PARTIAL_PASS] deliver_gate clean ({', '.join(rep['checked'])}); "
-                f"l3b_runner: PARTIAL_PASS (skipped: {', '.join(skipped_eng)})"
+                f"l3b_runner: PARTIAL_PASS (skipped: {', '.join(skipped_eng)})\n"
             )
         else:
-            print(f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})")
+            rendered = f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})\n"
     else:
-        for item in rep["failures"]:
-            print(f"[FAIL] {item}")
+        lines: list[str] = [f"[FAIL] {item}" for item in rep["failures"]]
         by_rule: dict[str, list[dict[str, Any]]] = {}
         for f in rep.get("findings", []):
             by_rule.setdefault(str(f.get("rule_id", "UNKNOWN")), []).append(f)
@@ -3027,11 +3032,16 @@ def main(argv: list[str] | None = None) -> int:
             items = by_rule[rid]
             locs = ", ".join(f"{x.get('file')}:{x.get('line')}" for x in items[:3])
             extra = f" (+{len(items) - 3} more)" if len(items) > 3 else ""
-            print(f"  - {rid} ({len(items)}): {locs}{extra}")
+            lines.append(f"  - {rid} ({len(items)}): {locs}{extra}")
         owners_sum = rep.get("owners_summary")
         if isinstance(owners_sum, dict) and owners_sum:
             top_o = ", ".join(f"{k}: {v}" for k, v in list(owners_sum.items())[:5])
-            print(f"  [Owners] {top_o}")
+            lines.append(f"  [Owners] {top_o}")
+        rendered = "\n".join(lines) + "\n"
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding="utf-8")
+    print(rendered, end="")
     return 0 if rep["passed"] else 1
 
 

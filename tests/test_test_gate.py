@@ -243,6 +243,30 @@ class TestTestGate(unittest.TestCase):
             )
             self.assertEqual(test_gate.check_path_report(vitest_cases, lang='en').status, 'PASS')
 
+            vemrel_fp_cases = base / "test_vemrel_fp.py"
+            vemrel_fp_cases.write_text(
+                "import pytest\n"
+                "def _run(x):\n"
+                "    assert x > 0\n"
+                "def test_helper_assert():\n"
+                "    _run(1)\n"
+                "def test_try_else_fail():\n"
+                "    try:\n"
+                "        raise RuntimeError('boom')\n"
+                "    except RuntimeError as exc:\n"
+                "        assert 'boom' in str(exc)\n"
+                "    else:\n"
+                "        raise AssertionError('expected error')\n"
+                "def test_value_obj_eq():\n"
+                "    assert dict(a=1) == dict(a=1)\n"
+                "def test_fstring_skip(flag):\n"
+                "    if not flag:\n"
+                "        pytest.skip(f'missing {flag}')\n"
+                "    assert flag\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(test_gate.check_path_report(vemrel_fp_cases, lang="en").status, "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

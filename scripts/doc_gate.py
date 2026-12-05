@@ -466,7 +466,14 @@ def check_repo(
     locale = load_locale(lang, locales_dir=locales_dir)
     messages: dict[str, str] = locale["messages"]
     findings: list[Finding] = []
-    exclude_prefixes = [normalize_rel_path(p).rstrip("/") for p in exclude_paths if p and p.strip()]
+    repo_cfg = gate_common.load_repo_config(repo_root)
+    merged_excludes = list(exclude_paths)
+    cfg_excludes = repo_cfg.get("exclude")
+    if isinstance(cfg_excludes, list):
+        merged_excludes.extend(str(x) for x in cfg_excludes if isinstance(x, str))
+    exclude_prefixes = [
+        normalize_rel_path(p).rstrip("/") for p in merged_excludes if p and p.strip()
+    ]
     norm_ignore_links = [
         normalize_rel_path(p).rstrip("/") for p in ignore_link_prefixes if p and p.strip()
     ]
@@ -629,8 +636,9 @@ def check_repo(
             and md_resolved not in indexed_targets
             and "failures" not in rel_to_repo.parts[:-1]
         ):
+            orphan_msg = messages["ORPHAN_DOC"].replace("docs/INDEX.md", index_rel)
             findings.append(
-                Finding("ORPHAN_DOC", "error", rel_str, 1, messages["ORPHAN_DOC"], rel_str)
+                Finding("ORPHAN_DOC", "error", rel_str, 1, orphan_msg, rel_str)
             )
 
         content, dec_err = _read_text_safely(md_path)

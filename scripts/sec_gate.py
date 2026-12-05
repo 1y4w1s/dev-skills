@@ -79,6 +79,14 @@ SIG_NAME_RE = re.compile(
     r"(?:^|_)(?:SIG|SIGNATURE|HMAC|MAC|WEBHOOK_SIG)(?:$|_)",
     re.IGNORECASE,
 )
+_NON_CRYPTO_SIG_RE = re.compile(
+    r"(?:^|_)(?:last|prev|previous|old|prior|seen|cached|action|type|func|fn|method|call|tool|event|error|state|step)_(?:[a-z0-9_]+_)?sig$",
+    re.IGNORECASE,
+)
+_CRYPTO_SIG_RE = re.compile(
+    r"(?:hmac|webhook|digest|secret|token|signature)",
+    re.IGNORECASE,
+)
 PATH_NAME_RE = re.compile(
     r"(?:path|dir|root|(?<![a-z])base(?!line|_?line)|target|dest|file|member)", re.IGNORECASE
 )
@@ -308,7 +316,11 @@ def _has_any_ip_prop_token(text: str) -> bool:
     return any(tok in text for tok in _IP_PROP_TOKENS)
 
 
-def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> bool:
+def _is_verified_url_sanitizer(
+    fn_node: ast.AST,
+    aliases: dict[str, str],
+    module_funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] | None = None,
+) -> bool:
     if not isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return False
     params = {
@@ -316,6 +328,33 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
     }
     if not params:
         return False
+    ip_helpers: dict[str, bool] = {}
+    if module_funcs:
+        for h_name, h_node in module_funcs.items():
+            if h_name == fn_node.name:
+                continue
+            h_unsafe = False
+            h_has_prop = False
+            h_has_ip_call = False
+            for h_sub in ast.walk(h_node):
+                if isinstance(h_sub, ast.Try) and any(
+                    isinstance(h_st, (ast.Pass, ast.Continue, ast.Return))
+                    for h in h_sub.handlers
+                    for h_st in h.body
+                ):
+                    h_unsafe = True
+                    break
+                if isinstance(h_sub, ast.Attribute) and h_sub.attr in _IP_PROP_TOKENS:
+                    h_has_prop = True
+                if isinstance(h_sub, ast.Call):
+                    hc = _resolve_dotted_name(h_sub.func, aliases)
+                    if hc.startswith(("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")):
+                        h_unsafe = True
+                        break
+                    if hc.startswith("ipaddress.") or hc in {"ip_address", "ip_network"}:
+                        h_has_ip_call = True
+            if not h_unsafe and (h_has_prop or h_has_ip_call):
+                ip_helpers[h_name] = h_has_ip_call
     has_ip_prop = False
     has_reject = False
     for sub in ast.walk(fn_node):
@@ -335,14 +374,13 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
             for it in sub.items
         ):
             return False
-        if not has_ip_prop and isinstance(sub, ast.Attribute) and sub.attr in {
-            "is_private",
-            "is_loopback",
-            "is_link_local",
-            "is_global",
-            "is_reserved",
-            "is_multicast",
-        }:
+        if not has_ip_prop and (
+            (isinstance(sub, ast.Attribute) and sub.attr in _IP_PROP_TOKENS)
+            or (
+                isinstance(sub, ast.Call)
+                and _resolve_dotted_name(sub.func, aliases).rsplit(".", 1)[-1] in ip_helpers
+            )
+        ):
             has_ip_prop = True
         if not has_reject and (
             isinstance(sub, ast.Raise)
@@ -357,29 +395,46 @@ def _is_verified_url_sanitizer(fn_node: ast.AST, aliases: dict[str, str]) -> boo
         return False
     derived: set[str] = set()
     for b_stmt in fn_node.body:
-        if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
-            continue
-        for sub in _iter_unconditional_nodes(b_stmt):
-            if isinstance(sub, ast.Call):
-                cname = _resolve_dotted_name(sub.func, aliases)
-                if cname.startswith(("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")):
-                    return False
-                if cname.startswith("ipaddress.") or cname in {"ip_address", "ip_network"}:
-                    if any(
-                        isinstance(n_id, ast.Name) and n_id.id in (params | derived)
-                        for n_id in _iter_unconditional_nodes(sub)
-                    ):
-                        return True
-        if (
-            isinstance(b_stmt, ast.Assign)
-            and len(b_stmt.targets) == 1
-            and isinstance(b_stmt.targets[0], ast.Name)
+        if isinstance(b_stmt, ast.If):
+            eval_roots: list[ast.AST] = [b_stmt.test]
+        elif isinstance(b_stmt, ast.For) and any(
+            isinstance(sub, (ast.Raise, ast.Return)) for sub in ast.walk(b_stmt)
         ):
-            if any(
-                isinstance(n_id, ast.Name) and n_id.id in (params | derived)
-                for n_id in _iter_unconditional_nodes(b_stmt.value)
+            eval_roots = [b_stmt.iter, *b_stmt.body]
+        elif isinstance(b_stmt, _UNCONDITIONAL_STMTS):
+            eval_roots = [b_stmt]
+        else:
+            continue
+        for root_nd in eval_roots:
+            for sub in _iter_unconditional_nodes(root_nd):
+                if isinstance(sub, ast.Call):
+                    cname = _resolve_dotted_name(sub.func, aliases)
+                    if cname.startswith(
+                        ("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")
+                    ):
+                        return False
+                    short_c = cname.rsplit(".", 1)[-1]
+                    is_ip_call = (
+                        cname.startswith("ipaddress.")
+                        or cname in {"ip_address", "ip_network"}
+                        or ip_helpers.get(short_c, False)
+                    )
+                    if is_ip_call:
+                        if any(
+                            isinstance(n_id, ast.Name) and n_id.id in (params | derived)
+                            for n_id in _iter_unconditional_nodes(sub)
+                        ):
+                            return True
+            if (
+                isinstance(root_nd, ast.Assign)
+                and len(root_nd.targets) == 1
+                and isinstance(root_nd.targets[0], ast.Name)
             ):
-                derived.add(b_stmt.targets[0].id)
+                if any(
+                    isinstance(n_id, ast.Name) and n_id.id in (params | derived)
+                    for n_id in _iter_unconditional_nodes(root_nd.value)
+                ):
+                    derived.add(root_nd.targets[0].id)
     return False
 
 
@@ -411,6 +466,15 @@ def _build_python_repo_index(
             parsed_cache[p] = (text, tree, aliases)
         has_ip_token = _has_any_ip_prop_token(text)
         has_session_token = "Session" in text or "Client" in text
+        mod_funcs = (
+            {
+                st.name: st
+                for st in tree.body
+                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+            if has_ip_token
+            else None
+        )
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defined_counts[stmt.name] = defined_counts.get(stmt.name, 0) + 1
@@ -422,7 +486,11 @@ def _build_python_repo_index(
                 )
                 if is_fac and mod_dotted:
                     raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
-                if has_ip_token and _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
+                if (
+                    has_ip_token
+                    and _is_verified_url_sanitizer(stmt, aliases, mod_funcs)
+                    and mod_dotted
+                ):
                     raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
     ambiguous = {name for name, cnt in defined_counts.items() if cnt > 1}
     factories = {fqn for fqns in raw_factories.values() for fqn in fqns}
@@ -447,6 +515,15 @@ def _index_py_worker(
     aliases = _collect_import_aliases(tree)
     has_ip_token = _has_any_ip_prop_token(text)
     has_session_token = "Session" in text or "Client" in text
+    mod_funcs = (
+        {
+            st.name: st
+            for st in tree.body
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        if has_ip_token
+        else None
+    )
     raw_factories: dict[str, set[str]] = {}
     raw_sanitizers: dict[str, set[str]] = {}
     defined_names: list[str] = []
@@ -461,7 +538,11 @@ def _index_py_worker(
             )
             if is_fac and mod_dotted:
                 raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
-            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases) and mod_dotted:
+            if (
+                has_ip_token
+                and _is_verified_url_sanitizer(stmt, aliases, mod_funcs)
+                and mod_dotted
+            ):
                 raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
     return raw_factories, raw_sanitizers, defined_names
 
@@ -790,7 +871,7 @@ def _scan_python(
         )
 
     is_setup_py = Path(rel).name == "setup.py"
-    http_calls: list[tuple[int, str, dict[str, ast.AST], ast.AST | None, bool, bool]] = []
+    http_calls: list[tuple[int, str, dict[str, ast.AST], ast.AST | None, bool, bool, bool]] = []
     tainted_vars: set[str] = set()
     module_mcp_vars: set[str] = set()
     middleware_prefixes = (
@@ -802,6 +883,7 @@ def _scan_python(
     bool_vars: dict[str, bool] = {}
     dict_vars: dict[str, ast.Dict] = {}
     http_session_vars: set[str] = set()
+    no_redirect_session_vars: set[str] = set()
     partial_http_vars: set[str] = set()
     session_factory_funcs: set[str] = set(repo_session_factories)
     url_sanitizers: set[str] = set(repo_url_sanitizers)
@@ -823,9 +905,17 @@ def _scan_python(
         return False
 
     has_ip_token = _has_any_ip_prop_token(text)
-    has_ip_token = _has_any_ip_prop_token(text)
     has_random_token = "random" in text
     has_session_token = "Session" in text or "Client" in text or bool(session_factory_funcs)
+    mod_funcs = (
+        {
+            st.name: st
+            for st in tree.body
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        if has_ip_token
+        else None
+    )
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if has_session_token:
@@ -834,18 +924,29 @@ def _scan_python(
                         if _is_http_session_call(sub.value):
                             session_factory_funcs.add(stmt.name)
                             break
-            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases):
+            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases, mod_funcs):
                 url_sanitizers.add(stmt.name)
+
+    def _ctor_disables_redirects(call_node: ast.Call) -> bool:
+        ckw = _kwarg_map(call_node)
+        return _is_const_bool(
+            ckw.get("follow_redirects", ast.Constant(True)), False
+        ) or _is_const_bool(ckw.get("allow_redirects", ast.Constant(True)), False)
 
     for sub in ast.walk(tree):
         if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
             cname = _resolve_dotted_name(sub.value.func, aliases)
             if _is_http_session_call(sub.value):
+                no_redir = _ctor_disables_redirects(sub.value)
                 for tgt in sub.targets:
                     if isinstance(tgt, ast.Name):
                         http_session_vars.add(tgt.id)
+                        if no_redir:
+                            no_redirect_session_vars.add(tgt.id)
                     elif isinstance(tgt, ast.Attribute):
                         http_session_vars.add(tgt.attr)
+                        if no_redir:
+                            no_redirect_session_vars.add(tgt.attr)
             elif (
                 cname in {"import_module", "importlib.import_module"}
                 and sub.value.args
@@ -868,10 +969,15 @@ def _scan_python(
                             partial_http_vars.add(tgt.id)
         elif isinstance(sub, ast.AnnAssign) and isinstance(sub.value, ast.Call):
             if _is_http_session_call(sub.value):
+                no_redir = _ctor_disables_redirects(sub.value)
                 if isinstance(sub.target, ast.Name):
                     http_session_vars.add(sub.target.id)
+                    if no_redir:
+                        no_redirect_session_vars.add(sub.target.id)
                 elif isinstance(sub.target, ast.Attribute):
                     http_session_vars.add(sub.target.attr)
+                    if no_redir:
+                        no_redirect_session_vars.add(sub.target.attr)
         elif isinstance(sub, (ast.With, ast.AsyncWith)):
             for item in sub.items:
                 if isinstance(item.context_expr, ast.Call):
@@ -879,6 +985,8 @@ def _scan_python(
                         item.optional_vars, ast.Name
                     ):
                         http_session_vars.add(item.optional_vars.id)
+                        if _ctor_disables_redirects(item.context_expr):
+                            no_redirect_session_vars.add(item.optional_vars.id)
 
     def _walk_non_scope(node_root: ast.AST):
         stack = [node_root]
@@ -1188,8 +1296,18 @@ def _scan_python(
                     left_n = _dotted_name(node.left)
                     right_n = _dotted_name(node.comparators[0])
                     if (
-                        SIG_NAME_RE.search(left_n) or SIG_NAME_RE.search(right_n)
-                    ) and not isinstance(node.comparators[0], ast.Constant):
+                        (SIG_NAME_RE.search(left_n) or SIG_NAME_RE.search(right_n))
+                        and not isinstance(node.comparators[0], ast.Constant)
+                        and not (
+                            (
+                                _NON_CRYPTO_SIG_RE.search(left_n)
+                                or _NON_CRYPTO_SIG_RE.search(right_n)
+                            )
+                            and not (
+                                _CRYPTO_SIG_RE.search(left_n) or _CRYPTO_SIG_RE.search(right_n)
+                            )
+                        )
+                    ):
                         add(
                             "SEC_APP_CRYPTO_JWT_CORS",
                             node.lineno,
@@ -1368,6 +1486,24 @@ def _scan_python(
                         node.lineno,
                         f"Unsafe stdlib XML parser '{fname}()'",
                     )
+                elif fname in {"lxml.etree.XMLParser", "lxml.html.XMLParser"}:
+                    if not _is_const_bool(
+                        kwargs.get("resolve_entities", ast.Constant(True)), False
+                    ):
+                        add(
+                            "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                            node.lineno,
+                            f"lxml '{fname}()' missing resolve_entities=False",
+                        )
+                    elif not (
+                        _is_const_bool(kwargs.get("remove_comments", ast.Constant(False)), True)
+                        and _is_const_bool(kwargs.get("remove_pis", ast.Constant(False)), True)
+                    ):
+                        add(
+                            "SEC_APP_UNSAFE_DESER_OR_EVAL",
+                            node.lineno,
+                            f"lxml '{fname}()' missing remove_comments=True, remove_pis=True",
+                        )
                 elif (
                     fname in {"__import__", "builtins.__import__"}
                     and node.args
@@ -1530,6 +1666,18 @@ def _scan_python(
                     ):
                         is_http_client = True
                 if is_http_client:
+                    ctor_no_redirect = False
+                    if isinstance(node.func, ast.Attribute):
+                        recv_h = node.func.value
+                        if isinstance(recv_h, ast.Name) and recv_h.id in no_redirect_session_vars:
+                            ctor_no_redirect = True
+                        elif (
+                            isinstance(recv_h, ast.Attribute)
+                            and recv_h.attr in no_redirect_session_vars
+                        ):
+                            ctor_no_redirect = True
+                        elif isinstance(recv_h, ast.Call) and _is_http_session_call(recv_h):
+                            ctor_no_redirect = _ctor_disables_redirects(recv_h)
                     if fname.endswith(
                         (
                             ".get",
@@ -1558,6 +1706,7 @@ def _scan_python(
                                 url_arg,
                                 (node.lineno, node.col_offset) in ip_checked_calls,
                                 (node.lineno, node.col_offset) in urlparse_calls,
+                                ctor_no_redirect,
                             )
                         )
                         if _is_const_bool(
@@ -1684,13 +1833,23 @@ def _scan_python(
 
     _scan_scope(tree.body, bool_vars, tainted_vars, set(), False)
 
-    for lineno, fname, kwargs, url_arg, call_has_ip, call_has_urlparse in http_calls:
-        has_no_redirect = _is_const_bool(
-            kwargs.get("allow_redirects", ast.Constant(True)), False
-        ) or _is_const_bool(kwargs.get("follow_redirects", ast.Constant(True)), False)
+    for (
+        lineno,
+        fname,
+        kwargs,
+        url_arg,
+        call_has_ip,
+        call_has_urlparse,
+        ctor_no_redirect,
+    ) in http_calls:
         has_true_redirect = _is_const_bool(
             kwargs.get("allow_redirects", ast.Constant(False)), True
         ) or _is_const_bool(kwargs.get("follow_redirects", ast.Constant(False)), True)
+        has_no_redirect = (
+            (ctor_no_redirect and not has_true_redirect)
+            or _is_const_bool(kwargs.get("allow_redirects", ast.Constant(True)), False)
+            or _is_const_bool(kwargs.get("follow_redirects", ast.Constant(True)), False)
+        )
         if call_has_ip and has_no_redirect:
             continue
         if url_arg is not None and not _is_const_str(url_arg) and not has_true_redirect:
@@ -2790,15 +2949,23 @@ def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     if ext not in SUPPORTED_EXTS:
         return False
     rel_p = rel.as_posix()
+    full_p = path.as_posix()
     if ext in YAML_EXTS:
         return (
             single_file
             or ".github/workflows/" in rel_p
+            or "/.github/workflows/" in full_p
             or ".github/actions/" in rel_p
+            or "/.github/actions/" in full_p
             or name_l in {"action.yml", "action.yaml", "docker-compose.yml", "docker-compose.yaml"}
         )
     if ext == ".json":
-        is_agent_json = (".claude/" in rel_p or ".cursor/" in rel_p) and name_l.endswith(".json")
+        is_agent_json = (
+            ".claude/" in rel_p
+            or ".cursor/" in rel_p
+            or "/.claude/" in full_p
+            or "/.cursor/" in full_p
+        ) and name_l.endswith(".json")
         return (
             single_file
             or name_l in {"package.json", "package-lock.json"} | MCP_FILENAMES

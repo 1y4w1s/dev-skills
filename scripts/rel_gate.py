@@ -288,45 +288,158 @@ def _scan_k8s(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     return findings
 
 
+def _extract_gha_working_dirs(raw: str) -> list[tuple[int, str, str | None]]:
+    lines = raw.splitlines()
+    step_wds: dict[int, str | None] = {}
+
+    def _clean_wd(val: str) -> str | None:
+        v = val.strip()
+        if "#" in v:
+            v = v.split("#", 1)[0].strip()
+        v = v.strip("'\"")
+        if not v or "${{" in v:
+            return None
+        v = v.replace("\\", "/")
+        while v.startswith("./"):
+            v = v[2:]
+        return v.strip("/") or None
+
+    i = 0
+    while i < len(lines):
+        m_step = re.match(r"^(\s*)-\s+(?:\S|$)", lines[i])
+        if m_step:
+            s_ind = len(m_step.group(1))
+            found_wd: str | None = None
+            j = i
+            while j < len(lines):
+                raw_j = lines[j]
+                if j > i:
+                    stripped_j = raw_j.strip()
+                    if stripped_j and not stripped_j.startswith("#"):
+                        ind_j = len(raw_j) - len(raw_j.lstrip())
+                        if ind_j < s_ind or (
+                            ind_j == s_ind and re.match(r"^\s*-\s+", raw_j)
+                        ):
+                            break
+                m_wd = re.match(r"^\s*(?:-\s+)?working-directory\s*:\s*(.+)$", raw_j)
+                if m_wd:
+                    found_wd = _clean_wd(m_wd.group(1))
+                j += 1
+            for k in range(i, j):
+                step_wds[k] = found_wd
+            i = j
+        else:
+            i += 1
+
+    results: list[tuple[int, str, str | None]] = []
+    in_jobs = False
+    jobs_indent = -1
+    job_indent: int | None = None
+    job_wd: str | None = None
+    in_job_defaults = False
+    defaults_indent = -1
+    in_job_defaults_run = False
+    defaults_run_indent = -1
+
+    for idx, ln in enumerate(lines, 1):
+        stripped = ln.strip()
+        if stripped and not stripped.startswith("#"):
+            indent = len(ln) - len(ln.lstrip())
+            if re.match(r"^jobs\s*:", stripped) and indent == 0:
+                in_jobs = True
+                jobs_indent = indent
+                job_indent = None
+                job_wd = None
+                in_job_defaults = False
+                in_job_defaults_run = False
+            elif in_jobs:
+                if indent <= jobs_indent and not stripped.startswith("-"):
+                    in_jobs = False
+                    job_indent = None
+                    job_wd = None
+                elif job_indent is None or (
+                    indent == job_indent and not stripped.startswith("-") and ":" in stripped
+                ):
+                    job_indent = indent
+                    job_wd = None
+                    in_job_defaults = False
+                    in_job_defaults_run = False
+                elif job_indent is not None and indent > job_indent:
+                    if in_job_defaults_run:
+                        if indent <= defaults_run_indent:
+                            in_job_defaults_run = False
+                        else:
+                            m_wd = re.match(r"^working-directory\s*:\s*(.+)$", stripped)
+                            if m_wd:
+                                job_wd = _clean_wd(m_wd.group(1))
+                    if in_job_defaults and not in_job_defaults_run:
+                        if indent <= defaults_indent:
+                            in_job_defaults = False
+                        elif re.match(r"^run\s*:", stripped):
+                            in_job_defaults_run = True
+                            defaults_run_indent = indent
+                    if (
+                        not in_job_defaults
+                        and indent > job_indent
+                        and re.match(r"^defaults\s*:", stripped)
+                    ):
+                        in_job_defaults = True
+                        defaults_indent = indent
+                        in_job_defaults_run = False
+        eff_wd = step_wds.get(idx - 1) or job_wd
+        results.append((idx, ln, eff_wd))
+    return results
+
+
 def _scan_gha(
     raw: str, rel_str: str, msgs: dict[str, str], repo_root: Path | None = None
 ) -> list[Finding]:
     findings: list[Finding] = []
     if repo_root is not None and repo_root.is_dir():
-        for idx, ln in enumerate(raw.splitlines(), 1):
+        for idx, ln, eff_wd in _extract_gha_working_dirs(raw):
+            if ln.lstrip().startswith("#"):
+                continue
+            work_dir = (repo_root / eff_wd) if eff_wd else repo_root
+            m_pfx = re.search(r"\bnpm\s+--prefix\s+([^\s]+)\s+ci\b", ln)
+            m_cd = re.search(r"\bcd\s+([^\s;&|]+)\s*&&[^\n]*\bnpm\s+ci\b", ln)
+            npm_dir = work_dir
+            if m_pfx:
+                npm_dir = work_dir / m_pfx.group(1).strip("'\"")
+            elif m_cd:
+                npm_dir = work_dir / m_cd.group(1).strip("'\"")
             has_npm_lock = (
-                (repo_root / 'package-lock.json').is_file()
-                or (repo_root / 'npm-shrinkwrap.json').is_file()
+                (npm_dir / "package-lock.json").is_file()
+                or (npm_dir / "npm-shrinkwrap.json").is_file()
             )
-            if re.search(r'\bnpm\s+ci\b', ln) and not has_npm_lock:
+            if re.search(r"\bnpm\s+ci\b", ln) and not has_npm_lock:
                 findings.append(
                     Finding(
-                        'REL_LOCKFILE_OUT_OF_SYNC',
-                        'error',
+                        "REL_LOCKFILE_OUT_OF_SYNC",
+                        "error",
                         rel_str,
                         idx,
                         msgs.get(
-                            'REL_LOCKFILE_OUT_OF_SYNC',
-                            'Missing package-lock.json for npm ci',
+                            "REL_LOCKFILE_OUT_OF_SYNC",
+                            "Missing package-lock.json for npm ci",
                         ),
-                        'npm ci without package-lock.json or npm-shrinkwrap.json',
+                        "npm ci without package-lock.json or npm-shrinkwrap.json",
                     )
                 )
             if (
-                re.search(r'\buv\s+sync\b[^\n]*--frozen\b', ln)
-                and not (repo_root / 'uv.lock').is_file()
+                re.search(r"\buv\s+sync\b[^\n]*--frozen\b", ln)
+                and not (work_dir / "uv.lock").is_file()
             ):
                 findings.append(
                     Finding(
-                        'REL_LOCKFILE_OUT_OF_SYNC',
-                        'error',
+                        "REL_LOCKFILE_OUT_OF_SYNC",
+                        "error",
                         rel_str,
                         idx,
                         msgs.get(
-                            'REL_LOCKFILE_OUT_OF_SYNC',
-                            'Missing uv.lock for uv sync --frozen',
+                            "REL_LOCKFILE_OUT_OF_SYNC",
+                            "Missing uv.lock for uv sync --frozen",
                         ),
-                        'uv sync --frozen without uv.lock',
+                        "uv sync --frozen without uv.lock",
                     )
                 )
     is_release_wf = bool(

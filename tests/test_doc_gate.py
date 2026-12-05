@@ -799,10 +799,27 @@ class TestDocGate(unittest.TestCase):
             self.assertIn("docs/中文说明.md", tracked)
             findings = doc_gate.check_repo(repo, lang="zh-CN", tracked_only=True)
             self.assertTrue(any(f.rule_id == "BROKEN_LINK" for f in findings), findings)
-            tracked = doc_gate._git_tracked_files(repo)
-            self.assertIn("docs/中文说明.md", tracked)
-            findings = doc_gate.check_repo(repo, lang="zh-CN", tracked_only=True)
-            self.assertTrue(any(f.rule_id == "BROKEN_LINK" for f in findings), findings)
+
+    def test_reads_dev_skills_json_exclude_and_lowercase_index_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _seed_clean_repo(Path(tmp))
+            (repo / ".dev-skills.json").write_text(
+                json.dumps({"exclude": ["docs/archive"]}), encoding="utf-8"
+            )
+            (repo / "docs" / "archive").mkdir()
+            (repo / "docs" / "archive" / "old.md").write_text("# Old TODO\n", encoding="utf-8")
+            idx_upper = repo / "docs" / "INDEX.md"
+            idx_text = idx_upper.read_text(encoding="utf-8")
+            idx_upper.unlink()
+            (repo / "docs" / "index.md").write_text(idx_text, encoding="utf-8")
+            (repo / "docs" / "orphan.md").write_text(
+                "---\ndoc_type: guide\nstatus: active\nsource_files: [src/app.py]\n---\n# O\n",
+                encoding="utf-8",
+            )
+            findings = doc_gate.check_repo(repo, lang="en")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule_id, "ORPHAN_DOC")
+            self.assertIn("docs/index.md", findings[0].message)
 
 if __name__ == "__main__":
     unittest.main()

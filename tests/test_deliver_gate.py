@@ -1567,6 +1567,30 @@ class TestDeliverGate(unittest.TestCase):
             self.assertTrue((cursor_repo / '.cursor' / 'hooks.json').is_file())
             self.assertFalse((cursor_repo / '.claude').exists())
 
+    def test_check_output_writes_utf8_json_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / 'repo'
+            repo.mkdir()
+            (repo / 'ok.py').write_text('def run() -> int:\n    return 1\n', encoding='utf-8')
+            out_fp = Path(tmp) / 'out' / 'report.json'
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = deliver_gate.main([
+                    'check',
+                    str(repo),
+                    '--profile',
+                    'lite',
+                    '--format',
+                    'json',
+                    '--output',
+                    str(out_fp),
+                ])
+            self.assertEqual(rc, 0)
+            raw_bytes = out_fp.read_bytes()
+            self.assertFalse(raw_bytes.startswith(b'\xff\xfe'))
+            parsed = json.loads(raw_bytes.decode('utf-8'))
+            self.assertTrue(parsed['passed'])
+
 
 if __name__ == "__main__":
     unittest.main()

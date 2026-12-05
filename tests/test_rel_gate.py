@@ -274,6 +274,37 @@ class TestRelGate(unittest.TestCase):
             rep = rel_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.findings, [])
 
+    def test_gha_working_directory_lockfile_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "desktop").mkdir()
+            (base / "desktop" / "package-lock.json").write_text("{}", encoding="utf-8")
+            wf = base / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "ci.yml").write_text(
+                "jobs:\n"
+                "  desktop_default:\n"
+                "    defaults:\n"
+                "      run:\n"
+                "        working-directory: desktop\n"
+                "    steps:\n"
+                "      - run: npm ci\n"
+                "  desktop_step:\n"
+                "    steps:\n"
+                "      - name: Install\n"
+                "        run: npm ci\n"
+                "        working-directory: desktop\n"
+                "  missing_sub:\n"
+                "    steps:\n"
+                "      - working-directory: web\n"
+                "        run: npm ci\n",
+                encoding="utf-8",
+            )
+            rep = rel_gate.check_path_report(base, lang="en")
+            lock_hits = [f for f in rep.findings if f.rule_id == "REL_LOCKFILE_OUT_OF_SYNC"]
+            self.assertEqual(len(lock_hits), 1)
+            self.assertEqual(lock_hits[0].line, 16)
+
 
 if __name__ == "__main__":
     unittest.main()

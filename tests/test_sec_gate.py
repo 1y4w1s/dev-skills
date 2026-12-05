@@ -1432,6 +1432,58 @@ class TestSecGate(unittest.TestCase):
             ssrf_unks = [u for u in rep.unknowns if u.code == 'SEC_SSRF_UNVALIDATED_DYNAMIC_URL']
             self.assertEqual(ssrf_unks, [])
 
+    def test_github_dir_scan_action_sig_lxml_and_httpx_ctor_helper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wf = base / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "ci.yml").write_text(
+                "name: CI\non: push\npermissions:\n  contents: read\n"
+                "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n",
+                encoding="utf-8",
+            )
+            gh_rep = sec_gate.check_path_report(base / ".github", lang="en")
+            self.assertEqual(gh_rep.status, "PASS", gh_rep)
+            self.assertEqual(gh_rep.scanned_files, 1)
+
+            py_ok = base / "ssrf_and_sig.py"
+            py_ok.write_text(
+                "import ipaddress\n"
+                "import httpx\n"
+                "from lxml import etree\n\n"
+                "def _is_forbidden_ip(ip_str: str) -> bool:\n"
+                "    ip = ipaddress.ip_address(ip_str)\n"
+                "    return ip.is_private or ip.is_loopback\n\n"
+                "def reject_ssrf_target(url: str) -> None:\n"
+                "    if _is_forbidden_ip(url):\n"
+                "        raise ValueError('blocked')\n\n"
+                "def fetch_safe(url: str, action_sig: str, last_action_sig: str) -> None:\n"
+                "    if action_sig == last_action_sig:\n"
+                "        return\n"
+                "    reject_ssrf_target(url)\n"
+                "    with httpx.Client(follow_redirects=False) as client:\n"
+                "        client.get(url)\n"
+                "    etree.XMLParser(\n"
+                "        resolve_entities=False, remove_comments=True, remove_pis=True\n"
+                "    )\n",
+                encoding="utf-8",
+            )
+            rep_ok = sec_gate.check_path_report(py_ok, lang="en")
+            self.assertEqual(rep_ok.findings, [], rep_ok)
+            self.assertEqual(rep_ok.unknowns, [], rep_ok)
+
+            py_bad_xml = base / "bad_lxml.py"
+            py_bad_xml.write_text(
+                "from lxml import etree\n"
+                "p = etree.XMLParser(resolve_entities=False)\n",
+                encoding="utf-8",
+            )
+            rep_xml = sec_gate.check_path_report(py_bad_xml, lang="en")
+            self.assertEqual(
+                [f.rule_id for f in rep_xml.findings], ["SEC_APP_UNSAFE_DESER_OR_EVAL"]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
