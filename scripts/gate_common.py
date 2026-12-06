@@ -7,7 +7,10 @@ import math
 import os
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, TypeVar
@@ -16,6 +19,36 @@ T = TypeVar("T")
 
 GATE_IGNORE_RE = re.compile(r"gate-ignore\s*:\s*([A-Za-z0-9_*,\s-]+)", re.IGNORECASE)
 _GATE_EXPIRES_RE = re.compile(r"\bexpires\s*=\s*(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class TraceStep:
+    role: str
+    file: str
+    line: int
+    symbol: str
+    detail: str = ""
+
+
+def dedupe_finding_dicts(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_key: dict[tuple[str, str, str, int], int] = {}
+    out: list[dict[str, Any]] = []
+    for item in items:
+        key = (
+            str(item.get("gate", "")),
+            str(item.get("rule_id", "")),
+            str(item.get("file", "")),
+            int(item.get("line", 0) or 0),
+        )
+        prev_idx = by_key.get(key)
+        if prev_idx is None:
+            by_key[key] = len(out)
+            out.append(item)
+            continue
+        prev = out[prev_idx]
+        if not prev.get("trace") and item.get("trace"):
+            out[prev_idx] = item
+    return out
 
 
 def finding_fingerprint(rule_id: str, file: str, detail: str) -> str:
@@ -280,6 +313,64 @@ def _norm_exclude_prefix(raw: str) -> str:
     return s.strip("/")
 
 
+_COMMON_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules"})
+
+
+@dataclass
+class ScanContext:
+    root: Path
+    norm_excludes: tuple[str, ...]
+    _base_files: list[tuple[Path, tuple[str, ...]]] | None = None
+    text_cache: dict[Path, tuple[str | None, str | None]] = field(default_factory=dict)
+    repo_indexes: dict[tuple[Any, ...], Any] = field(default_factory=dict)
+
+    def files_for(self, skip_dirs: set[str] | frozenset[str]) -> list[Path]:
+        if self._base_files is None:
+            raw = _walk_files_pruned_uncached(self.root, _COMMON_SKIP_DIRS, self.norm_excludes)
+            self._base_files = []
+            for fp in raw:
+                try:
+                    parts = fp.relative_to(self.root).parts[:-1]
+                except ValueError:
+                    parts = ()
+                self._base_files.append((fp, parts))
+        extra_skip = skip_dirs - _COMMON_SKIP_DIRS
+        if not extra_skip:
+            return [fp for fp, _ in self._base_files]
+        return [
+            fp
+            for fp, parts in self._base_files
+            if not any(pt in extra_skip for pt in parts)
+        ]
+
+
+_ACTIVE_SCAN_CTX: ContextVar[ScanContext | None] = ContextVar(
+    "dev_skills_active_scan_ctx", default=None
+)
+
+
+def get_active_scan_context() -> ScanContext | None:
+    return _ACTIVE_SCAN_CTX.get()
+
+
+@contextmanager
+def scan_context(root: Path, exclude_paths: Sequence[str] = ()) -> Iterator[ScanContext | None]:
+    if os.environ.get("DEV_SKILLS_NO_CTX") == "1" or root.is_file():
+        yield None
+        return
+    norm_ex = tuple(
+        ex
+        for p in exclude_paths
+        if isinstance(p, str) and (ex := _norm_exclude_prefix(p))
+    )
+    ctx = ScanContext(root=root.resolve(), norm_excludes=norm_ex)
+    tok = _ACTIVE_SCAN_CTX.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _ACTIVE_SCAN_CTX.reset(tok)
+
+
 def walk_files_pruned(
     root: Path,
     skip_dirs: set[str] | frozenset[str],
@@ -290,6 +381,22 @@ def walk_files_pruned(
         for p in exclude_paths
         if isinstance(p, str) and (ex := _norm_exclude_prefix(p))
     )
+    ctx = _ACTIVE_SCAN_CTX.get()
+    if (
+        ctx is not None
+        and norm_excludes == ctx.norm_excludes
+        and _COMMON_SKIP_DIRS.issubset(skip_dirs)
+        and root.resolve() == ctx.root
+    ):
+        return ctx.files_for(skip_dirs)
+    return _walk_files_pruned_uncached(root, skip_dirs, norm_excludes)
+
+
+def _walk_files_pruned_uncached(
+    root: Path,
+    skip_dirs: set[str] | frozenset[str],
+    norm_excludes: tuple[str, ...],
+) -> list[Path]:
     out: list[Path] = []
     try:
         is_git_root = (root / ".git").exists()
@@ -370,18 +477,32 @@ DEFAULT_MAX_SOURCE_BYTES = 2_000_000
 def read_source_safely(
     path: Path, max_bytes: int = DEFAULT_MAX_SOURCE_BYTES
 ) -> tuple[str | None, str | None]:
+    ctx = _ACTIVE_SCAN_CTX.get() if max_bytes == DEFAULT_MAX_SOURCE_BYTES else None
+    if ctx is not None:
+        cached = ctx.text_cache.get(path)
+        if cached is not None:
+            return cached
     try:
         size = path.stat().st_size
     except OSError as exc:
-        return None, f"read_error:{exc}"
+        res: tuple[str | None, str | None] = (None, f"read_error:{exc}")
+        if ctx is not None:
+            ctx.text_cache[path] = res
+        return res
     if size > max_bytes:
-        return None, f"file_too_large:{size}>{max_bytes}"
+        res = (None, f"file_too_large:{size}>{max_bytes}")
+        if ctx is not None:
+            ctx.text_cache[path] = res
+        return res
     try:
-        return path.read_text(encoding="utf-8-sig"), None
+        res = (path.read_text(encoding="utf-8-sig"), None)
     except UnicodeDecodeError as exc:
-        return None, f"decode_error:{exc}"
+        res = (None, f"decode_error:{exc}")
     except OSError as exc:
-        return None, f"read_error:{exc}"
+        res = (None, f"read_error:{exc}")
+    if ctx is not None:
+        ctx.text_cache[path] = res
+    return res
 
 
 def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any]:

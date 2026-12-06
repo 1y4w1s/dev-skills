@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import gate_common  # noqa: E402
+import semantic_providers  # noqa: E402
+
+
+class TestSemanticProviders(unittest.TestCase):
+    def test_policy_matrix_block_partial_skip_and_kill_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
+
+            with patch.object(shutil, "which", return_value=None):
+                rep_block = semantic_providers.run_semantic_providers(
+                    root, {"semantic_providers": {"go_types": "block"}}
+                )
+                self.assertEqual(rep_block["status"], "FAIL")
+                self.assertTrue(rep_block["failures"])
+
+                rep_partial = semantic_providers.run_semantic_providers(
+                    root, {"semantic_providers": {"go_types": "partial"}}
+                )
+                self.assertEqual(rep_partial["status"], "PARTIAL_PASS")
+                self.assertEqual(
+                    rep_partial["partial_engines"],
+                    ["semantic:go_types:MISSING_RUNTIME"],
+                )
+
+                rep_skip = semantic_providers.run_semantic_providers(root, {})
+                self.assertEqual(rep_skip["status"], "SKIPPED")
+
+            with patch.dict(os.environ, {"DEV_SKILLS_NO_SEMANTIC": "1"}):
+                rep_off = semantic_providers.run_semantic_providers(
+                    root, {"semantic_providers": {"go_types": "block"}}, strict_semantic=True
+                )
+                self.assertEqual(rep_off["status"], "SKIPPED_DISABLED")
+
+    def test_dedupe_finding_dicts_prefers_trace(self) -> None:
+        raw = [
+            {
+                "gate": "sec_gate",
+                "rule_id": "SEC_APP_INJECTION_SQL_OR_CMD",
+                "file": "app.py",
+                "line": 5,
+                "detail": "SQL execute",
+            },
+            {
+                "gate": "sec_gate",
+                "rule_id": "SEC_APP_INJECTION_SQL_OR_CMD",
+                "file": "app.py",
+                "line": 5,
+                "detail": "SQL execute",
+                "trace": [{"role": "source", "file": "app.py", "line": 3, "symbol": "q"}],
+            },
+        ]
+        deduped = gate_common.dedupe_finding_dicts(raw)
+        self.assertEqual(len(deduped), 1)
+        self.assertTrue(deduped[0].get("trace"))
+
+    @unittest.skipUnless(shutil.which("go"), "go toolchain required")
+    def test_go_types_provider_distinguishes_http_client_from_custom_struct(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_text("module example.com/demo\n\ngo 1.21\n", encoding="utf-8")
+            (root / "main.go").write_text(
+                "package main\n"
+                'import "net/http"\n'
+                "type Client struct{ Name string }\n"
+                "func main() {\n"
+                '    _ = Client{Name: "custom"}\n'
+                "    _ = &http.Client{}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = semantic_providers.run_go_types_provider(root)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertEqual(len(rep["findings"]), 1, rep["findings"])
+            self.assertEqual(rep["findings"][0]["line"], 6)
+            self.assertEqual(rep["findings"][0]["rule_id"], "BE_GO_HTTP_CLIENT_NO_TIMEOUT")
+
+
+if __name__ == "__main__":
+    unittest.main()

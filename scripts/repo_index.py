@@ -818,6 +818,14 @@ def build_repo_index(
     cache_only: bool = False,
 ) -> RepoIndex:
     root = target.resolve()
+    ctx = gate_common.get_active_scan_context()
+    ctx_key = (
+        root,
+        tuple(sorted(str(p.resolve()) for p in only_files)) if only_files is not None else None,
+        bool(cache_only),
+    )
+    if ctx is not None and ctx_key in ctx.repo_indexes:
+        return ctx.repo_indexes[ctx_key]
     cache_fp = _cache_file_for(root)
     cache_data: dict[str, dict[str, Any]] = {}
     if use_cache and cache_fp.is_file():
@@ -1009,7 +1017,7 @@ def build_repo_index(
                 prune_stale_cache_files(cache_fp.parent, exclude=cache_fp)
         except OSError:
             pass
-    return RepoIndex(
+    idx_out = RepoIndex(
         root=str(root),
         files_indexed=indexed,
         cache_hits=hits,
@@ -1025,6 +1033,9 @@ def build_repo_index(
         io_helpers_by_lang=io_by_lang,
         module_langs=mod_langs,
     )
+    if ctx is not None:
+        ctx.repo_indexes[ctx_key] = idx_out
+    return idx_out
 
 
 def main(argv: list[str] | None = None) -> int:

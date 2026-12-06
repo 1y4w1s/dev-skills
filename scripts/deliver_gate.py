@@ -4,13 +4,11 @@ import argparse
 import dataclasses
 import fnmatch
 import hashlib
-import http.client
 import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -198,6 +196,11 @@ def _has_exact_doc_index(root: Path) -> bool:
 
 def _resolve_auto_diff_base(root: Path) -> str | None:
     if not (root / ".git").exists():
+        has_git_ancestor = bool(os.environ.get("GIT_DIR")) or any(
+            (p / ".git").exists() for p in root.parents
+        )
+        if not has_git_ancestor:
+            return None
         chk = subprocess.run(
             ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
@@ -574,7 +577,7 @@ def _filter_diff_findings(
 
 
 def _finding_to_dict(gate_name: str, f: Any, root: Path) -> dict[str, Any]:
-    return {
+    item: dict[str, Any] = {
         "gate": gate_name,
         "rule_id": str(getattr(f, "rule_id", getattr(f, "code", "?"))),
         "severity": str(getattr(f, "severity", "ERROR")),
@@ -583,6 +586,13 @@ def _finding_to_dict(gate_name: str, f: Any, root: Path) -> dict[str, Any]:
         "message": str(getattr(f, "message", "")),
         "detail": str(getattr(f, "detail", "")),
     }
+    raw_trace = getattr(f, "trace", None)
+    if raw_trace:
+        item["trace"] = [
+            dataclasses.asdict(st) if dataclasses.is_dataclass(st) else dict(st)
+            for st in raw_trace
+        ]
+    return item
 
 
 def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
@@ -712,7 +722,80 @@ def run_deliver_gate(
     allow_skipped_engines: bool = False,
     full_repo: bool = False,
     mutation_test_cmd: str | None = None,
+    strict_semantic: bool = False,
 ) -> dict[str, Any]:
+    root = target.resolve()
+    gate_common_mod = _ensure_gate("gate_common")
+    repo_cfg = gate_common_mod.load_repo_config(root)
+    merged_excludes = list(exclude_paths)
+    cfg_excludes = repo_cfg.get("exclude")
+    if isinstance(cfg_excludes, list):
+        merged_excludes.extend(str(x) for x in cfg_excludes if isinstance(x, str))
+    with gate_common_mod.scan_context(root, merged_excludes):
+        return _run_deliver_gate_inner(
+            target,
+            lang=lang,
+            strict_unknown=strict_unknown,
+            require_runtime=require_runtime,
+            no_suppress=no_suppress,
+            prd=prd,
+            arch=arch,
+            impl=impl,
+            manifest=manifest,
+            html_targets=html_targets,
+            exclude_paths=exclude_paths,
+            profile=profile,
+            baseline_path=baseline_path,
+            tier=tier,
+            diff_base=diff_base,
+            diff_tracked_only=diff_tracked_only,
+            fail_on=fail_on,
+            cache_only_index=cache_only_index,
+            allow_skipped_engines=allow_skipped_engines,
+            full_repo=full_repo,
+            mutation_test_cmd=mutation_test_cmd,
+            strict_semantic=strict_semantic,
+        )
+
+
+def _run_deliver_gate_inner(
+    target: Path,
+    *,
+    lang: str = "en",
+    strict_unknown: bool = True,
+    require_runtime: bool = False,
+    no_suppress: bool = False,
+    prd: Path | None = None,
+    arch: Path | None = None,
+    impl: list[Path] | None = None,
+    manifest: Path | None = None,
+    html_targets: list[Path] | None = None,
+    exclude_paths: list[str] | tuple[str, ...] = (),
+    profile: str = "strict",
+    baseline_path: Path | None = None,
+    tier: str = "fast",
+    diff_base: str | None = None,
+    diff_tracked_only: bool = False,
+    fail_on: str | None = None,
+    cache_only_index: bool = False,
+    allow_skipped_engines: bool = False,
+    full_repo: bool = False,
+    mutation_test_cmd: str | None = None,
+    strict_semantic: bool = False,
+) -> dict[str, Any]:
+    run_t0 = time.perf_counter()
+    gate_timings_ms: dict[str, float] = {}
+    _phase_state: list[Any] = ["setup", run_t0]
+
+    def _switch_phase(next_phase: str) -> None:
+        now_t = time.perf_counter()
+        prev_name, prev_t = _phase_state
+        gate_timings_ms[prev_name] = round(
+            gate_timings_ms.get(prev_name, 0.0) + (now_t - prev_t) * 1000.0, 2
+        )
+        _phase_state[0] = next_phase
+        _phase_state[1] = now_t
+
     root = target.resolve()
     is_single = root.is_file()
     single_ext = root.suffix.lower() if is_single else ""
@@ -928,6 +1011,7 @@ def run_deliver_gate(
         if diff_active
         else None
     )
+    _switch_phase("doc_gate")
     has_doc_index = _has_exact_doc_index(root)
     if (
         not is_lite
@@ -999,6 +1083,7 @@ def run_deliver_gate(
         ".jsx",
         ".tsx",
     }
+    _switch_phase("ui_gate")
     if run_ui:
         ui_gate_mod = _ensure_gate("ui_gate")
         checked.append("ui_gate")
@@ -1056,6 +1141,7 @@ def run_deliver_gate(
         ".go",
         ".rs",
     }
+    _switch_phase("be_gate")
     if run_be:
         be_gate_mod = _ensure_gate("be_gate")
         checked.append("be_gate")
@@ -1134,6 +1220,7 @@ def run_deliver_gate(
         ".lock",
         ".md",
     }
+    _switch_phase("sec_gate")
     if run_sec:
         checked.append("sec_gate")
     if run_sec and diff_active:
@@ -1208,6 +1295,7 @@ def run_deliver_gate(
         ".ts",
         ".js",
     }
+    _switch_phase("db_gate")
     if run_db:
         db_gate_mod = _ensure_gate("db_gate")
         checked.append("db_gate")
@@ -1248,6 +1336,7 @@ def run_deliver_gate(
         single_ext in {".py", ".js", ".ts", ".jsx", ".tsx"}
         and ("test" in root.name.lower() or "spec" in root.name.lower())
     )
+    _switch_phase("test_gate")
     if run_test:
         test_gate_mod = _ensure_gate("test_gate")
         checked.append("test_gate")
@@ -1293,6 +1382,7 @@ def run_deliver_gate(
         ".js",
         ".jsx",
     }
+    _switch_phase("ai_gate")
     if run_ai:
         ai_gate_mod = _ensure_gate("ai_gate")
         checked.append("ai_gate")
@@ -1336,6 +1426,7 @@ def run_deliver_gate(
             or root.name == "Dockerfile"
         )
     )
+    _switch_phase("rel_gate")
     if run_rel:
         rel_gate_mod = _ensure_gate("rel_gate")
         checked.append("rel_gate")
@@ -1373,6 +1464,7 @@ def run_deliver_gate(
                 f"{_fmt_sample(rel_findings)}"
             )
 
+    _switch_phase("contract_gate")
     if not is_lite and (
         (not is_single and not diff_active)
         or (diff_active and any(_is_contract_relevant_rel(r) for r in changed_rel_files))
@@ -1400,6 +1492,7 @@ def run_deliver_gate(
                 f"{len(contract_rep.unknowns)} unknown(s){_fmt_sample(contract_findings)}"
             )
 
+    _switch_phase("handoff_gate")
     if prd is None and arch is None:
         auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
         if auto_err:
@@ -1603,6 +1696,28 @@ def run_deliver_gate(
                 item["owners"] = matched_owners
                 for own in matched_owners:
                     owners_summary[own] = owners_summary.get(own, 0) + 1
+    _switch_phase("post_gates")
+    semantic_summary: dict[str, Any] = {}
+    if strict_semantic or isinstance(repo_cfg.get("semantic_providers"), dict):
+        import semantic_providers
+
+        sem_rep = semantic_providers.run_semantic_providers(
+            root if not is_single else root.parent,
+            repo_cfg,
+            strict_semantic=strict_semantic,
+        )
+        semantic_summary = sem_rep.get("providers") or {}
+        if semantic_summary:
+            checked.append("semantic_providers")
+        for sf in sem_rep.get("findings") or []:
+            all_findings.append(sf)
+        for sfail in sem_rep.get("failures") or []:
+            failures.append(sfail)
+            passed = False
+        for spart in sem_rep.get("partial_engines") or []:
+            if spart not in l3b_partial:
+                l3b_partial.append(spart)
+    all_findings = gate_common_mod.dedupe_finding_dicts(all_findings)
     out_status = "PARTIAL_PASS" if (passed and l3b_partial) else ("PASS" if passed else "FAIL")
     out: dict[str, Any] = {
         "status": out_status,
@@ -1613,7 +1728,11 @@ def run_deliver_gate(
         "failures": failures,
         "findings": all_findings,
         "unknowns": all_unknowns,
+        "gate_timings_ms": gate_timings_ms,
+        "total_ms": round((time.perf_counter() - run_t0) * 1000.0, 2),
     }
+    if semantic_summary:
+        out["semantic_providers"] = semantic_summary
     if l3b_partial:
         out["skipped_engines"] = l3b_partial
     if owners_summary:
@@ -1672,6 +1791,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--no-suppress", action="store_true")
         p.add_argument("--require-runtime", action="store_true")
         p.add_argument("--allow-skipped-engines", action="store_true")
+        p.add_argument("--strict-semantic", action="store_true")
         p.add_argument("--prd", type=Path, default=None)
         p.add_argument("--arch", type=Path, default=None)
         p.add_argument("--impl", type=Path, action="append", default=[])
@@ -2023,6 +2143,8 @@ def _extract_install_targets(command: str) -> list[tuple[str, str]]:
 def _registry_package_exists(registry: str, pkg: str) -> bool | None:
     if not re.fullmatch(r"[A-Za-z0-9._/@-]+", pkg):
         return False
+    import http.client
+
     host = "pypi.org" if registry == "pypi" else "registry.npmjs.org"
     path = f"/pypi/{pkg}/json" if registry == "pypi" else f"/{pkg}"
     conn = http.client.HTTPSConnection(host, timeout=1.2)  # nosemgrep
@@ -2263,11 +2385,17 @@ def _inspect_bash_command(
     return None
 
 
+def _hook_state_dir() -> Path:
+    env_dir = os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
+    if env_dir:
+        return Path(env_dir)
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / "devskills_hook_state"
+
+
 def _update_stop_loss_count(session_key: str, file_path: Path, passed: bool) -> int:
-    state_root = Path(
-        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
-        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
-    )
+    state_root = _hook_state_dir()
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
     state_file = state_root / f"{digest}.json"
     file_key = str(file_path.resolve())
@@ -2294,10 +2422,7 @@ def _update_doom_loop_state(
     tool_name: str,
     tool_input: dict[str, Any] | None,
 ) -> int:
-    state_root = Path(
-        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
-        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
-    )
+    state_root = _hook_state_dir()
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
     state_file = state_root / f"{digest}.json"
     raw_data: dict[str, Any] = {}
@@ -2383,10 +2508,7 @@ def _detect_scenario_hints(prompt_text: str) -> list[str]:
 
 
 def _hook_state_file(session_key: str) -> tuple[Path, Path]:
-    state_root = Path(
-        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
-        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
-    )
+    state_root = _hook_state_dir()
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
     return state_root, state_root / f"{digest}.json"
 
@@ -2403,6 +2525,8 @@ def _load_json_dict(path: Path) -> dict[str, Any]:
 
 
 def _save_json_dict(state_root: Path, path: Path, data: dict[str, Any]) -> None:
+    import tempfile
+
     try:
         state_root.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(prefix=".hook_", suffix=".tmp", dir=str(state_root))
@@ -2524,10 +2648,7 @@ def _handle_lifecycle_context_hook(
 def _check_concurrent_writer_warning(
     session_key: str, touched_file: Path, repo_root: Path
 ) -> str | None:
-    state_root = Path(
-        os.environ.get("DEV_SKILLS_HOOK_STATE_DIR")
-        or str(Path(tempfile.gettempdir()) / "devskills_hook_state")
-    )
+    state_root = _hook_state_dir()
     repo_digest = hashlib.sha256(str(repo_root.resolve()).encode("utf-8")).hexdigest()[:16]
     writers_file = state_root / f"writers_{repo_digest}.json"
     data = _load_json_dict(writers_file)
@@ -2945,6 +3066,9 @@ def main(argv: list[str] | None = None) -> int:
                         profile=args.profile,
                         baseline_path=args.baseline,
                         tier=args.tier,
+                        diff_base=(
+                            "auto" if hook_event == "Stop" and touched_file is None else None
+                        ),
                         cache_only_index=(hook_event == "PreToolUse"),
                     )
                 except Exception as worker_exc:  # noqa: BLE001
@@ -3102,6 +3226,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_skipped_engines=args.allow_skipped_engines,
         full_repo=getattr(args, "full_repo", False),
         mutation_test_cmd=getattr(args, "mutation_test_cmd", None),
+        strict_semantic=getattr(args, "strict_semantic", False),
     )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

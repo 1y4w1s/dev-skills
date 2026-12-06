@@ -1614,6 +1614,52 @@ class TestDeliverGate(unittest.TestCase):
             bl2 = json.loads((repo / ".dev-skills-baseline.json").read_text(encoding="utf-8"))
             self.assertEqual(bl2["items"][0]["file"], "renamed.py")
 
+    def test_run_deliver_gate_emits_gate_timings_and_stop_hook_uses_auto_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "init"],
+                ["git", "config", "user.email", "t@example.com"],
+                ["git", "config", "user.name", "T"],
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / "legacy.py").write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding="utf-8"
+            )
+            for cmd in (["git", "add", "."], ["git", "commit", "-m", "init"]):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+
+            rep = deliver_gate.run_deliver_gate(repo, profile="lite")
+            self.assertIn("gate_timings_ms", rep)
+            self.assertIn("total_ms", rep)
+            self.assertGreater(rep["total_ms"], 0.0)
+            self.assertIn("sec_gate", rep["gate_timings_ms"])
+
+            ev_stop = {"cwd": str(repo), "hook_event_name": "Stop"}
+            with (
+                patch.object(sys, "stdin", io.StringIO(json.dumps(ev_stop))),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(deliver_gate.main(["hook"]), 0)
+
+    def test_scan_context_preserves_exact_findings_vs_no_ctx(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "bad.py").write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding="utf-8"
+            )
+            (repo / "ok.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n")
+            (repo / "bad.sql").write_text("DROP TABLE users;\n", encoding="utf-8")
+
+            rep_ctx = deliver_gate.run_deliver_gate(repo, profile="standard")
+            with patch.dict(os.environ, {"DEV_SKILLS_NO_CTX": "1"}):
+                rep_no_ctx = deliver_gate.run_deliver_gate(repo, profile="standard")
+
+            self.assertEqual(rep_ctx["checked"], rep_no_ctx["checked"])
+            self.assertEqual(rep_ctx["findings"], rep_no_ctx["findings"])
+            self.assertEqual(rep_ctx["failures"], rep_no_ctx["failures"])
+            self.assertEqual(rep_ctx["unknowns"], rep_no_ctx["unknowns"])
+
 
 if __name__ == "__main__":
     unittest.main()

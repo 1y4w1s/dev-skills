@@ -613,6 +613,7 @@ def check_repo(
             )
             if p.suffix.lower() == ".md"
         ]
+    doc_idx_cache: dict[tuple[str, ...], Any] = {}
     for md_path in md_candidates:
         md_resolved = Path(os.path.normpath(md_path))
         if index_resolved is not None and md_resolved == Path(os.path.normpath(index_resolved)):
@@ -778,7 +779,11 @@ def check_repo(
                 and Path(str(x)).suffix.lower() in (repo_index.PY_EXTS | repo_index.JS_TS_EXTS)
             ]
             if code_srcs:
-                idx = repo_index.build_repo_index(repo_root, only_files=code_srcs)
+                src_key = tuple(sorted(str(p) for p in code_srcs))
+                idx = doc_idx_cache.get(src_key)
+                if idx is None:
+                    idx = repo_index.build_repo_index(repo_root, only_files=code_srcs)
+                    doc_idx_cache[src_key] = idx
                 for line_no, txt in visible_lines:
                     if line_no <= body_start:
                         continue

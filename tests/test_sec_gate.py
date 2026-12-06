@@ -1684,6 +1684,60 @@ class TestSecGate(unittest.TestCase):
             )
             self.assertEqual(lines, [4, 7], rep.findings)
 
+    def test_url_sanitizer_scales_linearly_with_module_functions(self) -> None:
+        import time
+
+        def _make_module(func_count: int) -> str:
+            parts = ["import ipaddress\n"]
+            for idx in range(func_count):
+                parts.append(
+                    f"def check_ip_{idx}(host: str) -> bool:\n"
+                    "    ip = ipaddress.ip_address(host)\n"
+                    "    if ip.is_private:\n"
+                    "        raise ValueError('blocked')\n"
+                    "    return True\n"
+                )
+            return "\n".join(parts)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            small_dir = base / "small"
+            large_dir = base / "large"
+            small_dir.mkdir()
+            large_dir.mkdir()
+            (small_dir / "sanitizers.py").write_text(_make_module(80), encoding="utf-8")
+            (large_dir / "sanitizers.py").write_text(_make_module(160), encoding="utf-8")
+
+            sec_gate.check_path_report(small_dir, lang="en")
+            t0 = time.perf_counter()
+            rep_small = sec_gate.check_path_report(small_dir, lang="en")
+            dt_small = time.perf_counter() - t0
+
+            t1 = time.perf_counter()
+            rep_large = sec_gate.check_path_report(large_dir, lang="en")
+            dt_large = time.perf_counter() - t1
+
+            self.assertEqual(rep_small.findings, [])
+            self.assertEqual(rep_large.findings, [])
+            ratio = dt_large / max(dt_small, 1e-4)
+            self.assertLessEqual(ratio, 2.5, f"dt_small={dt_small:.3f}s dt_large={dt_large:.3f}s")
+
+    def test_python_tainted_sql_emits_witness_trace_steps(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "app.py").write_text(
+                "def handler(cur, uid):\n"
+                '    raw_sql = f"SELECT * FROM users WHERE id = {uid}"\n'
+                "    q = raw_sql\n"
+                "    cur.execute(q)\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            hits = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
+            self.assertTrue(hits, rep.findings)
+            roles = [st.role for st in hits[0].trace]
+            self.assertEqual(roles, ["source", "propagator", "sink"], hits[0].trace)
+
 
 if __name__ == "__main__":
     unittest.main()

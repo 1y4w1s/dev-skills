@@ -129,6 +129,7 @@ class Finding:
     line: int
     message: str
     detail: str
+    trace: tuple[gate_common.TraceStep, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -318,10 +319,45 @@ def _has_any_ip_prop_token(text: str) -> bool:
     return any(tok in text for tok in _IP_PROP_TOKENS)
 
 
+def _collect_ip_helpers(
+    module_funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] | None,
+    aliases: dict[str, str],
+) -> dict[str, bool]:
+    ip_helpers: dict[str, bool] = {}
+    if not module_funcs:
+        return ip_helpers
+    for h_name, h_node in module_funcs.items():
+        h_unsafe = False
+        h_has_prop = False
+        h_has_ip_call = False
+        for h_sub in ast.walk(h_node):
+            if isinstance(h_sub, ast.Try) and any(
+                isinstance(h_st, (ast.Pass, ast.Continue, ast.Return))
+                for h in h_sub.handlers
+                for h_st in h.body
+            ):
+                h_unsafe = True
+                break
+            if isinstance(h_sub, ast.Attribute) and h_sub.attr in _IP_PROP_TOKENS:
+                h_has_prop = True
+            if isinstance(h_sub, ast.Call):
+                hc = _resolve_dotted_name(h_sub.func, aliases)
+                if hc.startswith(("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")):
+                    h_unsafe = True
+                    break
+                if hc.startswith("ipaddress.") or hc in {"ip_address", "ip_network"}:
+                    h_has_ip_call = True
+        if not h_unsafe and (h_has_prop or h_has_ip_call):
+            ip_helpers[h_name] = h_has_ip_call
+    return ip_helpers
+
+
 def _is_verified_url_sanitizer(
     fn_node: ast.AST,
     aliases: dict[str, str],
     module_funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] | None = None,
+    *,
+    ip_helpers: dict[str, bool] | None = None,
 ) -> bool:
     if not isinstance(fn_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return False
@@ -330,33 +366,16 @@ def _is_verified_url_sanitizer(
     }
     if not params:
         return False
-    ip_helpers: dict[str, bool] = {}
-    if module_funcs:
-        for h_name, h_node in module_funcs.items():
-            if h_name == fn_node.name:
-                continue
-            h_unsafe = False
-            h_has_prop = False
-            h_has_ip_call = False
-            for h_sub in ast.walk(h_node):
-                if isinstance(h_sub, ast.Try) and any(
-                    isinstance(h_st, (ast.Pass, ast.Continue, ast.Return))
-                    for h in h_sub.handlers
-                    for h_st in h.body
-                ):
-                    h_unsafe = True
-                    break
-                if isinstance(h_sub, ast.Attribute) and h_sub.attr in _IP_PROP_TOKENS:
-                    h_has_prop = True
-                if isinstance(h_sub, ast.Call):
-                    hc = _resolve_dotted_name(h_sub.func, aliases)
-                    if hc.startswith(("requests.", "httpx.", "aiohttp.", "urllib.request.urlopen")):
-                        h_unsafe = True
-                        break
-                    if hc.startswith("ipaddress.") or hc in {"ip_address", "ip_network"}:
-                        h_has_ip_call = True
-            if not h_unsafe and (h_has_prop or h_has_ip_call):
-                ip_helpers[h_name] = h_has_ip_call
+    base_helpers = (
+        ip_helpers
+        if ip_helpers is not None
+        else _collect_ip_helpers(module_funcs, aliases)
+    )
+    scoped_helpers = (
+        {k: v for k, v in base_helpers.items() if k != fn_node.name}
+        if fn_node.name in base_helpers
+        else base_helpers
+    )
     has_ip_prop = False
     has_reject = False
     for sub in ast.walk(fn_node):
@@ -380,7 +399,7 @@ def _is_verified_url_sanitizer(
             (isinstance(sub, ast.Attribute) and sub.attr in _IP_PROP_TOKENS)
             or (
                 isinstance(sub, ast.Call)
-                and _resolve_dotted_name(sub.func, aliases).rsplit(".", 1)[-1] in ip_helpers
+                and _resolve_dotted_name(sub.func, aliases).rsplit(".", 1)[-1] in scoped_helpers
             )
         ):
             has_ip_prop = True
@@ -477,6 +496,7 @@ def _build_python_repo_index(
             if has_ip_token
             else None
         )
+        mod_ip_helpers = _collect_ip_helpers(mod_funcs, aliases) if mod_funcs else None
         for stmt in tree.body:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defined_counts[stmt.name] = defined_counts.get(stmt.name, 0) + 1
@@ -490,7 +510,9 @@ def _build_python_repo_index(
                     raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
                 if (
                     has_ip_token
-                    and _is_verified_url_sanitizer(stmt, aliases, mod_funcs)
+                    and _is_verified_url_sanitizer(
+                        stmt, aliases, mod_funcs, ip_helpers=mod_ip_helpers
+                    )
                     and mod_dotted
                 ):
                     raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
@@ -526,6 +548,7 @@ def _index_py_worker(
         if has_ip_token
         else None
     )
+    mod_ip_helpers = _collect_ip_helpers(mod_funcs, aliases) if mod_funcs else None
     raw_factories: dict[str, set[str]] = {}
     raw_sanitizers: dict[str, set[str]] = {}
     defined_names: list[str] = []
@@ -542,7 +565,9 @@ def _index_py_worker(
                 raw_factories.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
             if (
                 has_ip_token
-                and _is_verified_url_sanitizer(stmt, aliases, mod_funcs)
+                and _is_verified_url_sanitizer(
+                    stmt, aliases, mod_funcs, ip_helpers=mod_ip_helpers
+                )
                 and mod_dotted
             ):
                 raw_sanitizers.setdefault(stmt.name, set()).add(f"{mod_dotted}.{stmt.name}")
@@ -860,7 +885,13 @@ def _scan_python(
             return findings, unknowns
         aliases = _collect_import_aliases(tree)
 
-    def add(rule_id: str, line: int, detail: str) -> None:
+    def add(
+        rule_id: str,
+        line: int,
+        detail: str,
+        *,
+        trace: tuple[gate_common.TraceStep, ...] = (),
+    ) -> None:
         findings.append(
             Finding(
                 rule_id=rule_id,
@@ -869,6 +900,7 @@ def _scan_python(
                 line=line,
                 message=messages.get(rule_id, rule_id),
                 detail=detail,
+                trace=trace,
             )
         )
 
@@ -918,6 +950,7 @@ def _scan_python(
         if has_ip_token
         else None
     )
+    mod_ip_helpers = _collect_ip_helpers(mod_funcs, aliases) if mod_funcs else None
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if has_session_token:
@@ -926,7 +959,9 @@ def _scan_python(
                         if _is_http_session_call(sub.value):
                             session_factory_funcs.add(stmt.name)
                             break
-            if has_ip_token and _is_verified_url_sanitizer(stmt, aliases, mod_funcs):
+            if has_ip_token and _is_verified_url_sanitizer(
+                stmt, aliases, mod_funcs, ip_helpers=mod_ip_helpers
+            ):
                 url_sanitizers.add(stmt.name)
 
     def _ctor_disables_redirects(call_node: ast.Call) -> bool:
@@ -1184,8 +1219,12 @@ def _scan_python(
         fn_path_params: set[str],
         fn_has_path_chk: bool,
         sc_int_vars: set[str] | None = None,
+        sc_taint_trace: dict[str, tuple[gate_common.TraceStep, ...]] | None = None,
     ) -> None:
         sc_int_vars = set(sc_int_vars or ())
+        taint_traces: dict[str, tuple[gate_common.TraceStep, ...]] = (
+            dict(sc_taint_trace) if sc_taint_trace is not None else {}
+        )
         for st in stmts:
             if not isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 for nd in _walk_non_scope(st):
@@ -1249,10 +1288,20 @@ def _scan_python(
                     )
                     for nd in _walk_non_scope(st)
                 )
-                _scan_scope(st.body, sub_bool, sub_taint, p_names, has_pc, set(sc_int_vars))
+                _scan_scope(
+                    st.body,
+                    sub_bool,
+                    sub_taint,
+                    p_names,
+                    has_pc,
+                    set(sc_int_vars),
+                    dict(taint_traces),
+                )
                 continue
             if isinstance(st, ast.ClassDef):
-                _scan_scope(st.body, dict(sc_bool), set(sc_taint), set(), False)
+                _scan_scope(
+                    st.body, dict(sc_bool), set(sc_taint), set(), False, None, dict(taint_traces)
+                )
                 continue
             for node in _walk_non_scope(st):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -1317,28 +1366,53 @@ def _scan_python(
                         )
 
                 if isinstance(node, ast.AnnAssign) and node.value is not None:
-                    if _taint_expr_kind(node.value) is not None and isinstance(
-                        node.target, ast.Name
-                    ):
+                    tk = _taint_expr_kind(node.value)
+                    if tk is not None and isinstance(node.target, ast.Name):
                         sc_taint.add(node.target.id)
+                        taint_traces[node.target.id] = (
+                            gate_common.TraceStep("source", rel, node.lineno, node.target.id, tk),
+                        )
                     elif (
                         isinstance(node.value, ast.Name)
                         and node.value.id in sc_taint
                         and isinstance(node.target, ast.Name)
                     ):
                         sc_taint.add(node.target.id)
+                        taint_traces[node.target.id] = taint_traces.get(node.value.id, ()) + (
+                            gate_common.TraceStep(
+                                "propagator",
+                                rel,
+                                node.lineno,
+                                node.target.id,
+                                f"{node.target.id} = {node.value.id}",
+                            ),
+                        )
                     elif isinstance(node.target, ast.Name) and isinstance(node.value, ast.Constant):
                         sc_taint.discard(node.target.id)
+                        taint_traces.pop(node.target.id, None)
 
                 if isinstance(node, ast.Assign):
-                    if _taint_expr_kind(node.value) is not None:
+                    tk = _taint_expr_kind(node.value)
+                    if tk is not None:
                         for tgt in node.targets:
                             if isinstance(tgt, ast.Name):
                                 sc_taint.add(tgt.id)
+                                taint_traces[tgt.id] = (
+                                    gate_common.TraceStep("source", rel, node.lineno, tgt.id, tk),
+                                )
                     elif isinstance(node.value, ast.Name) and node.value.id in sc_taint:
                         for tgt in node.targets:
                             if isinstance(tgt, ast.Name):
                                 sc_taint.add(tgt.id)
+                                taint_traces[tgt.id] = taint_traces.get(node.value.id, ()) + (
+                                    gate_common.TraceStep(
+                                        "propagator",
+                                        rel,
+                                        node.lineno,
+                                        tgt.id,
+                                        f"{tgt.id} = {node.value.id}",
+                                    ),
+                                )
                     elif isinstance(node.value, ast.Constant):
                         if isinstance(node.value.value, bool):
                             for tgt in node.targets:
@@ -1347,6 +1421,7 @@ def _scan_python(
                         for tgt in node.targets:
                             if isinstance(tgt, ast.Name):
                                 sc_taint.discard(tgt.id)
+                                taint_traces.pop(tgt.id, None)
                     for tgt in node.targets:
                         tname = _dotted_name(tgt)
                         if SECRET_NAME_RE.search(tname):
@@ -1440,10 +1515,18 @@ def _scan_python(
                             f"SQL execute() with {taint_k}",
                         )
                     elif isinstance(q_arg, ast.Name) and q_arg.id in sc_taint:
+                        sink_step = gate_common.TraceStep(
+                            "sink",
+                            rel,
+                            node.lineno,
+                            q_arg.id,
+                            f"SQL execute({q_arg.id})",
+                        )
                         add(
                             "SEC_APP_INJECTION_SQL_OR_CMD",
                             node.lineno,
                             f"SQL execute() with tainted variable '{q_arg.id}'",
+                            trace=taint_traces.get(q_arg.id, ()) + (sink_step,),
                         )
 
                 if fname == "shutil.unpack_archive" and (
