@@ -1585,6 +1585,105 @@ class TestSecGate(unittest.TestCase):
                 [],
             )
 
+    def test_polyglot_ts_authz_does_not_suppress_java_bola(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "web").mkdir()
+            (base / "web" / "auth.ts").write_text(
+                "export function authorize(actor_id: string) {\n"
+                '  if (!actor_id) { throw new Error("403 Forbidden"); }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "OrderController.java").write_text(
+                "public class OrderController {\n"
+                '    @GetMapping("/orders/{id}")\n'
+                "    public String get(String id) { authorize(id); return id; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL", rep)
+            self.assertEqual(
+                [f.rule_id for f in rep.findings],
+                ["SEC_APP_BOLA_MISSING_AUTHZ"],
+                rep.findings,
+            )
+
+    def test_jaxrs_client_string_brace_and_spring_preauthorize_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "UserClient.java").write_text(
+                "@RegisterRestClient\n"
+                '@Produces("application/json")\n'
+                '@Path("/users/{id}")\n'
+                "public interface UserClient {\n"
+                '    default String fmt() { return "/{ "; }\n'
+                "    @GET String get(String id);\n"
+                "}\n"
+                "public class OrderResource {\n"
+                '    @GET @Path("/orders/{id}")\n'
+                '    public String getOrder(String id) { return "/{ "; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "PreAuthCtrl.java").write_text(
+                "public class PreAuthCtrl {\n"
+                "    @PreAuthorize(\"hasRole('ADMIN')\")\n"
+                '    @GetMapping("/orders/{id}")\n'
+                "    public String get(String id) { return id; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(
+                [(f.file, f.rule_id) for f in rep.findings],
+                [("UserClient.java", "SEC_APP_BOLA_MISSING_AUTHZ")],
+                rep.findings,
+            )
+
+    def test_go_rust_shadowing_chained_call_and_import_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "auth").mkdir()
+            (base / "auth" / "authz.go").write_text(
+                "package auth\n"
+                'import "net/http"\n'
+                "func CheckOwner(w http.ResponseWriter, r *http.Request, owner_id string) bool {\n"
+                '    if owner_id == "" {\n'
+                "        http.Error(w, \"no\", http.StatusForbidden); return false\n"
+                "    }\n"
+                "    return true\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "api").mkdir()
+            (base / "api" / "local.go").write_text(
+                "package api\nfunc CheckOwner(r interface{}) {}\n",
+                encoding="utf-8",
+            )
+            (base / "api" / "routes.go").write_text(
+                "package api\n"
+                'import ("net/http"; authx "app/auth")\n'
+                "func (s *Srv) register() {\n"
+                '    r.GET("/a/{id}", func(w http.ResponseWriter, r *http.Request) {\n'
+                "        CheckOwner(r)\n"
+                "    })\n"
+                '    r.GET("/b/{id}", func(w http.ResponseWriter, r *http.Request) {\n'
+                "        s.auth.CheckOwner(r)\n"
+                "    })\n"
+                '    r.GET("/c/{id}", func(w http.ResponseWriter, r *http.Request) {\n'
+                '        if !authx.CheckOwner(w, r, "1") { return }\n'
+                "    })\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            lines = sorted(
+                f.line for f in rep.findings if f.rule_id == "SEC_APP_BOLA_MISSING_AUTHZ"
+            )
+            self.assertEqual(lines, [4, 7], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

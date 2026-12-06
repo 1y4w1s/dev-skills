@@ -178,10 +178,8 @@ def _is_excluded(rel_path: Path, excludes: tuple[str, ...]) -> bool:
 
 
 def _read_text_safely(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError):
-        return None
+    text, _ = gate_common.read_source_safely(path)
+    return text
 
 
 def _dotted_name(node: ast.AST) -> str:
@@ -2188,6 +2186,34 @@ def _strip_c_comments_keep_lines(text: str) -> str:
     )
 
 
+def _strip_c_strings_keep_lines(text: str) -> str:
+    return re.sub(
+        r'"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\\n])\'|`[^`]*`',
+        lambda m: "\n" * m.group(0).count("\n"),
+        text,
+    )
+
+
+_AUTHZ_SEMANTIC_RE = re.compile(
+    r"\b(?:current_user|actor_id|owner_id|tenant_id|forbidden|unauthorized|"
+    r"StatusForbidden|StatusUnauthorized|HttpStatus\.(?:FORBIDDEN|UNAUTHORIZED)|"
+    r"SC_(?:FORBIDDEN|UNAUTHORIZED)|StatusCode::(?:FORBIDDEN|UNAUTHORIZED)|"
+    r"AccessDenied(?:Exception)?|SecurityContextHolder)\b"
+    r"|@(?:PreAuthorize|Secured|RolesAllowed)\b"
+    r"|\.(?:status|sendStatus|WriteHeader)\s*\(\s*40[13]\s*\)"
+    r"|\bhttp\.Error\s*\([^)]*,\s*40[13]\s*\)",
+    re.I,
+)
+
+
+def _mask_c_strings_keep_offsets(text: str) -> str:
+    return re.sub(
+        r'"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\\n])\'|`[^`]*`',
+        lambda m: "".join("\n" if ch == "\n" else " " for ch in m.group(0)),
+        text,
+    )
+
+
 def _scan_go_rust(
     text: str,
     rel: str,
@@ -2195,11 +2221,28 @@ def _scan_go_rust(
     messages: dict[str, str],
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
+    same_pkg_defs: set[str] | frozenset[str] = frozenset(),
+    same_pkg_authz: set[str] | frozenset[str] = frozenset(),
 ) -> list[Finding]:
     if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
         return []
     text = _strip_c_comments_keep_lines(text)
     findings: list[Finding] = []
+    if ext == ".go":
+        local_defs = set(
+            re.findall(r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(", text)
+        ) | set(re.findall(r"\b([A-Za-z_]\w*)\s*:?=\s*func\s*\(", text))
+        go_rs_imports = repo_index.resolve_go_imports(text) if repo_authz_helpers else {}
+    else:
+        local_defs = set(
+            re.findall(r"\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\(", text)
+        ) | set(
+            re.findall(
+                r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:move\s+)?\|",
+                text,
+            )
+        )
+        go_rs_imports = repo_index.resolve_rust_imports(text) if repo_authz_helpers else {}
 
     def add(rule_id: str, line: int, detail: str) -> None:
         findings.append(
@@ -2207,24 +2250,56 @@ def _scan_go_rust(
         )
 
     def _has_authz_call(snip: str) -> bool:
-        if re.search(
-            r"\b(?:authz|permission|authorize|current_user|actor_id|owner_id|tenant_id|40[13])\b",
-            snip,
-            re.I,
-        ):
+        code_snip = _strip_c_strings_keep_lines(snip)
+        if _AUTHZ_SEMANTIC_RE.search(code_snip):
             return True
         if not repo_authz_helpers:
             return False
-        for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", snip):
+        for cm in re.finditer(
+            r"(?<![.\w:])([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", code_snip
+        ):
             cn = cm.group(1).replace("::", ".")
-            cands = {cn, cn.rsplit(".", 1)[-1]}
-            if cur_module and "." not in cn:
-                cands.add(f"{cur_module}.{cn}")
-            if cands & repo_authz_helpers:
-                return True
-            short = cn.rsplit(".", 1)[-1]
-            if "." not in cn and any(a.endswith(f".{short}") for a in repo_authz_helpers):
-                return True
+            if "." not in cn:
+                if cn in go_rs_imports:
+                    imp_t = go_rs_imports[cn].replace("/", ".").strip(".")
+                    if imp_t in repo_authz_helpers or any(
+                        a.endswith(f".{imp_t}") for a in repo_authz_helpers
+                    ):
+                        return True
+                if cur_module and f"{cur_module}.{cn}" in repo_authz_helpers:
+                    return True
+                if cn in same_pkg_authz:
+                    return True
+                if (
+                    cn not in local_defs
+                    and cn not in same_pkg_defs
+                    and any(a.endswith(f".{cn}") for a in repo_authz_helpers)
+                ):
+                    return True
+            else:
+                pkg_prefix, short = cn.rsplit(".", 1)
+                if cn in repo_authz_helpers or (
+                    cur_module and f"{cur_module}.{cn}" in repo_authz_helpers
+                ):
+                    return True
+                if pkg_prefix in go_rs_imports:
+                    imp_mod = go_rs_imports[pkg_prefix].replace("/", ".").strip(".")
+                    imp_leaf = imp_mod.rsplit(".", 1)[-1]
+                    if any(
+                        a.endswith(f".{short}")
+                        and (
+                            a.rsplit(".", 1)[0] == imp_mod
+                            or a.rsplit(".", 1)[0].endswith(f".{imp_mod}")
+                            or imp_leaf in a.split(".")[:-1]
+                        )
+                        for a in repo_authz_helpers
+                    ):
+                        return True
+                elif any(
+                    a.endswith(f".{short}") and pkg_prefix in a.split(".")[:-1]
+                    for a in repo_authz_helpers
+                ):
+                    return True
         return False
 
     if ext == ".go":
@@ -2252,7 +2327,18 @@ def _scan_go_rust(
             re.I,
         ):
             ln = text[: m.start()].count("\n") + 1
-            snip = text[m.start() : m.end() + 400]
+            b_pos = m.end() - 1
+            dep = 0
+            b_end = b_pos
+            while b_end < len(text):
+                if text[b_end] == "{":
+                    dep += 1
+                elif text[b_end] == "}":
+                    dep -= 1
+                    if dep == 0:
+                        break
+                b_end += 1
+            snip = text[m.start() : b_end + 1]
             if not _has_authz_call(snip):
                 add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Go ID route missing authz/ownership check")
     else:
@@ -2272,7 +2358,21 @@ def _scan_go_rust(
             re.I,
         ):
             ln = text[: m.start()].count("\n") + 1
-            snip = text[m.start() : m.end() + 400]
+            b_pos = text.find("{", m.end())
+            if b_pos != -1:
+                dep = 0
+                b_end = b_pos
+                while b_end < len(text):
+                    if text[b_end] == "{":
+                        dep += 1
+                    elif text[b_end] == "}":
+                        dep -= 1
+                        if dep == 0:
+                            break
+                    b_end += 1
+                snip = text[m.start() : b_end + 1]
+            else:
+                snip = text[m.start() : m.end() + 400]
             if not _has_authz_call(snip):
                 add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Rust ID route missing authz/ownership check")
     return findings
@@ -2297,11 +2397,12 @@ def _scan_java(
         )
 
     for m in re.finditer(
-        r"\bObjectInputStream\s*\([^)]*\)\s*\.readObject\s*\(|\bnew\s+ObjectInputStream\b",
+        r"\bObjectInputStream\s*\([^)]*\)\s*\.readObject\s*\(|\bnew\s+ObjectInputStream\b"
+        r"|\bnew\s+XMLDecoder\s*\(|\.(?:enableDefaultTyping|activateDefaultTyping)\s*\(",
         text,
     ):
         ln = text[: m.start()].count("\n") + 1
-        add("SEC_APP_UNSAFE_DESER_OR_EVAL", ln, "Java ObjectInputStream")
+        add("SEC_APP_UNSAFE_DESER_OR_EVAL", ln, "Java unsafe deserialization")
     for m in re.finditer(r"\bDocumentBuilderFactory\.newInstance\s*\(", text):
         ln = text[: m.start()].count("\n") + 1
         win_xxe = text[m.start() : m.end() + 300]
@@ -2315,52 +2416,144 @@ def _scan_java(
         text,
     ):
         add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Java dynamic SQL")
-    class_m = re.search(r"\b(?:class|interface)\s+[A-Za-z_]\w*", text)
+    masked = _mask_c_strings_keep_offsets(text)
+    class_m = re.search(r"\b(?:class|interface)\s+[A-Za-z_]\w*", masked)
     class_hdr = text[: class_m.start()] if class_m else ""
     class_authz = bool(
         re.search(r"@(?:PreAuthorize|Secured|RolesAllowed)\b", class_hdr)
     )
+    client_spans: list[tuple[int, int]] = []
+    n_txt = len(masked)
+    for cm in re.finditer(r"@RegisterRestClient\b", masked):
+        pos = cm.end()
+        while pos < n_txt:
+            while pos < n_txt and masked[pos].isspace():
+                pos += 1
+            if pos < n_txt and masked[pos] == "(":
+                pos = _extract_balanced_call(masked, pos)
+                if pos == -1:
+                    break
+                pos += 1
+            elif pos < n_txt and masked[pos] == "@":
+                am = re.match(r"@[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", masked[pos:])
+                if not am:
+                    break
+                pos += am.end()
+            else:
+                km = re.match(
+                    r"(?:public|protected|private|abstract|static|final|sealed|non-sealed)\b",
+                    masked[pos:],
+                )
+                if km:
+                    pos += km.end()
+                else:
+                    break
+        if pos < 0 or pos >= n_txt:
+            continue
+        hm = re.match(r"(?:interface|class)\s+[A-Za-z_]\w*[^{;]*\{", masked[pos:])
+        if not hm:
+            continue
+        brace_pos = pos + hm.end() - 1
+        depth = 0
+        c_end = brace_pos
+        while c_end < n_txt:
+            if masked[c_end] == "{":
+                depth += 1
+            elif masked[c_end] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            c_end += 1
+        client_spans.append((cm.start(), c_end))
+    local_java_defs = set(
+        re.findall(
+            r"\b(?:(?:public|private|protected|static|final)\s+)*[\w<>\[\]]+\s+([A-Za-z_]\w*)\s*\(",
+            text,
+        )
+    )
     for m in re.finditer(
-        r"@(?:Get|Post|Put|Patch|Delete|Request)Mapping\s*\([^)]*\{[^}]*id[^}]*\}[^)]*\)",
+        r"@(?:(?:Get|Post|Put|Patch|Delete|Request)Mapping|Path)\s*\([^)]*\{[^}]*id[^}]*\}[^)]*\)",
         text,
         re.I,
     ):
-        if class_authz:
+        if class_authz or any(s <= m.start() <= e for s, e in client_spans):
             continue
         ln = text[: m.start()].count("\n") + 1
-        brace = text.find("{", m.end())
+        ann_start = m.start()
+        while ann_start > 0:
+            j = ann_start - 1
+            while j >= 0 and masked[j].isspace():
+                j -= 1
+            if j < 0:
+                break
+            if masked[j] == ")":
+                p_dep = 0
+                k = j
+                while k >= 0:
+                    if masked[k] == ")":
+                        p_dep += 1
+                    elif masked[k] == "(":
+                        p_dep -= 1
+                        if p_dep == 0:
+                            break
+                    k -= 1
+                if k < 0 or p_dep != 0:
+                    break
+                j = k - 1
+                while j >= 0 and masked[j].isspace():
+                    j -= 1
+            if j >= 0 and (masked[j].isalnum() or masked[j] == "_"):
+                while j >= 0 and (masked[j].isalnum() or masked[j] in "_."):
+                    j -= 1
+                if j >= 0 and masked[j] == "@":
+                    ann_start = j
+                    continue
+            break
+        brace = masked.find("{", m.end())
         if brace == -1:
-            win = text[m.start() : m.end() + 300]
+            win = text[ann_start : m.end() + 300]
         else:
             depth = 0
             b_end = brace
-            while b_end < len(text):
-                if text[b_end] == "{":
+            while b_end < n_txt:
+                if masked[b_end] == "{":
                     depth += 1
-                elif text[b_end] == "}":
+                elif masked[b_end] == "}":
                     depth -= 1
                     if depth == 0:
                         break
                 b_end += 1
-            win = text[m.start() : b_end + 1]
-        has_authz = bool(
-            re.search(
-                r"@PreAuthorize|@Secured|@RolesAllowed|SecurityContextHolder|AccessDenied|40[13]",
-                win,
-                re.I,
-            )
-        )
+            win = text[ann_start : b_end + 1]
+        code_win = _strip_c_strings_keep_lines(win)
+        has_authz = bool(_AUTHZ_SEMANTIC_RE.search(code_win))
         if not has_authz and repo_authz_helpers:
-            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", win):
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", code_win):
                 cn = cm.group(1)
-                short = cn.rsplit(".", 1)[-1]
-                if f"{cur_module}.{cn}" in repo_authz_helpers or any(
-                    a.endswith(f".{short}") for a in repo_authz_helpers
-                ):
-                    has_authz = True
-                    break
+                if "." not in cn:
+                    if cur_module and f"{cur_module}.{cn}" in repo_authz_helpers:
+                        has_authz = True
+                        break
+                    if cn not in local_java_defs and any(
+                        a.endswith(f".{cn}") for a in repo_authz_helpers
+                    ):
+                        has_authz = True
+                        break
+                else:
+                    pkg_prefix, short = cn.rsplit(".", 1)
+                    if cn in repo_authz_helpers or (
+                        cur_module and f"{cur_module}.{cn}" in repo_authz_helpers
+                    ):
+                        has_authz = True
+                        break
+                    if any(
+                        a.endswith(f".{short}") and pkg_prefix in a.split(".")[:-1]
+                        for a in repo_authz_helpers
+                    ):
+                        has_authz = True
+                        break
         if not has_authz:
-            add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Spring ID route missing authz/ownership check")
+            kind = "JAX-RS" if m.group(0).lstrip().lower().startswith("@path") else "Spring"
+            add("SEC_APP_BOLA_MISSING_AUTHZ", ln, f"{kind} ID route missing authz/ownership check")
     return findings
 
 
@@ -2690,14 +2883,15 @@ def _scan_js_ts(
                 if end_p > m_route.end()
                 else text[m_route.end() : m_route.end() + 200]
             )
+            code_tail = _strip_c_strings_keep_lines(tail_snip)
             if (
-                not BOLA_AUTHZ_RE.search(tail_snip)
+                not BOLA_AUTHZ_RE.search(code_tail)
                 and not re.search(
                     r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
-                    tail_snip,
+                    code_tail,
                 )
                 and not _js_snip_has_authz_helper(
-                    tail_snip, js_imports, cur_module, repo_authz_helpers
+                    code_tail, js_imports, cur_module, repo_authz_helpers
                 )
             ):
                 add(
@@ -2713,10 +2907,13 @@ def _scan_js_ts(
             ):
                 ln = text[: m_nest.start()].count("\n") + 1
                 win = text[max(0, m_nest.start() - 120) : m_nest.end() + 240]
+                code_win = _strip_c_strings_keep_lines(win)
                 if not re.search(
-                    r"(?:@UseGuards|req\.user|currentUser|authorize|403|forbidden)", win, re.I
+                    r"(?:@UseGuards|req\.user|currentUser|HttpStatus\.FORBIDDEN|\.(?:status|sendStatus)\s*\(\s*403\s*\))",
+                    code_win,
+                    re.I,
                 ) and not _js_snip_has_authz_helper(
-                    win, js_imports, cur_module, repo_authz_helpers
+                    code_win, js_imports, cur_module, repo_authz_helpers
                 ):
                     add(
                         "SEC_APP_BOLA_MISSING_AUTHZ",
@@ -3317,13 +3514,19 @@ def check_path_report(
             idx_root = target.parent
     if pre_index is not None:
         idx_root = Path(pre_index.root)
-        repo_authz_helpers: frozenset[str] = frozenset(pre_index.authz_helpers_fqn)
+        idx_obj: repo_index.RepoIndex | None = pre_index
+    elif py_candidates or js_ts_candidates or go_rs_candidates or java_candidates:
+        idx_obj = repo_index.build_repo_index(idx_root, only_files=only_idx)
     else:
-        repo_authz_helpers = (
-            frozenset(repo_index.build_repo_index(idx_root, only_files=only_idx).authz_helpers_fqn)
-            if (py_candidates or js_ts_candidates or go_rs_candidates or java_candidates)
-            else frozenset()
-        )
+        idx_obj = None
+    if idx_obj is not None:
+        authz_by_lang = {
+            lg: idx_obj.authz_helpers_for_lang(lg)
+            for lg in ("python", "js_ts", "go", "rust", "java")
+        }
+    else:
+        authz_by_lang = {}
+    repo_authz_helpers: frozenset[str] = authz_by_lang.get("python", frozenset())
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -3393,13 +3596,20 @@ def check_path_report(
             continue
         rel = p.name if is_single else p.relative_to(target).as_posix()
         cached = parsed_cache.get(p)
-        text = cached[0] if cached is not None else _read_text_safely(p)
+        if cached is not None:
+            text = cached[0]
+            read_err: str | None = None
+        else:
+            text, read_err = gate_common.read_source_safely(p)
         if text is None:
-            unknowns.append(
-                UnknownItem(
-                    "SEC_DECODE_ERROR", rel, 1, messages.get("SEC_DECODE_ERROR", "Decode error")
+            if read_err and read_err.startswith("file_too_large:"):
+                unknowns.append(UnknownItem("SEC_FILE_TOO_LARGE", rel, 1, read_err))
+            else:
+                unknowns.append(
+                    UnknownItem(
+                        "SEC_DECODE_ERROR", rel, 1, messages.get("SEC_DECODE_ERROR", "Decode error")
+                    )
                 )
-            )
             continue
         ext = p.suffix.lower()
         is_gen = not is_single and gate_common.is_generated_file(p)
@@ -3427,7 +3637,7 @@ def check_path_report(
                 scan_src,
                 js_rel_idx if is_single else rel,
                 messages,
-                repo_authz_helpers=repo_authz_helpers,
+                repo_authz_helpers=authz_by_lang.get("js_ts", frozenset()),
                 cur_module=repo_index.rel_to_module(js_rel_idx),
             )
             if is_single:
@@ -3446,13 +3656,28 @@ def check_path_report(
             gr_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
             )
+            gr_authz = authz_by_lang.get(repo_index.lang_for_path(p), frozenset())
+            cur_dir = Path(gr_rel_idx).parent.as_posix()
+            same_pkg_defs: set[str] = set()
+            same_pkg_authz: set[str] = set()
+            if idx_obj is not None:
+                for o_rel, o_syms in idx_obj.defined_symbols.items():
+                    if o_rel.endswith(ext) and Path(o_rel).parent.as_posix() == cur_dir:
+                        same_pkg_defs.update(o_syms)
+                for afqn in gr_authz:
+                    amod, ashort = afqn.rsplit(".", 1)
+                    amod_dir = "/".join(amod.split(".")[:-1]) or "."
+                    if amod_dir == cur_dir:
+                        same_pkg_authz.add(ashort)
             f_gr = _scan_go_rust(
                 text,
                 gr_rel_idx if is_single else rel,
                 ext,
                 messages,
-                repo_authz_helpers=repo_authz_helpers,
+                repo_authz_helpers=gr_authz,
                 cur_module=repo_index.rel_to_module(gr_rel_idx),
+                same_pkg_defs=same_pkg_defs,
+                same_pkg_authz=same_pkg_authz,
             )
             if is_single:
                 f_gr = [
@@ -3468,7 +3693,7 @@ def check_path_report(
                 text,
                 jv_rel_idx if is_single else rel,
                 messages,
-                repo_authz_helpers=repo_authz_helpers,
+                repo_authz_helpers=authz_by_lang.get("java", frozenset()),
                 cur_module=repo_index.rel_to_module(jv_rel_idx),
             )
             if is_single:

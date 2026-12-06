@@ -293,8 +293,11 @@ def walk_files_pruned(
     out: list[Path] = []
     try:
         is_git_root = (root / ".git").exists()
+        has_git_ancestor = is_git_root or bool(os.environ.get("GIT_DIR")) or any(
+            (p / ".git").exists() for p in root.parents
+        )
         use_git = is_git_root
-        if not use_git:
+        if not use_git and has_git_ancestor:
             top = subprocess.run(
                 ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
                 capture_output=True,
@@ -359,6 +362,26 @@ def walk_files_pruned(
                     continue
             out.append(dp / fn)
     return out
+
+
+DEFAULT_MAX_SOURCE_BYTES = 2_000_000
+
+
+def read_source_safely(
+    path: Path, max_bytes: int = DEFAULT_MAX_SOURCE_BYTES
+) -> tuple[str | None, str | None]:
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return None, f"read_error:{exc}"
+    if size > max_bytes:
+        return None, f"file_too_large:{size}>{max_bytes}"
+    try:
+        return path.read_text(encoding="utf-8-sig"), None
+    except UnicodeDecodeError as exc:
+        return None, f"decode_error:{exc}"
+    except OSError as exc:
+        return None, f"read_error:{exc}"
 
 
 def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any]:

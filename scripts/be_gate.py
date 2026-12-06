@@ -719,6 +719,22 @@ def _scan_py_prod_boundary(
             )
 
 
+def _read_be_source(
+    path: Path, rel_str: str, messages: dict[str, str]
+) -> tuple[str | None, UnknownItem | None]:
+    text, err = gate_common.read_source_safely(path)
+    if text is not None:
+        return text, None
+    if err and err.startswith("file_too_large:"):
+        return None, UnknownItem("BE_FILE_TOO_LARGE", rel_str, 1, err)
+    return None, UnknownItem(
+        "BE_DECODE_ERROR",
+        rel_str,
+        1,
+        messages.get("BE_DECODE_ERROR", (err or "decode error")[:120]),
+    )
+
+
 def _scan_python_file(
     path: Path,
     rel_path: Path,
@@ -730,10 +746,12 @@ def _scan_python_file(
     rel_str = rel_path.as_posix()
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
+    source, read_unk = _read_be_source(path, rel_str, messages)
+    if source is None:
+        return [], [read_unk] if read_unk is not None else []
     try:
-        source = path.read_text(encoding="utf-8-sig")
         tree = gate_common.parse_python_ast(source, filename=rel_str)
-    except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+    except SyntaxError as exc:
         unknowns.append(UnknownItem("BE_PARSE_ERROR", rel_str, 1, str(exc)[:120]))
         return findings, unknowns
 
@@ -1590,14 +1608,9 @@ def _scan_js_ts_file(
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
-    try:
-        raw = js_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [], [
-            UnknownItem(
-                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
-            )
-        ]
+    raw, read_unk = _read_be_source(js_path, rel_str, messages)
+    if raw is None:
+        return [], [read_unk] if read_unk is not None else []
     cleaned = _strip_js_comments_keep_lines(raw)
     findings: list[Finding] = []
     if _is_js_test_file(rel_path, root_is_test_dir):
@@ -2081,6 +2094,44 @@ def _match_repo_io_helper(
     return short in repo_io_helpers
 
 
+def _is_zero_go_timeout(tval: str, zero_consts: set[str]) -> bool:
+    s = tval.strip()
+    return bool(
+        re.fullmatch(r"(?:0+(?:\.0+)?|time\.Duration\s*\(\s*0+\s*\))", s)
+        or re.match(r"^-\s*\d", s)
+        or re.match(r"^0+(?:\.0+)?\s*\*", s)
+        or re.search(r"\*\s*0+(?:\.0+)?\b", s)
+        or s in zero_consts
+        or any(
+            re.search(rf"(?:^|\*)\s*{re.escape(zc)}\s*(?:\*|$)", s)
+            for zc in zero_consts
+        )
+    )
+
+
+def _collect_go_zero_consts(cleaned: str) -> set[str]:
+    const_defs: list[tuple[str, str]] = []
+    for cm in re.finditer(
+        r"\bconst\s+([A-Za-z_]\w*)(?:\s+[A-Za-z_][\w.]*)?\s*=\s*([^\n;]+)", cleaned
+    ):
+        const_defs.append((cm.group(1), cm.group(2)))
+    for gm in re.finditer(r"\bconst\s*\(([^)]*)\)", cleaned, re.S):
+        for ln in gm.group(1).splitlines():
+            lm = re.match(r"^\s*([A-Za-z_]\w*)(?:\s+[A-Za-z_][\w.]*)?\s*=\s*([^\n;]+)", ln)
+            if lm:
+                const_defs.append((lm.group(1), lm.group(2)))
+    zero_consts: set[str] = set()
+    for _ in range(3):
+        changed = False
+        for cname, crhs in const_defs:
+            if cname not in zero_consts and _is_zero_go_timeout(crhs, zero_consts):
+                zero_consts.add(cname)
+                changed = True
+        if not changed:
+            break
+    return zero_consts
+
+
 def _scan_go_file(
     go_path: Path,
     rel_path: Path,
@@ -2090,14 +2141,9 @@ def _scan_go_file(
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
-    try:
-        raw = go_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [], [
-            UnknownItem(
-                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
-            )
-        ]
+    raw, read_unk = _read_be_source(go_path, rel_str, messages)
+    if raw is None:
+        return [], [read_unk] if read_unk is not None else []
     if _is_go_test_file(rel_path, root_is_test_dir):
         return [], []
     cleaned = _strip_js_comments_keep_lines(raw)
@@ -2117,6 +2163,99 @@ def _scan_go_file(
                 f"{m.group(0).strip()} uses http.DefaultClient with no timeout",
             )
         )
+    zero_consts = _collect_go_zero_consts(cleaned)
+    for m_hc in re.finditer(r"\bhttp\.Client\s*\{", cleaned):
+        line_start = cleaned.rfind("\n", 0, m_hc.start()) + 1
+        line_prefix = cleaned[line_start : m_hc.start()]
+        if re.search(r"\bfunc\b[^\n]*\)\s*\*?$", line_prefix.strip()):
+            continue
+        client_lit, _ = _extract_brace_block(cleaned, m_hc.end() - 1)
+        tm = re.search(r"\bTimeout\s*:\s*([^,\n}]+)", client_lit)
+        has_pos_timeout = False
+        if tm is not None:
+            has_pos_timeout = not _is_zero_go_timeout(tm.group(1), zero_consts)
+        if not has_pos_timeout:
+            assign_m = re.search(r"\b([A-Za-z_]\w*)\s*:?=\s*&?$", line_prefix.strip())
+            if assign_m:
+                cvar = assign_m.group(1)
+                fn_hdr_pos = cleaned.rfind("\nfunc ", 0, m_hc.start())
+                if fn_hdr_pos == -1 and cleaned.startswith("func "):
+                    fn_hdr_pos = 0
+                fn_open = cleaned.find("{", max(0, fn_hdr_pos))
+                if fn_hdr_pos != -1 and fn_open != -1 and fn_open < m_hc.start():
+                    fn_scope, _ = _extract_brace_block(cleaned, fn_open)
+                    m_to = re.search(rf"\b{re.escape(cvar)}\.Timeout\s*=\s*([^;\n]+)", fn_scope)
+                    if m_to and not _is_zero_go_timeout(m_to.group(1), zero_consts):
+                        has_pos_timeout = True
+        if not has_pos_timeout:
+            findings.append(
+                Finding(
+                    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                    "error",
+                    rel_str,
+                    cleaned[: m_hc.start()].count("\n") + 1,
+                    msg,
+                    "http.Client{} initialized without positive Timeout",
+                )
+            )
+    for m_do in re.finditer(
+        r"\b([A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:?=\s*[^;\n]+\.(?:Do|Get|Post)\s*\(",
+        cleaned,
+    ):
+        resp_var = m_do.group(1)
+        fn_hdr_pos = cleaned.rfind("\nfunc ", 0, m_do.start())
+        if fn_hdr_pos == -1 and cleaned.startswith("func "):
+            fn_hdr_pos = 0
+        fn_open = cleaned.find("{", max(0, fn_hdr_pos))
+        if fn_hdr_pos != -1 and fn_open != -1 and fn_open < m_do.start():
+            fn_sig = cleaned[fn_hdr_pos:fn_open]
+            if "*http.Response" in fn_sig:
+                continue
+            scope, _ = _extract_brace_block(cleaned, fn_open)
+        else:
+            scope = cleaned[m_do.end() :]
+        aliases = {resp_var}
+        for am in re.finditer(
+            rf"\b([A-Za-z_]\w*)\s*:?=\s*{re.escape(resp_var)}\b", scope
+        ):
+            aliases.add(am.group(1))
+        alias_pat = "|".join(re.escape(a) for a in aliases)
+        if not re.search(rf"\b(?:{alias_pat})\.Body\.Close\s*\(", scope):
+            findings.append(
+                Finding(
+                    "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                    "error",
+                    rel_str,
+                    cleaned[: m_do.start()].count("\n") + 1,
+                    messages.get(
+                        "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                        "Close HTTP response body with defer resp.Body.Close()",
+                    ),
+                    f"{resp_var}.Body.Close() missing after HTTP call",
+                )
+            )
+    for m_h in re.finditer(
+        r"\bfunc\b[^{;\n]*\([^)]*(?:http\.ResponseWriter|"
+        r"\*gin\.Context|\*echo\.Context|fiber\.Ctx)[^)]*\)\s*\{",
+        cleaned,
+    ):
+        body, _ = _extract_brace_block(cleaned, m_h.end() - 1)
+        m_ctx = re.search(
+            r"\b(?:QueryContext|ExecContext|NewRequestWithContext)"
+            r"\s*\([^)]*\bcontext\.(?:Background|TODO)\s*\(",
+            body,
+        )
+        if m_ctx:
+            findings.append(
+                Finding(
+                    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                    "error",
+                    rel_str,
+                    cleaned[: m_h.end() - 1 + m_ctx.start()].count("\n") + 1,
+                    msg,
+                    "context.Background()/TODO() used in HTTP handler instead of request context",
+                )
+            )
     for m_lp in re.finditer(r"\bfor\b[^{;\n]*(?:\{|[^{]*\{)", cleaned):
         b_start = m_lp.end() - 1
         depth = 0
@@ -2232,6 +2371,49 @@ def _strip_rust_comments_keep_lines(text: str) -> str:
     return "".join(out)
 
 
+def _extract_brace_block(text: str, open_idx: int) -> tuple[str, int]:
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx : i + 1], i
+        i += 1
+    return text[open_idx:], n - 1
+
+
+def _extract_paren_span(text: str, open_idx: int) -> tuple[int, int]:
+    depth = 0
+    i = open_idx
+    n = len(text)
+    quote: str | None = None
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\" and quote != "`":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'", "`"):
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return open_idx, i
+        i += 1
+    return open_idx, n - 1
+
+
 def _scan_rust_file(
     rs_path: Path,
     rel_path: Path,
@@ -2241,14 +2423,9 @@ def _scan_rust_file(
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
     rel_str = rel_path.as_posix()
-    try:
-        raw = rs_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [], [
-            UnknownItem(
-                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
-            )
-        ]
+    raw, read_unk = _read_be_source(rs_path, rel_str, messages)
+    if raw is None:
+        return [], [read_unk] if read_unk is not None else []
     if _is_rust_test_file(rel_path, root_is_test_dir):
         return [], []
     cleaned = _mask_rust_cfg_test(_strip_rust_comments_keep_lines(raw))
@@ -2300,6 +2477,81 @@ def _scan_rust_file(
                         )
                     )
                     break
+    for m_afn in re.finditer(r"\basync\s+fn\b[^{;]*\{", cleaned):
+        b_start = m_afn.end() - 1
+        body, _ = _extract_brace_block(cleaned, b_start)
+        sb_spans: list[tuple[int, int]] = []
+        for m_sb in re.finditer(r"\bspawn_blocking\s*\(", body):
+            sb_spans.append(_extract_paren_span(body, m_sb.end() - 1))
+        for bm in re.finditer(
+            r"\b(?:std::thread::sleep|"
+            r"std::fs::(?:read|read_to_string|write|open|create|metadata|copy|remove_file)|"
+            r"reqwest::blocking::\w+)\s*\(",
+            body,
+        ):
+            if any(s <= bm.start() <= e for s, e in sb_spans):
+                continue
+            findings.append(
+                Finding(
+                    "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                    "error",
+                    rel_str,
+                    cleaned[: b_start + bm.start()].count("\n") + 1,
+                    messages.get(
+                        "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                        "Avoid blocking calls inside async Rust functions",
+                    ),
+                    f"blocking call in async fn: {bm.group(0).rstrip('(').strip()}",
+                )
+            )
+        for lm in re.finditer(
+            r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*=\s*([^;\n]+)\.(?:lock|try_lock)\s*\(",
+            body,
+        ):
+            recv_expr = lm.group(2)
+            tail = body[lm.end() :]
+            paren_end = tail.find(")")
+            after_call = tail[paren_end + 1 :] if paren_end != -1 else tail
+            if "tokio::sync" in recv_expr or re.match(r"\s*(?:\?\s*)?\.await\b", after_call):
+                continue
+            guard = lm.group(1)
+            async_blk_spans: list[tuple[int, int]] = []
+            for m_ab in re.finditer(r"\basync(?:\s+move)?\s*\{", tail):
+                _, ab_end = _extract_brace_block(tail, m_ab.end() - 1)
+                async_blk_spans.append((m_ab.end() - 1, ab_end))
+            dropped_in_scope = False
+            for await_m in re.finditer(r"\.await\b", tail):
+                before_await = tail[: await_m.start()]
+                if before_await.count("{") < before_await.count("}"):
+                    break
+                for dm in re.finditer(rf"\bdrop\s*\(\s*{re.escape(guard)}\s*\)", before_await):
+                    pre_drop = before_await[: dm.start()]
+                    if pre_drop.count("{") != pre_drop.count("}"):
+                        continue
+                    stmt_start = max(pre_drop.rfind(";"), pre_drop.rfind("{"), pre_drop.rfind("="))
+                    stmt_pre = pre_drop[stmt_start + 1 :]
+                    if re.search(r"\|[^|\n]*\|\s*$", stmt_pre):
+                        continue
+                    dropped_in_scope = True
+                    break
+                if dropped_in_scope:
+                    break
+                if any(s < await_m.start() < e for s, e in async_blk_spans):
+                    continue
+                findings.append(
+                    Finding(
+                        "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                        "error",
+                        rel_str,
+                        cleaned[: b_start + lm.start()].count("\n") + 1,
+                        messages.get(
+                            "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                            "Sync lock guard held across .await can deadlock executor",
+                        ),
+                        f"sync lock guard '{guard}' held across .await",
+                    )
+                )
+                break
     rs_peak = _max_brace_nesting(cleaned)
     if rs_peak > 6:
         findings.append(
@@ -2318,6 +2570,38 @@ def _scan_rust_file(
     return findings, []
 
 
+def _find_enclosing_java_method_open(cleaned: str, pos: int) -> int:
+    ctrl_kw = {"if", "for", "while", "switch", "catch", "synchronized"}
+    cands = [
+        m.end() - 1
+        for m in re.finditer(r"\)\s*(?:throws\s+[\w.,\s]+)?\{", cleaned[:pos])
+    ]
+    for open_idx in reversed(cands):
+        close_p = cleaned.rfind(")", 0, open_idx)
+        if close_p == -1:
+            continue
+        depth = 0
+        p_start = -1
+        for i in range(close_p, -1, -1):
+            if cleaned[i] == ")":
+                depth += 1
+            elif cleaned[i] == "(":
+                depth -= 1
+                if depth == 0:
+                    p_start = i
+                    break
+        if p_start == -1:
+            continue
+        pre = cleaned[:p_start].rstrip()
+        kw_m = re.search(r"([A-Za-z_]\w*)$", pre)
+        if kw_m and kw_m.group(1) in ctrl_kw:
+            continue
+        _, block_end = _extract_brace_block(cleaned, open_idx)
+        if block_end >= pos:
+            return open_idx
+    return -1
+
+
 def _scan_java_file(
     java_path: Path,
     rel_path: Path,
@@ -2330,14 +2614,9 @@ def _scan_java_file(
     norm = rel_str.lower()
     if root_is_test_dir or "/src/test/" in norm or norm.endswith("test.java"):
         return [], []
-    try:
-        raw = java_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
-        return [], [
-            UnknownItem(
-                "BE_DECODE_ERROR", rel_str, 1, messages.get("BE_DECODE_ERROR", str(exc)[:120])
-            )
-        ]
+    raw, read_unk = _read_be_source(java_path, rel_str, messages)
+    if raw is None:
+        return [], [read_unk] if read_unk is not None else []
     cleaned = _strip_js_comments_keep_lines(raw)
     findings: list[Finding] = []
     for m in re.finditer(r"\bcatch\s*\([^)]+\)\s*\{\s*\}", cleaned):
@@ -2386,6 +2665,101 @@ def _scan_java_file(
                         )
                     )
                     break
+    try_hdr_spans = [
+        _extract_paren_span(cleaned, mt.end() - 1)
+        for mt in re.finditer(r"\btry\s*\(", cleaned)
+    ]
+    class_spans: list[tuple[int, int, bool]] = []
+    for mc in re.finditer(r"\bclass\s+[A-Za-z_]\w*[^{]*\{", cleaned):
+        c_open = mc.end() - 1
+        c_body, c_end = _extract_brace_block(cleaned, c_open)
+        c_ac = bool(re.search(r"\bimplements\b[^{]*\b(?:AutoCloseable|Closeable)\b", mc.group(0)))
+        class_spans.append((c_open, c_end, c_ac))
+    for m_res in re.finditer(
+        r"\bnew\s+(?:FileInputStream|FileOutputStream|BufferedReader|BufferedWriter|"
+        r"InputStreamReader|OutputStreamWriter|Socket|ServerSocket)\s*\("
+        r"|\bDriverManager\.getConnection\s*\(",
+        cleaned,
+    ):
+        if any(s <= m_res.start() <= e for s, e in try_hdr_spans):
+            continue
+        stmt_cut = max(
+            cleaned.rfind(";", 0, m_res.start()),
+            cleaned.rfind("{", 0, m_res.start()),
+            cleaned.rfind("}", 0, m_res.start()),
+        )
+        stmt_hdr = cleaned[stmt_cut + 1 : m_res.start()]
+        assign_m = re.search(r"\b([A-Za-z_]\w*)\s*=\s*$", stmt_hdr)
+        var_name = assign_m.group(1) if assign_m else ""
+        method_open = _find_enclosing_java_method_open(cleaned, m_res.start())
+        if method_open == -1:
+            method_open = cleaned.rfind("{", 0, m_res.start())
+        if method_open != -1:
+            scope_tail, _ = _extract_brace_block(cleaned, method_open)
+        else:
+            scope_tail = cleaned[m_res.end() :]
+        close_pat = (
+            rf"\b(?:this\.)?{re.escape(var_name)}\.close\s*\("
+            rf"|\bcloseQuietly\s*\(\s*(?:this\.)?{re.escape(var_name)}\b"
+            rf"|\b{re.escape(var_name)}\s*::\s*close\b"
+            rf"|\btry\s*\([^)]*\b{re.escape(var_name)}\b"
+        )
+        if var_name and re.search(close_pat, scope_tail):
+            continue
+        enc_class = [c for c in class_spans if c[0] <= m_res.start() <= c[1]]
+        if enc_class and var_name:
+            c_open, c_end, c_ac = enc_class[-1]
+            c_body = cleaned[c_open : c_end + 1]
+            top_chars: list[str] = []
+            c_depth = 0
+            for ch in c_body:
+                if ch == "{":
+                    c_depth += 1
+                    if c_depth == 1:
+                        top_chars.append(ch)
+                elif ch == "}":
+                    if c_depth == 1:
+                        top_chars.append(ch)
+                    c_depth = max(0, c_depth - 1)
+                elif c_depth == 1:
+                    top_chars.append(ch)
+            class_top = "".join(top_chars)
+            is_field = bool(
+                re.search(
+                    rf"\b[A-Za-z_][\w<>\[\],.?]*\s+{re.escape(var_name)}\s*(?:=|;)",
+                    class_top,
+                )
+            )
+            if (c_ac or is_field) and re.search(close_pat, c_body):
+                continue
+        findings.append(
+            Finding(
+                "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                "error",
+                rel_str,
+                cleaned[: m_res.start()].count("\n") + 1,
+                messages.get(
+                    "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                    "Use try-with-resources or close() for Java I/O/DB resources",
+                ),
+                "Java resource without try-with-resources or close()",
+            )
+        )
+    java_peak = _max_brace_nesting(cleaned)
+    if java_peak > 6:
+        findings.append(
+            Finding(
+                "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                "warning",
+                rel_str,
+                1,
+                messages.get(
+                    "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+                    "High nesting depth in Java module; simplify control flow",
+                ),
+                f"max brace nesting {java_peak} > 6",
+            )
+        )
     return findings, []
 
 
@@ -2541,18 +2915,12 @@ def check_path_report(
     else:
         idx_obj = None
     if idx_obj is not None:
-        unambiguous_io_shorts = {
-            s
-            for s in idx_obj.io_helpers
-            if all(
-                f"{m}.{s}" in idx_obj.io_helpers_fqn
-                for m, syms in idx_obj.module_symbols.items()
-                if s in syms
-            )
+        io_by_lang: dict[str, frozenset[str]] = {
+            lg: idx_obj.io_helpers_for_lang(lg)
+            for lg in ("python", "js_ts", "go", "rust", "java")
         }
-        repo_io_helpers: frozenset[str] = frozenset(idx_obj.io_helpers_fqn) | unambiguous_io_shorts
     else:
-        repo_io_helpers = frozenset()
+        io_by_lang = {}
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
@@ -2570,7 +2938,7 @@ def check_path_report(
                     messages,
                     root_is_test_dir,
                     gate_common.is_generated_file(py_path),
-                    repo_io_helpers,
+                    io_by_lang.get(repo_index.lang_for_path(py_path), frozenset()),
                     repo_index.rel_to_module(
                         py_path.relative_to(idx_root).as_posix()
                         if py_path.is_relative_to(idx_root)
@@ -2597,7 +2965,7 @@ def check_path_report(
                     messages,
                     root_is_test_dir,
                     is_dir_target and gate_common.is_generated_file(py_path),
-                    repo_io_helpers,
+                    io_by_lang.get(repo_index.lang_for_path(py_path), frozenset()),
                     repo_index.rel_to_module(
                         py_path.relative_to(idx_root).as_posix()
                         if py_path.is_relative_to(idx_root)

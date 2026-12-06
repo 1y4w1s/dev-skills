@@ -1057,6 +1057,69 @@ class TestBeGate(unittest.TestCase):
             rep = be_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "PASS", rep.findings)
 
+    def test_read_source_safely_guards_oversized_and_decode_errors(self) -> None:
+        import gate_common
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            giant = base / "giant.js"
+            giant.write_text("x" * 64, encoding="utf-8")
+            text, err = gate_common.read_source_safely(giant, max_bytes=32)
+            self.assertIsNone(text)
+            self.assertTrue(err and err.startswith("file_too_large:"), err)
+
+            bad_enc = base / "legacy.py"
+            bad_enc.write_bytes(b"\xff\xfe\x00\x80")
+            text2, err2 = gate_common.read_source_safely(bad_enc)
+            self.assertIsNone(text2)
+            self.assertTrue(err2 and err2.startswith("decode_error:"), err2)
+
+    def test_java_if_before_close_go_zero_const_mul_and_rust_drop_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "Reader.java").write_text(
+                "import java.io.*;\n"
+                "public class Reader {\n"
+                "    public int readOne(String p, boolean flag) throws Exception {\n"
+                "        if (flag) { log(); }\n"
+                "        FileInputStream fis = new FileInputStream(p);\n"
+                "        fis.close();\n"
+                "        return 0;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "client.go").write_text(
+                'package main\nimport ("net/http"; "time")\n'
+                "const defaultTimeout = time.Second * 0\n"
+                "var c = &http.Client{Timeout: defaultTimeout}\n",
+                encoding="utf-8",
+            )
+            (base / "state.rs").write_text(
+                "pub async fn bad1(m: &std::sync::Mutex<i32>, cond: bool) {\n"
+                "    let g = m.lock();\n"
+                "    if cond { drop(g); }\n"
+                "    do_io().await;\n"
+                "}\n"
+                "pub async fn bad2(m: &std::sync::Mutex<i32>) {\n"
+                "    let g = m.lock();\n"
+                "    let _f = || drop(g);\n"
+                "    do_io().await;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            got = sorted((f.file, f.line, f.rule_id) for f in rep.findings)
+            self.assertEqual(
+                got,
+                [
+                    ("client.go", 4, "BE_GO_UNHANDLED_ERR_OR_GOROUTINE"),
+                    ("state.rs", 2, "BE_UNCLOSED_RESOURCE_OR_LEAK"),
+                    ("state.rs", 7, "BE_UNCLOSED_RESOURCE_OR_LEAK"),
+                ],
+                rep.findings,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

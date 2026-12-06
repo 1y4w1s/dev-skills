@@ -15,7 +15,7 @@ from typing import Any
 
 import gate_common
 
-CACHE_SCHEMA = 7
+CACHE_SCHEMA = 8
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
@@ -150,6 +150,21 @@ def _extract_brace_body(text: str, open_idx: int) -> str:
     return text[open_idx : min(n, open_idx + 1200)]
 
 
+def lang_for_path(path_or_rel: str | Path) -> str:
+    ext = Path(path_or_rel).suffix.lower()
+    if ext in PY_EXTS:
+        return "python"
+    if ext in JS_TS_EXTS:
+        return "js_ts"
+    if ext in GO_EXTS:
+        return "go"
+    if ext in RS_EXTS:
+        return "rust"
+    if ext in JAVA_EXTS:
+        return "java"
+    return ""
+
+
 @dataclass
 class RepoIndex:
     root: str
@@ -163,6 +178,48 @@ class RepoIndex:
     authz_helpers_fqn: set[str] = field(default_factory=set)
     io_helpers_fqn: set[str] = field(default_factory=set)
     module_symbols: dict[str, set[str]] = field(default_factory=dict)
+    authz_helpers_by_lang: dict[str, set[str]] = field(default_factory=dict)
+    io_helpers_by_lang: dict[str, set[str]] = field(default_factory=dict)
+    module_langs: dict[str, set[str]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.module_langs and self.defined_symbols:
+            for rel in self.defined_symbols:
+                lg = lang_for_path(rel)
+                if lg:
+                    self.module_langs.setdefault(rel_to_module(rel), set()).add(lg)
+        if not self.authz_helpers_by_lang and self.authz_helpers_fqn:
+            for fqn in self.authz_helpers_fqn:
+                mod = fqn.rsplit(".", 1)[0]
+                langs = self.module_langs.get(mod, set())
+                if len(langs) == 1:
+                    self.authz_helpers_by_lang.setdefault(next(iter(langs)), set()).add(fqn)
+        if not self.io_helpers_by_lang and self.io_helpers_fqn:
+            for fqn in self.io_helpers_fqn:
+                mod = fqn.rsplit(".", 1)[0]
+                langs = self.module_langs.get(mod, set())
+                if len(langs) == 1:
+                    self.io_helpers_by_lang.setdefault(next(iter(langs)), set()).add(fqn)
+
+    def io_helpers_for_lang(self, lang: str) -> frozenset[str]:
+        fqns = self.io_helpers_by_lang.get(lang, set())
+        if not fqns:
+            return frozenset()
+        lang_mods = {
+            m: syms
+            for m, syms in self.module_symbols.items()
+            if lang in self.module_langs.get(m, set())
+        }
+        shorts = {x.rsplit(".", 1)[-1] for x in fqns}
+        unambiguous = {
+            s
+            for s in shorts
+            if all(f"{m}.{s}" in fqns for m, syms in lang_mods.items() if s in syms)
+        }
+        return frozenset(fqns) | unambiguous
+
+    def authz_helpers_for_lang(self, lang: str) -> frozenset[str]:
+        return frozenset(self.authz_helpers_by_lang.get(lang, set()))
 
 
 def rel_to_module(rel: str) -> str:
@@ -358,6 +415,72 @@ _RS_IO_CALL_RE = re.compile(
 )
 
 
+def resolve_go_imports(text: str) -> dict[str, str]:
+    imp: dict[str, str] = {}
+    for m in re.finditer(r"^\s*import\s+(?:([A-Za-z_]\w*|\.|_)\s+)?\"([^\"]+)\"", text, re.M):
+        alias, path = m.group(1), m.group(2)
+        if alias in {".", "_"}:
+            continue
+        pkg = path.rsplit("/", 1)[-1]
+        imp[alias or pkg] = path
+    for gm in re.finditer(r"\bimport\s*\(([^)]*)\)", text, re.S):
+        for ln in re.split(r"[;\n]", gm.group(1)):
+            sm = re.match(r"^\s*(?:([A-Za-z_]\w*|\.|_)\s+)?\"([^\"]+)\"", ln)
+            if not sm:
+                continue
+            alias, path = sm.group(1), sm.group(2)
+            if alias in {".", "_"}:
+                continue
+            pkg = path.rsplit("/", 1)[-1]
+            imp[alias or pkg] = path
+    return imp
+
+
+def resolve_rust_imports(text: str) -> dict[str, str]:
+    imp: dict[str, str] = {}
+
+    def _norm_prefix(raw_p: str) -> str:
+        parts = [p for p in raw_p.strip().split("::") if p and p not in {"crate", "self", "super"}]
+        return ".".join(parts)
+
+    for m in re.finditer(r"^\s*(?:pub\s+)?use\s+([^;\n]+);", text, re.M):
+        stmt = m.group(1).strip()
+        if "{" in stmt and "}" in stmt:
+            bm = re.match(r"^(.*?)::\{([^}]+)\}$", stmt)
+            if not bm:
+                continue
+            base = _norm_prefix(bm.group(1))
+            for item in bm.group(2).split(","):
+                tok = item.strip()
+                if not tok or tok == "*":
+                    continue
+                if " as " in tok:
+                    orig, alias = [x.strip() for x in tok.split(" as ", 1)]
+                    if orig == "self":
+                        if base:
+                            imp[alias] = base
+                    else:
+                        sub = _norm_prefix(orig)
+                        imp[alias] = f"{base}.{sub}" if base else sub
+                else:
+                    if tok == "self":
+                        if base:
+                            imp[base.rsplit(".", 1)[-1]] = base
+                    else:
+                        sub = _norm_prefix(tok)
+                        imp[tok.rsplit("::", 1)[-1]] = f"{base}.{sub}" if base else sub
+        elif " as " in stmt:
+            orig, alias = [x.strip() for x in stmt.split(" as ", 1)]
+            norm = _norm_prefix(orig)
+            if norm:
+                imp[alias] = norm
+        else:
+            norm = _norm_prefix(stmt)
+            if norm and not norm.endswith("*"):
+                imp[norm.rsplit(".", 1)[-1]] = norm
+    return imp
+
+
 def _ts_text(raw_b: bytes, node: Any) -> str:
     return raw_b[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
@@ -409,6 +532,7 @@ def _index_go(text: str, rel: str = "") -> dict[str, Any]:
     except Exception:
         used_ts = False
     if not used_ts:
+        imports.update(resolve_go_imports(text))
         for m in _GO_FN_RE.finditer(text):
             fname, params = m.group(1), m.group(2)
             syms.add(fname)
@@ -498,7 +622,7 @@ def _index_rust(text: str, rel: str = "") -> dict[str, Any]:
         "calls": calls,
         "authz": sorted(set(authz)),
         "io": sorted(set(io_fns)),
-        "imports": {},
+        "imports": resolve_rust_imports(text),
     }
 
 
@@ -638,6 +762,9 @@ def _cache_file_for(root: Path) -> Path:
     return Path(tempfile.gettempdir()) / f"dev_skills_idx_{key}.json"
 
 
+_LAST_PRUNE_MONOTONIC: dict[str, float] = {}
+
+
 def prune_stale_cache_files(
     cache_dir: Path | None = None,
     *,
@@ -646,18 +773,19 @@ def prune_stale_cache_files(
 ) -> int:
     target_dir = cache_dir or Path(tempfile.gettempdir())
     cutoff = time.time() - ttl_seconds
+    exclude_name = exclude.name if exclude is not None else None
     removed = 0
     try:
         with os.scandir(target_dir) as it:
             for entry in it:
-                if not (entry.name.startswith("dev_skills_idx_") and entry.name.endswith(".json")):
+                name = entry.name
+                if not (name.startswith("dev_skills_idx_") and name.endswith(".json")):
                     continue
-                fp = Path(entry.path)
-                if exclude is not None and fp == exclude:
+                if exclude_name is not None and name == exclude_name:
                     continue
                 try:
                     if entry.stat().st_mtime < cutoff:
-                        fp.unlink(missing_ok=True)
+                        Path(entry.path).unlink(missing_ok=True)
                         removed += 1
                 except OSError:
                     continue
@@ -776,9 +904,12 @@ def build_repo_index(
     call_edges: dict[str, list[str]] = {}
     authz_fqn: set[str] = set()
     io_fqn: set[str] = set()
+    authz_by_lang: dict[str, set[str]] = {}
+    io_by_lang: dict[str, set[str]] = {}
+    mod_langs: dict[str, set[str]] = {}
     module_symbols: dict[str, set[str]] = {}
     imports_by_mod: dict[str, dict[str, str]] = {}
-    calls_by_fqn: dict[str, list[str]] = {}
+    calls_by_fqn: dict[tuple[str, str], list[str]] = {}
     new_cache: dict[str, dict[str, Any]] = {}
     hits = 0
     indexed = 0
@@ -827,35 +958,55 @@ def build_repo_index(
         defined_symbols[rel] = syms
         all_symbols.update(syms)
         mod = rel_to_module(rel)
+        lg = lang_for_path(rel)
+        if lg:
+            mod_langs.setdefault(mod, set()).add(lg)
         module_symbols.setdefault(mod, set()).update(syms)
         imports_by_mod[mod] = dict(entry.get("imports", {}))
         for caller, callees in dict(entry.get("calls", {})).items():
             call_edges[f"{rel}:{caller}"] = list(callees)
-            calls_by_fqn[f"{mod}.{caller}"] = list(callees)
+            calls_by_fqn[(lg, f"{mod}.{caller}")] = list(callees)
         for a_fn in entry.get("authz", []):
-            authz_fqn.add(f"{mod}.{a_fn}")
+            fqn = f"{mod}.{a_fn}"
+            authz_fqn.add(fqn)
+            if lg:
+                authz_by_lang.setdefault(lg, set()).add(fqn)
         for i_fn in entry.get("io", []):
-            io_fqn.add(f"{mod}.{i_fn}")
+            fqn = f"{mod}.{i_fn}"
+            io_fqn.add(fqn)
+            if lg:
+                io_by_lang.setdefault(lg, set()).add(fqn)
     for _ in range(3):
         changed = False
-        for caller_fqn, callees in calls_by_fqn.items():
+        for (c_lg, caller_fqn), callees in calls_by_fqn.items():
             c_mod = caller_fqn.rsplit(".", 1)[0]
             imps = imports_by_mod.get(c_mod, {})
             for cl in callees:
                 for resolved in _resolve_callee(cl, c_mod, imps, module_symbols):
-                    if resolved in authz_fqn and caller_fqn not in authz_fqn:
-                        authz_fqn.add(caller_fqn)
-                        changed = True
-                    if resolved in io_fqn and caller_fqn not in io_fqn:
-                        io_fqn.add(caller_fqn)
-                        changed = True
+                    if c_lg:
+                        if resolved in authz_by_lang.get(c_lg, set()) and (
+                            caller_fqn not in authz_by_lang.get(c_lg, set())
+                        ):
+                            authz_fqn.add(caller_fqn)
+                            authz_by_lang.setdefault(c_lg, set()).add(caller_fqn)
+                            changed = True
+                        if resolved in io_by_lang.get(c_lg, set()) and (
+                            caller_fqn not in io_by_lang.get(c_lg, set())
+                        ):
+                            io_fqn.add(caller_fqn)
+                            io_by_lang.setdefault(c_lg, set()).add(caller_fqn)
+                            changed = True
         if not changed:
             break
     if use_cache:
         try:
             to_write = {**cache_data, **new_cache} if only_files is not None else new_cache
             cache_fp.write_text(json.dumps(to_write), encoding="utf-8")
-            prune_stale_cache_files(cache_fp.parent, exclude=cache_fp)
+            cache_key = str(cache_fp.parent)
+            now_m = time.monotonic()
+            if now_m - _LAST_PRUNE_MONOTONIC.get(cache_key, -300.0) >= 300.0:
+                _LAST_PRUNE_MONOTONIC[cache_key] = now_m
+                prune_stale_cache_files(cache_fp.parent, exclude=cache_fp)
         except OSError:
             pass
     return RepoIndex(
@@ -870,6 +1021,9 @@ def build_repo_index(
         authz_helpers_fqn=authz_fqn,
         io_helpers_fqn=io_fqn,
         module_symbols=module_symbols,
+        authz_helpers_by_lang=authz_by_lang,
+        io_helpers_by_lang=io_by_lang,
+        module_langs=mod_langs,
     )
 
 

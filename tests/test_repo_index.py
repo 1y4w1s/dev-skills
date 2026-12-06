@@ -187,6 +187,40 @@ class TestRepoIndex(unittest.TestCase):
             self.assertIn("OrderRepo.loadOrder", idx.io_helpers_fqn)
             self.assertIn("OrderRepo.runBatch", idx.io_helpers_fqn)
 
+    def test_polyglot_io_helpers_are_isolated_by_language(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "web.ts").write_text(
+                "export function query(db: any, id: string) { return db.query('S', [id]); }\n",
+                encoding="utf-8",
+            )
+            (base / "store.go").write_text(
+                "package main\nfunc helper(x int) int { return x + 1 }\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(base, use_cache=False)
+            self.assertIn("query", idx.io_helpers_for_lang("js_ts"))
+            self.assertNotIn("query", idx.io_helpers_for_lang("go"))
+            self.assertNotIn("query", idx.io_helpers_for_lang("python"))
+
+    def test_same_module_name_across_languages_does_not_collide(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "src"
+            base.mkdir()
+            (base / "util.py").write_text(
+                "def fetch_all(cur):\n    return cur.execute('SELECT 1')\n",
+                encoding="utf-8",
+            )
+            (base / "util.ts").write_text(
+                "export function sendMail(x: string) { return fetch(x); }\n",
+                encoding="utf-8",
+            )
+            idx = repo_index.build_repo_index(Path(tmp), use_cache=False)
+            self.assertIn("src.util.fetch_all", idx.io_helpers_for_lang("python"))
+            self.assertNotIn("src.util.fetch_all", idx.io_helpers_for_lang("js_ts"))
+            self.assertIn("src.util.sendMail", idx.io_helpers_for_lang("js_ts"))
+            self.assertNotIn("src.util.sendMail", idx.io_helpers_for_lang("python"))
+
 
 if __name__ == "__main__":
     unittest.main()

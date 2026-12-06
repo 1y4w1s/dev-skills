@@ -19,6 +19,10 @@ class TestAblationBench(unittest.TestCase):
         self.assertEqual(rep["by_domain"]["heavy_pg"]["tp"], 1, rep)
         self.assertEqual(rep["by_domain"]["heavy_pg"]["recall"], 1.0, rep)
         self.assertEqual(rep["by_domain"]["heavy_pg"]["precision"], 1.0, rep)
+        for lang in ("python", "typescript", "go", "rust", "java"):
+            self.assertIn(lang, rep["by_lang"], rep)
+            self.assertGreaterEqual(rep["by_lang"][lang]["recall"], 0.90, rep["by_lang"][lang])
+            self.assertEqual(rep["by_lang"][lang]["fp"], 0, rep["by_lang"][lang])
 
 
 if __name__ == "__main__":
