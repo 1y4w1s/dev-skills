@@ -1,0 +1,221 @@
+{
+  "schema_version": "1.0",
+  "rule_freeze_date": "2026-12-01",
+  "measurement_protocol": {
+    "scope": "full",
+    "no_ctx": false,
+    "warmup_runs": 1,
+    "timed_runs": 3,
+    "latency_metric": "p50_ms",
+    "fp_confidence": 0.95,
+    "fp_upper_bound_target": 0.005,
+    "min_wild_negatives": 600
+  },
+  "external_repos": [
+    {
+      "repo": "fastapi/full-stack-fastapi-template",
+      "commit": "f8c6c14",
+      "languages": ["python", "typescript"],
+      "primary_gates": ["sec", "be", "db", "ui", "test", "rel"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "gin-gonic/gin",
+      "commit": "eb4d4b5",
+      "languages": ["go"],
+      "primary_gates": ["be", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "serde-rs/json",
+      "commit": "f51fa15",
+      "languages": ["rust"],
+      "primary_gates": ["be", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "pallets/click",
+      "commit": "pinned-v05",
+      "languages": ["python"],
+      "primary_gates": ["be", "sec", "deliver"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "shadcn-ui/taxonomy",
+      "commit": "pinned-v05",
+      "languages": ["typescript", "css"],
+      "primary_gates": ["ui", "be", "db"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "openai/swarm",
+      "commit": "pinned-v05",
+      "languages": ["python"],
+      "primary_gates": ["ai", "be", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "encode/httpx",
+      "commit": "pinned-v05",
+      "languages": ["python"],
+      "primary_gates": ["be", "test", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "cli/cli",
+      "commit": "pinned-v05",
+      "languages": ["go", "yaml"],
+      "primary_gates": ["sec", "be", "rel"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "elk-zone/elk",
+      "commit": "pinned-v05",
+      "languages": ["typescript", "vue"],
+      "primary_gates": ["ui", "be"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "tokio-rs/axum",
+      "commit": "pinned-v05",
+      "languages": ["rust", "yaml"],
+      "primary_gates": ["be", "rel"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "vitejs/vite",
+      "commit": "pinned-v05",
+      "languages": ["typescript", "javascript"],
+      "primary_gates": ["rel", "be", "ui"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "celery/celery",
+      "commit": "pinned-v05",
+      "languages": ["python"],
+      "primary_gates": ["be", "test", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    },
+    {
+      "repo": "caddyserver/caddy",
+      "commit": "pinned-v05",
+      "languages": ["go"],
+      "primary_gates": ["be", "sec"],
+      "source_doc": "docs/research/external-benchmark-v05.md"
+    }
+  ],
+  "cve_cases": [
+    {
+      "cve_id": "CVE-SAMPLE-PY-SQLI-2025",
+      "published_date": "2025-06-15",
+      "split": "eval",
+      "lang": "python",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_INJECTION_SQL_OR_CMD"],
+      "files": {
+        "repo/users.py": "def get_user(cur, username: str):\n    sql = f\"SELECT id, role FROM users WHERE username = '{username}'\"\n    return cur.execute(sql)\n"
+      },
+      "fixed_files": {
+        "repo/users.py": "def get_user(cur, username: str):\n    return cur.execute(\"SELECT id, role FROM users WHERE username = %s\", (username,))\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-PY-YAML-2025",
+      "published_date": "2025-08-20",
+      "split": "eval",
+      "lang": "python",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_UNSAFE_DESER_OR_EVAL"],
+      "files": {
+        "cfg/loader.py": "import yaml\n\ndef load_cfg(raw: str):\n    return yaml.load(raw, Loader=yaml.FullLoader)\n"
+      },
+      "fixed_files": {
+        "cfg/loader.py": "import yaml\n\ndef load_cfg(raw: str):\n    return yaml.load(raw, Loader=yaml.SafeLoader)\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-PY-PICKLE-2025",
+      "published_date": "2025-09-10",
+      "split": "eval",
+      "lang": "python",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_UNSAFE_DESER_OR_EVAL"],
+      "files": {
+        "cache/codec.py": "import pickle\n\ndef decode_blob(data: bytes):\n    return pickle.loads(data)\n"
+      },
+      "fixed_files": {
+        "cache/codec.py": "import json\n\ndef decode_blob(data: bytes):\n    return json.loads(data.decode(\"utf-8\"))\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-PY-TRAVERSAL-2025",
+      "published_date": "2025-11-01",
+      "split": "eval",
+      "lang": "python",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_PATH_TRAVERSAL_OR_EXTRACT"],
+      "files": {
+        "files/download.py": "import os\n\ndef read_upload(base_dir: str, target_path: str) -> str:\n    full = os.path.join(base_dir, target_path)\n    with open(full, \"r\", encoding=\"utf-8\") as f:\n        return f.read()\n"
+      },
+      "fixed_files": {
+        "files/download.py": "from pathlib import Path\n\ndef read_upload(base_dir: str, target_path: str) -> str:\n    root = Path(base_dir).resolve()\n    full = (root / target_path).resolve()\n    if not full.is_relative_to(root):\n        raise ValueError(\"invalid path\")\n    return full.read_text(encoding=\"utf-8\")\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-GHA-PRT-2025",
+      "published_date": "2025-10-05",
+      "split": "eval",
+      "lang": "yaml",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_GHA_PR_TARGET_CHECKOUT"],
+      "files": {
+        ".github/workflows/pr.yml": "on:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n"
+      },
+      "fixed_files": {
+        ".github/workflows/pr.yml": "on:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-PY-ALLOWLIST-2026",
+      "published_date": "2026-12-03",
+      "split": "regression",
+      "lang": "python",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_AGENT_WEAK_ALLOWLIST"],
+      "files": {
+        "net/host_guard.py": "def is_allowed_host(host: str) -> bool:\n    return host.endswith(\"trusted.example\")\n"
+      },
+      "fixed_files": {
+        "net/host_guard.py": "ALLOWED_HOSTS = frozenset({\"api.trusted.example\"})\n\ndef is_allowed_host(host: str) -> bool:\n    return host in ALLOWED_HOSTS\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-TS-BOLA-2026",
+      "published_date": "2026-12-04",
+      "split": "regression",
+      "lang": "typescript",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_BOLA_MISSING_AUTHZ"],
+      "files": {
+        "routes/invoices.ts": "export function register(app: any) {\n  app.get('/invoices/:invoiceId', async (req: any, res: any) => {\n    return res.json({ id: req.params.invoiceId });\n  });\n}\n"
+      },
+      "fixed_files": {
+        "routes/invoices.ts": "export function register(app: any) {\n  app.get('/invoices/:invoiceId', async (req: any, res: any) => {\n    if (!req.current_user || req.current_user.tenant_id !== req.params.invoiceId) {\n      return res.status(403).json({ error: 'forbidden' });\n    }\n    return res.json({ id: req.params.invoiceId });\n  });\n}\n"
+      }
+    },
+    {
+      "cve_id": "CVE-SAMPLE-GO-SQLI-2026",
+      "published_date": "2026-12-05",
+      "split": "regression",
+      "lang": "go",
+      "gate": "sec",
+      "expected_rule_ids": ["SEC_APP_INJECTION_SQL_OR_CMD"],
+      "files": {
+        "store/users.go": "package store\n\nimport \"database/sql\"\n\nfunc FindUser(db *sql.DB, name string) (*sql.Rows, error) {\n\treturn db.Query(\"SELECT id FROM users WHERE name = '\" + name + \"'\")\n}\n"
+      },
+      "fixed_files": {
+        "store/users.go": "package store\n\nimport \"database/sql\"\n\nfunc FindUser(db *sql.DB, name string) (*sql.Rows, error) {\n\treturn db.Query(\"SELECT id FROM users WHERE name = $1\", name)\n}\n"
+      }
+    }
+  ]
+}
