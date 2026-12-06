@@ -3256,8 +3256,10 @@ def main(argv: list[str] | None = None) -> int:
                                 callers = list(c_rep.get("callers") or [])
                             except (OSError, ValueError):
                                 callers = []
-                        if not callers:
-                            callers = _find_cross_file_callers(touched_file, repo_root, sym)
+                        if len(callers) < 2:
+                            for gf in _find_cross_file_callers(touched_file, repo_root, sym):
+                                if gf not in callers:
+                                    callers.append(gf)
                     if high_blast or len(callers) >= 2:
                         caller_note = (
                             f" Callers/tests referencing `{sym}` ({len(callers)}): "

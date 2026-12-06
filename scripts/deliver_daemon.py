@@ -298,7 +298,7 @@ def query_daemon_callers(
 
 
 def ensure_daemon_background(
-    root: Path, *, idle_ttl: float = 1800.0, wait_sec: float = 0.25
+    root: Path, *, idle_ttl: float = 1800.0, wait_sec: float = 0.0
 ) -> int | None:
     running = resolve_running_daemon_port(root)
     if running is not None:
