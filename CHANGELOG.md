@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-07
+
+### Added
+- **Multi-language cross-file taint parity**: Added 4-hop cross-file Go inter-procedural taint in `scripts/semantic_providers.py` (`_GO_TYPES_INSPECTOR_SRC`) and TS/JS inter-procedural taint (`_scan_ts_interprocedural_taint`, `run_ts_semantic_provider`).
+- **Daemon `/callers` and background lazy-launch**: Added `POST /callers` (in-memory `RepoIndex` cache lookup) and `ensure_daemon_background` in `scripts/deliver_daemon.py`, wired into `PreToolUse` in `scripts/deliver_gate.py`.
+- **Heavy-sandbox ASGI auto-discovery**: Added `_discover_asgi_app` in `scripts/heavy_sandbox.py` so `run_heavy_sandbox()` automatically runs `run_bola_asgi_probe` and `run_openapi_contract_probe` when FastAPI/ASGI apps are present.
+- **Ground-truth evaluation benchmark**: Added 105-case `ground_truth_cases` (`precision=100.00%`, `recall=100.00%`) in `evals/corpus_manifest.json` and `run_ground_truth_eval` in `scripts/eval_corpus.py`.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

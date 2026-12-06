@@ -35,13 +35,96 @@ import (
 	"strings"
 )
 
+type traceStep struct {
+	Role   string `json:"role"`
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Symbol string `json:"symbol"`
+	Detail string `json:"detail"`
+}
+
 type finding struct {
-	RuleID   string `json:"rule_id"`
-	Severity string `json:"severity"`
-	File     string `json:"file"`
-	Line     int    `json:"line"`
-	Detail   string `json:"detail"`
-	TypeInfo string `json:"type_info"`
+	RuleID   string      `json:"rule_id"`
+	Severity string      `json:"severity"`
+	File     string      `json:"file"`
+	Line     int         `json:"line"`
+	Detail   string      `json:"detail"`
+	TypeInfo string      `json:"type_info"`
+	Trace    []traceStep `json:"trace,omitempty"`
+}
+
+func exprUsesTainted(expr ast.Expr, tainted map[string][]traceStep) (string, bool) {
+	found := ""
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found != "" {
+			return false
+		}
+		if id, ok := n.(*ast.Ident); ok {
+			if _, ok2 := tainted[id.Name]; ok2 {
+				found = id.Name
+				return false
+			}
+		}
+		return true
+	})
+	return found, found != ""
+}
+
+func exprIsGoTaintSource(expr ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok2 := call.Fun.(*ast.SelectorExpr); ok2 {
+				name := sel.Sel.Name
+				if name == "FormValue" || name == "PostFormValue" ||
+					name == "Query" || name == "Param" || name == "Get" ||
+					name == "Header" || name == "Cookie" {
+					found = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func goFuncParams(fn *ast.FuncDecl) []string {
+	var out []string
+	if fn.Type.Params == nil {
+		return out
+	}
+	for _, field := range fn.Type.Params.List {
+		for _, nm := range field.Names {
+			out = append(out, nm.Name)
+		}
+	}
+	return out
+}
+
+func goFuncIsHandler(fn *ast.FuncDecl, info *types.Info) bool {
+	if fn.Type.Params == nil {
+		return false
+	}
+	for _, field := range fn.Type.Params.List {
+		if tv, ok := info.Types[field.Type]; ok && tv.Type != nil {
+			ts := tv.Type.String()
+			if strings.Contains(ts, "http.Request") || strings.Contains(ts, "gin.Context") {
+				return true
+			}
+		}
+		if star, ok := field.Type.(*ast.StarExpr); ok {
+			if sel, ok2 := star.X.(*ast.SelectorExpr); ok2 {
+				if sel.Sel.Name == "Request" || sel.Sel.Name == "Context" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func main() {
@@ -162,6 +245,294 @@ func main() {
 	if out == nil {
 		out = []finding{}
 	}
+	type fnEntry struct {
+		rel string
+		fn  *ast.FuncDecl
+	}
+	fnMap := make(map[string][]fnEntry)
+	for _, f := range files {
+		posF := fset.Position(f.Pos())
+		relF, rerr := filepath.Rel(root, posF.Filename)
+		if rerr != nil {
+			relF = posF.Filename
+		}
+		relF = filepath.ToSlash(relF)
+		for _, decl := range f.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+				fnMap[fd.Name.Name] = append(fnMap[fd.Name.Name], fnEntry{rel: relF, fn: fd})
+			}
+		}
+	}
+	type fnKey struct {
+		rel  string
+		name string
+		line int
+	}
+	taintedParams := make(map[fnKey]map[string][]traceStep)
+	for name, entries := range fnMap {
+		for _, ent := range entries {
+			localTaint := make(map[string][]traceStep)
+			if goFuncIsHandler(ent.fn, info) {
+				for _, p := range goFuncParams(ent.fn) {
+					if p != "w" && p != "r" && p != "c" && p != "ctx" && p != "db" {
+						localTaint[p] = []traceStep{{
+							Role:   "source",
+							File:   ent.rel,
+							Line:   fset.Position(ent.fn.Pos()).Line,
+							Symbol: p,
+							Detail: "HTTP handler parameter '" + p + "'",
+						}}
+					}
+				}
+			}
+			ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+				if asg, ok := n.(*ast.AssignStmt); ok {
+					for i, rhs := range asg.Rhs {
+						if i >= len(asg.Lhs) {
+							continue
+						}
+						if id, ok2 := asg.Lhs[i].(*ast.Ident); ok2 {
+							_, taintedRHS := exprUsesTainted(rhs, localTaint)
+							if taintedRHS || exprIsGoTaintSource(rhs) {
+								if _, exists := localTaint[id.Name]; !exists {
+									localTaint[id.Name] = []traceStep{{
+										Role:   "source",
+										File:   ent.rel,
+										Line:   fset.Position(asg.Pos()).Line,
+										Symbol: id.Name,
+										Detail: "tainted assignment in " + name,
+									}}
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+			ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				cname := ""
+				if id, ok2 := call.Fun.(*ast.Ident); ok2 {
+					cname = id.Name
+				} else if sel, ok2 := call.Fun.(*ast.SelectorExpr); ok2 {
+					cname = sel.Sel.Name
+				}
+				callees, ok3 := fnMap[cname]
+				if !ok3 {
+					return true
+				}
+				for idx, arg := range call.Args {
+					if sym, ok4 := exprUsesTainted(arg, localTaint); ok4 {
+						for _, ce := range callees {
+							cparams := goFuncParams(ce.fn)
+							if idx < len(cparams) {
+								ceLn := fset.Position(ce.fn.Pos()).Line
+								pk := fnKey{rel: ce.rel, name: ce.fn.Name.Name, line: ceLn}
+								if taintedParams[pk] == nil {
+									taintedParams[pk] = make(map[string][]traceStep)
+								}
+								if _, exists := taintedParams[pk][cparams[idx]]; !exists {
+									msg := "tainted arg passed to " + cname +
+										"(" + cparams[idx] + ")"
+									taintedParams[pk][cparams[idx]] = append(
+										append([]traceStep{}, localTaint[sym]...),
+										traceStep{
+											Role:   "propagator",
+											File:   ent.rel,
+											Line:   fset.Position(call.Pos()).Line,
+											Symbol: cname,
+											Detail: msg,
+										},
+									)
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	for hop := 0; hop < 4; hop++ {
+		changed := false
+		for _, entries := range fnMap {
+			for _, ent := range entries {
+				entLn := fset.Position(ent.fn.Pos()).Line
+				pk := fnKey{rel: ent.rel, name: ent.fn.Name.Name, line: entLn}
+				seedSrc := taintedParams[pk]
+				if len(seedSrc) == 0 {
+					continue
+				}
+				seed := make(map[string][]traceStep)
+				for k, v := range seedSrc {
+					seed[k] = v
+				}
+				ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+					if asg, ok := n.(*ast.AssignStmt); ok {
+						for i, rhs := range asg.Rhs {
+							if i >= len(asg.Lhs) {
+								continue
+							}
+							if id, ok2 := asg.Lhs[i].(*ast.Ident); ok2 {
+								if sym, ok3 := exprUsesTainted(rhs, seed); ok3 {
+									if _, exists := seed[id.Name]; !exists {
+										seed[id.Name] = append(
+											append([]traceStep{}, seed[sym]...),
+											traceStep{
+												Role:   "propagator",
+												File:   ent.rel,
+												Line:   fset.Position(asg.Pos()).Line,
+												Symbol: id.Name,
+												Detail: "tainted param in " + ent.fn.Name.Name,
+											},
+										)
+									}
+								}
+							}
+						}
+					}
+					return true
+				})
+				ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					cname := ""
+					if id, ok2 := call.Fun.(*ast.Ident); ok2 {
+						cname = id.Name
+					} else if sel, ok2 := call.Fun.(*ast.SelectorExpr); ok2 {
+						cname = sel.Sel.Name
+					}
+					callees, ok3 := fnMap[cname]
+					if !ok3 {
+						return true
+					}
+					for idx, arg := range call.Args {
+						if sym, ok4 := exprUsesTainted(arg, seed); ok4 {
+							for _, ce := range callees {
+								cparams := goFuncParams(ce.fn)
+								if idx < len(cparams) {
+									ceLn := fset.Position(ce.fn.Pos()).Line
+									ck := fnKey{rel: ce.rel, name: ce.fn.Name.Name, line: ceLn}
+									if taintedParams[ck] == nil {
+										taintedParams[ck] = make(map[string][]traceStep)
+									}
+									if _, exists := taintedParams[ck][cparams[idx]]; !exists {
+										fMsg := "forwarded to " + cname + "(" + cparams[idx] + ")"
+										taintedParams[ck][cparams[idx]] = append(
+											append([]traceStep{}, seed[sym]...),
+											traceStep{
+												Role:   "propagator",
+												File:   ent.rel,
+												Line:   fset.Position(call.Pos()).Line,
+												Symbol: cname,
+												Detail: fMsg,
+											},
+										)
+										changed = true
+									}
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	idxByLoc := make(map[string]int)
+	for i, f := range out {
+		idxByLoc[f.File+":"+string(rune(f.Line))] = i
+	}
+	for _, entries := range fnMap {
+		for _, ent := range entries {
+			entLn := fset.Position(ent.fn.Pos()).Line
+			pk := fnKey{rel: ent.rel, name: ent.fn.Name.Name, line: entLn}
+			seedSrc := taintedParams[pk]
+			if len(seedSrc) == 0 {
+				continue
+			}
+			seed := make(map[string][]traceStep)
+			for k, v := range seedSrc {
+				seed[k] = v
+			}
+			ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+				if asg, ok := n.(*ast.AssignStmt); ok {
+					for i, rhs := range asg.Rhs {
+						if i >= len(asg.Lhs) {
+							continue
+						}
+						if id, ok2 := asg.Lhs[i].(*ast.Ident); ok2 {
+							if sym, ok3 := exprUsesTainted(rhs, seed); ok3 {
+								if _, exists := seed[id.Name]; !exists {
+									seed[id.Name] = seed[sym]
+								}
+							}
+						}
+					}
+				}
+				return true
+			})
+			ast.Inspect(ent.fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok2 := call.Fun.(*ast.SelectorExpr)
+				if !ok2 {
+					return true
+				}
+				mname := sel.Sel.Name
+				isSQL := mname == "Query" || mname == "QueryContext" ||
+					mname == "Exec" || mname == "ExecContext"
+				isCmd := mname == "Command" || mname == "CommandContext"
+				if !isSQL && !isCmd {
+					return true
+				}
+				argIdx := 0
+				if strings.HasSuffix(mname, "Context") {
+					argIdx = 1
+				}
+				if len(call.Args) <= argIdx {
+					return true
+				}
+				if sym, ok3 := exprUsesTainted(call.Args[argIdx], seed); ok3 {
+					ln := fset.Position(call.Pos()).Line
+					sk := ent.rel + ":" + string(rune(ln))
+					tr := append(append([]traceStep{}, seed[sym]...), traceStep{
+						Role:   "sink",
+						File:   ent.rel,
+						Line:   ln,
+						Symbol: mname,
+						Detail: "tainted argument reaches " + mname + "()",
+					})
+					nf := finding{
+						RuleID:   "SEC_APP_INJECTION_SQL_OR_CMD",
+						Severity: "error",
+						File:     ent.rel,
+						Line:     ln,
+						Detail:   "Inter-procedural Go taint reaches " + mname + "() (go/types)",
+						TypeInfo: "interprocedural",
+						Trace:    tr,
+					}
+					if prevIdx, exists := idxByLoc[sk]; exists {
+						out[prevIdx] = nf
+					} else {
+						idxByLoc[sk] = len(out)
+						out = append(out, nf)
+					}
+				}
+				return true
+			})
+		}
+	}
 	_ = json.NewEncoder(os.Stdout).Encode(out)
 }
 '''
@@ -280,6 +651,20 @@ def run_go_types_provider(root: Path, *, timeout_sec: int = 30) -> dict[str, Any
             rid = str(item.get("rule_id") or "BE_GO_HTTP_CLIENT_NO_TIMEOUT")
             tinfo = str(item.get("type_info") or "")
             detail = str(item.get("detail") or "")
+            raw_trace = item.get("trace")
+            trace_list = (
+                [dict(st) for st in raw_trace if isinstance(st, dict)]
+                if isinstance(raw_trace, list) and raw_trace
+                else [
+                    {
+                        "role": "type_check",
+                        "file": rel,
+                        "line": ln,
+                        "symbol": tinfo,
+                        "detail": detail,
+                    }
+                ]
+            )
             findings.append(
                 {
                     "gate": "semantic:go_types",
@@ -289,15 +674,7 @@ def run_go_types_provider(root: Path, *, timeout_sec: int = 30) -> dict[str, Any
                     "line": ln,
                     "message": detail,
                     "detail": detail,
-                    "trace": [
-                        {
-                            "role": "type_check",
-                            "file": rel,
-                            "line": ln,
-                            "symbol": tinfo,
-                            "detail": detail,
-                        }
-                    ],
+                    "trace": trace_list,
                 }
             )
         return {
@@ -428,6 +805,285 @@ def run_ts_compiler_provider(root: Path, *, timeout_sec: int = 20) -> dict[str, 
         "status": "FAIL" if (proc.returncode != 0 and findings) else "PASS",
         "findings": findings,
         "scanned_files": len(ts_files),
+    }
+
+
+_TS_FN_DEF_RE = re.compile(
+    r"(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)[^{;\n]*\{"
+    r"|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?\(([^)]*)\)(?:\s*:\s*[^=\n]+)?\s*=>\s*\{"
+)
+_TS_ROUTE_RE = re.compile(
+    r"(?:app|router)\.(?:get|post|put|patch|delete)\s*\([^,]+,\s*(?:async\s+)?\(([^)]*)\)\s*=>\s*\{"
+)
+_TS_TAINT_SRC_RE = re.compile(
+    r"\b(?:req\.(?:query|params|body|headers)|request\.(?:query|params|body|headers)|searchParams\.get|URLSearchParams)\b"
+)
+_TS_ASSIGN_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)")
+_TS_CALL_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\s*\(([^()\n]*)\)")
+_TS_SINK_RE = re.compile(
+    r"(?:\.(?:query|execute|raw)\s*\(([^()\n]+)\)|\b(?:exec|execSync|eval)\s*\(([^()\n]+)\))"
+)
+
+
+def _extract_braced_block(text: str, open_brace_idx: int) -> tuple[str, int]:
+    depth = 0
+    in_sq = False
+    in_dq = False
+    in_bt = False
+    i = open_brace_idx
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and (in_sq or in_dq or in_bt):
+            i += 2
+            continue
+        if not (in_dq or in_bt) and ch == "'":
+            in_sq = not in_sq
+        elif not (in_sq or in_bt) and ch == '"':
+            in_dq = not in_dq
+        elif not (in_sq or in_dq) and ch == "`":
+            in_bt = not in_bt
+        elif not (in_sq or in_dq or in_bt):
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[open_brace_idx : i + 1], i + 1
+        i += 1
+    return text[open_brace_idx:], n
+
+
+def _ts_expr_uses_tainted(expr: str, tainted: set[str]) -> str | None:
+    if _TS_TAINT_SRC_RE.search(expr):
+        return "req"
+    for var in tainted:
+        if re.search(rf"\b{re.escape(var)}\b", expr):
+            return var
+    return None
+
+
+def _scan_ts_interprocedural_taint(
+    root: Path, ts_files: list[Path], *, max_hops: int = 4
+) -> list[dict[str, Any]]:
+    fn_defs: dict[str, list[tuple[str, str, list[str], str, int]]] = {}
+    route_blocks: list[tuple[str, list[str], str, int]] = []
+    for fp in ts_files:
+        text, enc_err = gate_common.read_source_safely(fp)
+        if text is None or enc_err:
+            continue
+        rel = fp.relative_to(root).as_posix()
+        for m in _TS_FN_DEF_RE.finditer(text):
+            fname = m.group(1) or m.group(3) or ""
+            raw_params = m.group(2) if m.group(1) else (m.group(4) or "")
+            params = [
+                p.split(":")[0].split("=")[0].strip() for p in raw_params.split(",") if p.strip()
+            ]
+            body, _ = _extract_braced_block(text, m.end() - 1)
+            ln = text[: m.start()].count("\n") + 1
+            if fname:
+                fn_defs.setdefault(fname, []).append((rel, fname, params, body, ln))
+        for m in _TS_ROUTE_RE.finditer(text):
+            params = [
+                p.split(":")[0].split("=")[0].strip() for p in m.group(1).split(",") if p.strip()
+            ]
+            body, _ = _extract_braced_block(text, m.end() - 1)
+            ln = text[: m.start()].count("\n") + 1
+            route_blocks.append((rel, params, body, ln))
+
+    tainted_params: dict[tuple[str, str, int], dict[str, list[dict[str, Any]]]] = {}
+
+    def _seed_block(
+        rel: str,
+        block_name: str,
+        base_line: int,
+        body: str,
+        init_taint: dict[str, list[dict[str, Any]]],
+    ) -> None:
+        local_taint = dict(init_taint)
+        for am in _TS_ASSIGN_RE.finditer(body):
+            lhs, rhs = am.group(1), am.group(2)
+            ln = base_line + body[: am.start()].count("\n")
+            if _ts_expr_uses_tainted(rhs, set(local_taint)) is not None and lhs not in local_taint:
+                local_taint[lhs] = [
+                    {
+                        "role": "source",
+                        "file": rel,
+                        "line": ln,
+                        "symbol": lhs,
+                        "detail": f"tainted assignment in {block_name}",
+                    }
+                ]
+        for cm in _TS_CALL_RE.finditer(body):
+            cname, raw_args = cm.group(1), cm.group(2)
+            if cname not in fn_defs:
+                continue
+            args = [a.strip() for a in raw_args.split(",") if a.strip()]
+            ln = base_line + body[: cm.start()].count("\n")
+            for idx, arg in enumerate(args):
+                if _ts_expr_uses_tainted(arg, set(local_taint)) is not None:
+                    for c_rel, c_name, c_params, _c_body, c_ln in fn_defs[cname]:
+                        if idx < len(c_params):
+                            p_name = c_params[idx]
+                            ckey = (c_rel, c_name, c_ln)
+                            bucket = tainted_params.setdefault(ckey, {})
+                            if p_name not in bucket:
+                                bucket[p_name] = [
+                                    {
+                                        "role": "source",
+                                        "file": rel,
+                                        "line": ln,
+                                        "symbol": cname,
+                                        "detail": f"tainted arg passed to {cname}({p_name})",
+                                    }
+                                ]
+
+    for rel, params, body, ln in route_blocks:
+        init: dict[str, list[dict[str, Any]]] = {}
+        if params:
+            init[params[0]] = [
+                {
+                    "role": "source",
+                    "file": rel,
+                    "line": ln,
+                    "symbol": params[0],
+                    "detail": f"route handler request '{params[0]}'",
+                }
+            ]
+        _seed_block(rel, "route_handler", ln, body, init)
+    for fname, defs in fn_defs.items():
+        for rel, _fn, _params, body, ln in defs:
+            _seed_block(rel, fname, ln, body, {})
+
+    for _hop in range(max_hops):
+        changed = False
+        for _fname, defs in fn_defs.items():
+            for rel, fn, _params, body, ln in defs:
+                fkey = (rel, fn, ln)
+                seed = dict(tainted_params.get(fkey) or {})
+                if not seed:
+                    continue
+                for am in _TS_ASSIGN_RE.finditer(body):
+                    lhs, rhs = am.group(1), am.group(2)
+                    hit = _ts_expr_uses_tainted(rhs, set(seed))
+                    if hit is not None and lhs not in seed:
+                        aln = ln + body[: am.start()].count("\n")
+                        base_tr = seed.get(hit) or next(iter(seed.values()))
+                        seed[lhs] = base_tr + [
+                            {
+                                "role": "propagator",
+                                "file": rel,
+                                "line": aln,
+                                "symbol": lhs,
+                                "detail": f"assigned from tainted param in {fn}",
+                            }
+                        ]
+                for cm in _TS_CALL_RE.finditer(body):
+                    cname, raw_args = cm.group(1), cm.group(2)
+                    if cname not in fn_defs:
+                        continue
+                    args = [a.strip() for a in raw_args.split(",") if a.strip()]
+                    cln = ln + body[: cm.start()].count("\n")
+                    for idx, arg in enumerate(args):
+                        hit = _ts_expr_uses_tainted(arg, set(seed))
+                        if hit is not None:
+                            base_tr = seed.get(hit) or next(iter(seed.values()))
+                            for c_rel, c_name, c_params, _c_body, c_ln in fn_defs[cname]:
+                                if idx < len(c_params):
+                                    p_name = c_params[idx]
+                                    ckey = (c_rel, c_name, c_ln)
+                                    bucket = tainted_params.setdefault(ckey, {})
+                                    if p_name not in bucket:
+                                        bucket[p_name] = base_tr + [
+                                            {
+                                                "role": "propagator",
+                                                "file": rel,
+                                                "line": cln,
+                                                "symbol": cname,
+                                                "detail": f"forwarded to {cname}({p_name})",
+                                            }
+                                        ]
+                                        changed = True
+        if not changed:
+            break
+
+    findings: list[dict[str, Any]] = []
+    seen_sinks: set[tuple[str, int]] = set()
+    for _fname, defs in fn_defs.items():
+        for rel, fn, _params, body, ln in defs:
+            fkey = (rel, fn, ln)
+            seed = dict(tainted_params.get(fkey) or {})
+            if not seed:
+                continue
+            for am in _TS_ASSIGN_RE.finditer(body):
+                lhs, rhs = am.group(1), am.group(2)
+                hit = _ts_expr_uses_tainted(rhs, set(seed))
+                if hit is not None and lhs not in seed:
+                    seed[lhs] = seed.get(hit) or next(iter(seed.values()))
+            for sm in _TS_SINK_RE.finditer(body):
+                arg_expr = sm.group(1) or sm.group(2) or ""
+                hit = _ts_expr_uses_tainted(arg_expr, set(seed))
+                if hit is not None:
+                    sln = ln + body[: sm.start()].count("\n")
+                    if (rel, sln) in seen_sinks:
+                        continue
+                    seen_sinks.add((rel, sln))
+                    sink_sym = sm.group(0).split("(", 1)[0].strip().lstrip(".")
+                    trace = list(seed.get(hit) or next(iter(seed.values()))) + [
+                        {
+                            "role": "sink",
+                            "file": rel,
+                            "line": sln,
+                            "symbol": sink_sym,
+                            "detail": f"tainted argument reaches {sink_sym}()",
+                        }
+                    ]
+                    findings.append(
+                        {
+                            "gate": "semantic:ts_semantic",
+                            "rule_id": "SEC_APP_INJECTION_SQL_OR_CMD",
+                            "severity": "error",
+                            "file": rel,
+                            "line": sln,
+                            "message": (
+                                f"Inter-procedural TS/JS taint ({len(trace) - 1} hops) "
+                                f"reaches {sink_sym}() in {fn}()"
+                            ),
+                            "detail": f"Inter-procedural TS/JS taint reaches {sink_sym}()",
+                            "trace": trace,
+                        }
+                    )
+    return findings
+
+
+def run_ts_semantic_provider(
+    root: Path, *, timeout_sec: int = 20, require_tsc: bool = False
+) -> dict[str, Any]:
+    js_ts_files = [
+        p
+        for p in gate_common.walk_files_pruned(root, {".git", "node_modules", "dist", "build"})
+        if p.suffix.lower() in {".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"}
+        and not p.name.endswith(".d.ts")
+    ]
+    if not js_ts_files:
+        return {
+            "provider": "ts_semantic",
+            "status": "NOT_APPLICABLE",
+            "findings": [],
+            "detail": "no .ts/.tsx/.js/.jsx files found",
+        }
+    findings = _scan_ts_interprocedural_taint(root, js_ts_files)
+    if require_tsc:
+        tsc_rep = run_ts_compiler_provider(root, timeout_sec=timeout_sec)
+        if tsc_rep.get("status") == "MISSING_RUNTIME":
+            return tsc_rep
+        findings = list(tsc_rep.get("findings") or []) + findings
+    return {
+        "provider": "ts_semantic",
+        "engine": "ts_interproc",
+        "status": "FAIL" if findings else "PASS",
+        "findings": findings,
+        "scanned_files": len(js_ts_files),
     }
 
 
@@ -829,6 +1485,7 @@ def run_all_semantic_providers(
     runners = (
         ("go_types", run_go_types_provider),
         ("ts_compiler", run_ts_compiler_provider),
+        ("ts_semantic", run_ts_semantic_provider),
         ("py_semantic", run_py_semantic_provider),
     )
     providers_out: dict[str, Any] = {}

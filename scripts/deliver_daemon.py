@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -115,7 +116,7 @@ class DeliverDaemon:
 
             def do_POST(self) -> None:
                 daemon_ref._last_activity = time.monotonic()
-                if self.path != "/check":
+                if self.path not in {"/check", "/callers"}:
                     self._send_json(404, {"error": "not found"})
                     return
                 length = int(self.headers.get("Content-Length") or "0")
@@ -126,12 +127,64 @@ class DeliverDaemon:
                     self._send_json(400, {"error": f"bad json: {exc}"})
                     return
                 root = Path(str(req.get("root") or ".")).resolve()
+                t0 = time.perf_counter()
+                fp = _compute_tree_fingerprint(root)
+                if self.path == "/callers":
+                    symbol = str(req.get("symbol") or "").strip()
+                    touched = str(req.get("touched_file") or "").replace("\\", "/")
+                    with daemon_ref._lock:
+                        cached_idx = daemon_ref._index_cache.get(str(root))
+                    idx_hit = cached_idx is not None and cached_idx[0] == fp
+                    if idx_hit:
+                        idx_obj = cached_idx[1]
+                    else:
+                        import repo_index  # noqa: E402
+
+                        idx_obj = repo_index.build_repo_index(root)
+                        with daemon_ref._lock:
+                            daemon_ref._index_cache[str(root)] = (fp, idx_obj)
+                    callers: list[str] = []
+                    if symbol:
+                        seen_c: set[str] = set()
+                        def_files = list(getattr(idx_obj, "defined_symbols", {}).keys())
+                        for caller_sym, callees in getattr(idx_obj, "call_edges", {}).items():
+                            if not any(
+                                c == symbol or c.endswith(f".{symbol}") for c in callees
+                            ):
+                                continue
+                            mod_prefix = (
+                                caller_sym.rsplit(".", 1)[0]
+                                if "." in caller_sym
+                                else caller_sym
+                            )
+                            matched_file = next(
+                                (
+                                    rf
+                                    for rf in def_files
+                                    if rf != touched
+                                    and (
+                                        rf.rsplit(".", 1)[0].replace("/", ".") == mod_prefix
+                                        or rf == caller_sym
+                                    )
+                                ),
+                                caller_sym,
+                            )
+                            if matched_file != touched and matched_file not in seen_c:
+                                seen_c.add(matched_file)
+                                callers.append(matched_file)
+                    self._send_json(
+                        200,
+                        {
+                            "callers": callers[:8],
+                            "cache_hit": idx_hit,
+                            "daemon_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                        },
+                    )
+                    return
                 diff_base = req.get("diff_base")
                 lang = str(req.get("lang") or "en")
                 profile = str(req.get("profile") or "strict")
                 fail_on = req.get("fail_on")
-                t0 = time.perf_counter()
-                fp = _compute_tree_fingerprint(root)
                 cache_key = (str(root), str(diff_base or ""), lang, profile)
                 with daemon_ref._lock:
                     cached = daemon_ref._cache.get(cache_key)
@@ -224,3 +277,54 @@ def query_daemon(
         return json.loads(resp.read().decode("utf-8"))
     finally:
         conn.close()
+
+
+def query_daemon_callers(
+    port: int, payload: dict[str, Any], *, timeout_sec: float = 1.5
+) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8")
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout_sec)
+    try:
+        conn.request(
+            "POST",
+            "/callers",
+            body=data,
+            headers={"Content-Type": "application/json", "Content-Length": str(len(data))},
+        )
+        resp = conn.getresponse()
+        return json.loads(resp.read().decode("utf-8"))
+    finally:
+        conn.close()
+
+
+def ensure_daemon_background(
+    root: Path, *, idle_ttl: float = 1800.0, wait_sec: float = 0.25
+) -> int | None:
+    running = resolve_running_daemon_port(root)
+    if running is not None:
+        return running
+    gate_script = SCRIPTS_DIR / "deliver_gate.py"
+    if not gate_script.is_file():
+        return None
+    cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+        subprocess, "DETACHED_PROCESS", 0
+    )
+    try:
+        subprocess.Popen(
+            [sys.executable, str(gate_script), "serve", str(root), "--idle-ttl", str(idle_ttl)],
+            cwd=str(SCRIPTS_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=cflags,
+            close_fds=(os.name != "nt"),
+        )
+    except OSError:
+        return None
+    deadline = time.monotonic() + max(0.0, wait_sec)
+    while time.monotonic() < deadline:
+        port = resolve_running_daemon_port(root)
+        if port is not None:
+            return port
+        time.sleep(0.05)
+    return None

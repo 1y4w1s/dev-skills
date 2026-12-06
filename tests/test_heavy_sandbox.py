@@ -309,5 +309,25 @@ class TestHeavySandbox(unittest.TestCase):
         c_fail = heavy_sandbox.run_openapi_contract_probe(app, ["/api/missing"])
         self.assertEqual(c_fail["status"], "FAIL", c_fail)
 
+    def test_heavy_sandbox_auto_discovers_fastapi_app_for_bola_and_openapi(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "app.py").write_text(
+                "from fastapi import FastAPI\n"
+                "app = FastAPI()\n"
+                "def get_order(order_id: str) -> dict[str, str]:\n"
+                "    return {'id': order_id}\n"
+                "app.add_api_route('/api/orders/{order_id}', get_order, methods=['GET'])\n",
+                encoding="utf-8",
+            )
+            (base / "client.ts").write_text(
+                "export async function load() { return fetch('/api/missing'); }\n",
+                encoding="utf-8",
+            )
+            rep = heavy_sandbox.run_heavy_sandbox(base)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertEqual(rep["probes"]["bola_asgi"]["status"], "FAIL")
+            self.assertEqual(rep["probes"]["openapi_contract"]["status"], "FAIL")
+
 if __name__ == "__main__":
     unittest.main()

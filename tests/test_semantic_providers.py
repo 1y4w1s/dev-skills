@@ -153,6 +153,88 @@ class TestSemanticProviders(unittest.TestCase):
                 rep["findings"],
             )
 
+    @unittest.skipUnless(shutil.which("go"), "go toolchain required")
+    def test_go_interprocedural_multi_hop_taint_across_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_text("module example.com/taint\n\ngo 1.21\n", encoding="utf-8")
+            (root / "store.go").write_text(
+                "package main\n"
+                'import "database/sql"\n'
+                "func runStore(db *sql.DB, raw string) {\n"
+                '    q := "SELECT * FROM items WHERE k=" + raw\n'
+                "    _, _ = db.Query(q)\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "service.go").write_text(
+                "package main\n"
+                'import ("database/sql"; "strings")\n'
+                "func handleService(db *sql.DB, val string) {\n"
+                "    cleaned := strings.TrimSpace(val)\n"
+                "    runStore(db, cleaned)\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "routes.go").write_text(
+                "package main\n"
+                'import ("database/sql"; "net/http")\n'
+                "func itemHandler(db *sql.DB, r *http.Request) {\n"
+                '    q := r.URL.Query().Get("q")\n'
+                "    handleService(db, q)\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = semantic_providers.run_go_types_provider(root)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertTrue(
+                any(
+                    f["rule_id"] == "SEC_APP_INJECTION_SQL_OR_CMD"
+                    and len(f.get("trace", [])) >= 3
+                    for f in rep["findings"]
+                ),
+                rep["findings"],
+            )
+
+    def test_ts_interprocedural_multi_hop_taint_across_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "store.ts").write_text(
+                "export async function runQuery(db: any, rawQ: string) {\n"
+                "  const sql = 'SELECT * FROM items WHERE k=' + rawQ;\n"
+                "  return db.query(sql);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "service.ts").write_text(
+                "import { runQuery } from './store';\n"
+                "export async function handleItem(db: any, userQ: string) {\n"
+                "  const cleaned = userQ.trim();\n"
+                "  return runQuery(db, cleaned);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "routes.ts").write_text(
+                "import { handleItem } from './service';\n"
+                "export function mount(app: any, db: any) {\n"
+                "  app.get('/items', async (req: any, res: any) => {\n"
+                "    const q = req.query.q;\n"
+                "    return res.json(await handleItem(db, q));\n"
+                "  });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = semantic_providers.run_ts_semantic_provider(root)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertTrue(
+                any(
+                    f["rule_id"] == "SEC_APP_INJECTION_SQL_OR_CMD"
+                    and len(f.get("trace", [])) >= 3
+                    for f in rep["findings"]
+                ),
+                rep["findings"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

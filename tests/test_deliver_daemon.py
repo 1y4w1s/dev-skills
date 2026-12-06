@@ -110,6 +110,37 @@ class TestDeliverDaemon(unittest.TestCase):
             finally:
                 daemon.stop()
 
+    def test_daemon_callers_endpoint_uses_in_memory_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "target.py").write_text(
+                "def shared_helper(x: int) -> int:\n    return x + 1\n", encoding="utf-8"
+            )
+            (root / "caller.py").write_text(
+                "from target import shared_helper\n"
+                "def run() -> int:\n"
+                "    return shared_helper(41)\n",
+                encoding="utf-8",
+            )
+            daemon = deliver_daemon.DeliverDaemon(port=0)
+            port = daemon.start()
+            try:
+                c1 = deliver_daemon.query_daemon_callers(
+                    port,
+                    {"root": str(root), "symbol": "shared_helper", "touched_file": "target.py"},
+                )
+                self.assertFalse(c1["cache_hit"])
+                self.assertIn("caller.py", c1["callers"])
+
+                c2 = deliver_daemon.query_daemon_callers(
+                    port,
+                    {"root": str(root), "symbol": "shared_helper", "touched_file": "target.py"},
+                )
+                self.assertTrue(c2["cache_hit"])
+                self.assertIn("caller.py", c2["callers"])
+            finally:
+                daemon.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

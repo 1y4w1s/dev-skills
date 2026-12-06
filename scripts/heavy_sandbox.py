@@ -566,6 +566,89 @@ def run_readyz_asgi_fault_probe(
                 overrides[k] = v
 
 
+def _discover_asgi_app(repo_root: Path) -> tuple[Any | None, list[str], list[str]]:
+    import importlib.util
+
+    skip_dirs = {
+        ".git", ".venv", "venv", "node_modules", "__pycache__",
+        "tests", "test", "examples", "fixtures",
+    }
+    asgi_app: Any | None = None
+    for dirpath, dirnames, filenames in os.walk(repo_root, topdown=True):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        for fname in filenames:
+            if not fname.endswith(".py") or fname.startswith("test_"):
+                continue
+            fp = Path(dirpath) / fname
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "FastAPI(" not in txt:
+                continue
+            spec = importlib.util.spec_from_file_location(f"_devskills_asgi_{fp.stem}", fp)
+            if spec is None or spec.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            added_paths = [str(repo_root), str(fp.parent)]
+            for p in reversed(added_paths):
+                if p not in sys.path:
+                    sys.path.insert(0, p)
+            try:
+                spec.loader.exec_module(mod)
+                for attr_name in dir(mod):
+                    obj = getattr(mod, attr_name, None)
+                    if (
+                        obj is not None
+                        and not isinstance(obj, type)
+                        and hasattr(obj, "openapi")
+                        and hasattr(obj, "routes")
+                    ):
+                        asgi_app = obj
+                        break
+            except Exception:
+                asgi_app = None
+            finally:
+                for p in added_paths:
+                    if p in sys.path:
+                        sys.path.remove(p)
+            if asgi_app is not None:
+                break
+        if asgi_app is not None:
+            break
+
+    if asgi_app is None:
+        return None, [], []
+
+    bola_paths: list[str] = []
+    for route in getattr(asgi_app, "routes", []):
+        rpath = str(getattr(route, "path", "") or "")
+        methods = set(getattr(route, "methods", None) or ())
+        if (
+            "GET" in methods
+            and "{" in rpath
+            and not rpath.startswith(("/docs", "/redoc", "/openapi"))
+        ):
+            bola_paths.append(re.sub(r"\{[^}]+\}", "1", rpath))
+
+    fe_paths: list[str] = []
+    fe_re = re.compile(r"""(?:fetch|axios\.\w+)\s*\(\s*[\x27\x22`](/api/[^?\s\x27\x22`]+)""")
+    for dirpath, dirnames, filenames in os.walk(repo_root, topdown=True):
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        for fname in filenames:
+            if Path(fname).suffix.lower() not in {".ts", ".tsx", ".js", ".jsx"}:
+                continue
+            try:
+                ftxt = (Path(dirpath) / fname).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for m in fe_re.finditer(ftxt):
+                p = m.group(1)
+                if p not in fe_paths:
+                    fe_paths.append(p)
+    return asgi_app, bola_paths[:10], fe_paths[:20]
+
+
 def run_heavy_sandbox(
     repo_root: Path,
     changed_files: list[str] | list[Path] | None = None,
@@ -578,6 +661,7 @@ def run_heavy_sandbox(
     mut = run_diff_mutation_probe(root, ch_paths, max_mutants=max_mutants)
     pg = run_pg_migration_replay(root, require_runtime=require_runtime)
     rdy = run_readyz_fault_probe(root)
+    probes: dict[str, Any] = {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy}
     failures: list[str] = []
     if mut["status"] == "FAIL":
         failures.extend(mut.get("details", []) or ["mutation probe failed"])
@@ -587,18 +671,32 @@ def run_heavy_sandbox(
         failures.append("pg_migration: SKIPPED_MISSING_RUNTIME")
     if rdy["status"] == "FAIL":
         failures.extend(rdy.get("details", []) or ["readyz probe failed"])
-    ran_any = any(p["status"] in {"PASS", "FAIL"} for p in (mut, pg, rdy))
+
+    asgi_app, bola_paths, fe_paths = _discover_asgi_app(root)
+    if asgi_app is not None:
+        if bola_paths:
+            bola_rep = run_bola_asgi_probe(asgi_app, target_paths=bola_paths)
+            probes["bola_asgi"] = bola_rep
+            if bola_rep["status"] == "FAIL":
+                failures.extend(bola_rep.get("failures", []))
+        if fe_paths:
+            contract_rep = run_openapi_contract_probe(asgi_app, fe_paths)
+            probes["openapi_contract"] = contract_rep
+            if contract_rep["status"] == "FAIL":
+                failures.extend(contract_rep.get("failures", []))
+
+    ran_any = any(p["status"] in {"PASS", "FAIL"} for p in probes.values())
     if not failures and not ran_any:
         return {
             "status": "SKIPPED",
             "passed": False,
-            "probes": {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy},
+            "probes": probes,
             "failures": ["heavy_sandbox: all probes SKIPPED/N/A (zero verification ran)"],
         }
     return {
         "status": "FAIL" if failures else "PASS",
         "passed": not failures,
-        "probes": {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy},
+        "probes": probes,
         "failures": failures,
     }
 

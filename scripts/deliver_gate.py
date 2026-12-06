@@ -2787,7 +2787,9 @@ def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
     return None
 
 
-def _resolve_daemon_port(args: argparse.Namespace, target: Path) -> int | None:
+def _resolve_daemon_port(
+    args: argparse.Namespace, target: Path, *, auto_launch: bool = False
+) -> int | None:
     d_port = getattr(args, "daemon_port", None)
     if d_port is not None:
         return int(d_port)
@@ -2799,7 +2801,12 @@ def _resolve_daemon_port(args: argparse.Namespace, target: Path) -> int | None:
         return cfg_dp
     import deliver_daemon  # noqa: E402
 
-    return deliver_daemon.resolve_running_daemon_port(target)
+    running = deliver_daemon.resolve_running_daemon_port(target)
+    if running is not None:
+        return running
+    if auto_launch and os.environ.get("DEV_SKILLS_DAEMON_AUTO_LAUNCH", "1") != "0":
+        return deliver_daemon.ensure_daemon_background(target)
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -3226,11 +3233,31 @@ def main(argv: list[str] | None = None) -> int:
                     high_blast = _is_high_blast_path(touched_file, repo_root)
                     sym = _extract_probe_symbol(touched_file, hook_tool_input)
                     within_budget = (time.monotonic() - hook_t0) < (budget_sec * 0.8)
-                    callers = (
-                        _find_cross_file_callers(touched_file, repo_root, sym)
-                        if (sym and within_budget)
-                        else []
-                    )
+                    callers: list[str] = []
+                    if sym and within_budget:
+                        hk_port = _resolve_daemon_port(args, repo_root, auto_launch=True)
+                        if hk_port is not None:
+                            try:
+                                import deliver_daemon  # noqa: E402
+
+                                rel_t = (
+                                    touched_file.resolve()
+                                    .relative_to(repo_root.resolve())
+                                    .as_posix()
+                                )
+                                c_rep = deliver_daemon.query_daemon_callers(
+                                    hk_port,
+                                    {
+                                        "root": str(repo_root),
+                                        "symbol": sym,
+                                        "touched_file": rel_t,
+                                    },
+                                )
+                                callers = list(c_rep.get("callers") or [])
+                            except (OSError, ValueError):
+                                callers = []
+                        if not callers:
+                            callers = _find_cross_file_callers(touched_file, repo_root, sym)
                     if high_blast or len(callers) >= 2:
                         caller_note = (
                             f" Callers/tests referencing `{sym}` ({len(callers)}): "
