@@ -455,23 +455,40 @@ def _evaluate_single_external_repo(
     )
     with tempfile.TemporaryDirectory(prefix="dev_skills_ext_repo_") as tmp:
         clone_dir = Path(tmp) / "repo"
-        try:
-            proc = subprocess.run(
-                [git_bin, "clone", "--depth", "1", url, str(clone_dir)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=clone_timeout_sec,
-                check=False,
+        proc: subprocess.CompletedProcess[str] | None = None
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            if clone_dir.exists():
+                shutil.rmtree(clone_dir, ignore_errors=True)
+            try:
+                proc = subprocess.run(
+                    [git_bin, "clone", "--depth", "1", url, str(clone_dir)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=clone_timeout_sec,
+                    check=False,
+                )
+                last_exc = None
+                if proc.returncode == 0:
+                    break
+            except (OSError, subprocess.SubprocessError) as exc:
+                last_exc = exc
+            if attempt == 0:
+                time.sleep(2.0)
+        if last_exc is not None:
+            return {"repo": repo_spec, "status": "CLONE_ERROR", "detail": str(last_exc)}
+        if proc is None or proc.returncode != 0:
+            err_msg = (
+                (proc.stderr or proc.stdout or f"exit={proc.returncode}")
+                if proc is not None
+                else "clone failed"
             )
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"repo": repo_spec, "status": "CLONE_ERROR", "detail": str(exc)}
-        if proc.returncode != 0:
             return {
                 "repo": repo_spec,
                 "status": "CLONE_ERROR",
-                "detail": (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:200],
+                "detail": err_msg[:200],
             }
         if re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
             subprocess.run(
@@ -504,7 +521,9 @@ def _evaluate_single_external_repo(
                 no_suppress=True,
             )
             p50 = round(statistics.median([p50, (time.perf_counter() - t1) * 1000.0]), 2)
-        scanned = int(last_rep.get("total_scanned_files") or 0)
+        scanned = int(
+            last_rep.get("scanned_files") or last_rep.get("total_scanned_files") or 0
+        )
         f_cnt = len(last_rep.get("findings") or [])
         return {
             "repo": repo_spec,

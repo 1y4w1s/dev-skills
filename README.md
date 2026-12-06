@@ -63,8 +63,12 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # Playwright 4 视口 DOM 探针（未安装时显式返回 SKIPPED_MISSING_RUNTIME）
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
-# 本仓库自检与评测（含 35 条独立盲测任务）
-python evals/run_eval.py validate && python evals/run_eval.py smoke && pytest -q
+# 本地增量守护进程（首次冷扫后复用 mtime 指纹缓存）
+python scripts/deliver_gate.py serve --port 18765
+python scripts/deliver_gate.py check . --daemon-port 18765
+
+# 本仓库自检与评测（含 35 条独立盲测任务与 600+ 野生负样本/蜕变评测）
+python evals/run_eval.py validate && python evals/run_eval.py smoke && python scripts/eval_corpus.py --mode negatives && pytest -q
 ```
 
 ---

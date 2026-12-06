@@ -65,6 +65,7 @@ class TestEvalCorpus(unittest.TestCase):
 
             rep = eval_corpus.run_external_corpus_eval(repo_urls=[repo.as_uri()])
             self.assertEqual(rep["ok_count"], 1, rep)
+            self.assertGreater(rep["total_scanned_files"], 0, rep)
             self.assertEqual(rep["total_findings"], 0, rep)
             self.assertGreater(rep["p50_ms"], 0.0)
 

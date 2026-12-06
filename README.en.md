@@ -63,8 +63,12 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # Playwright 4-viewport DOM probe (reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
-# Self-checks and test suite (includes 35 held-out tasks)
-python evals/run_eval.py validate && python evals/run_eval.py smoke && pytest -q
+# Localhost incremental daemon (reuses mtime fingerprint cache after cold scan)
+python scripts/deliver_gate.py serve --port 18765
+python scripts/deliver_gate.py check . --daemon-port 18765
+
+# Self-checks and test suite (includes 35 held-out tasks and 600+ wild negative / metamorphic eval)
+python evals/run_eval.py validate && python evals/run_eval.py smoke && python scripts/eval_corpus.py --mode negatives && pytest -q
 ```
 
 ---

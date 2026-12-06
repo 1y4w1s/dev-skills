@@ -81,7 +81,12 @@ source_files:
 | `scripts/handoff_gate.py` | 跨阶段 `PRD -> Arch -> Impl`（`--impl`、`--manifest`、`--test`）契约与过期门禁（`check`、`stamp`、`self-test`） | 校验 `CAP-xx` / `BND-xx` / `INV-xx` 边界断言、`SIGNOFF`/`OQ-xx` 阻塞项及 `stamp` SHA256 清单新鲜度 |
 | `scripts/l3b_runner.py` | Tier 1 可插拔 L3b 专业引擎与运行时沙箱探针（`semgrep`/`squawk`/`zizmor`/`actionlint`/`hadolint` 探测 + 零依赖 SQLite 迁移升级回放与 `/readyz` HTTP 故障注入探针） | 保持零强制第三方依赖；缺外部二进制显式报 `SKIPPED_MISSING_RUNTIME`（`--require-runtime` 退出码 `3`） |
 | `scripts/mutation_probe.py` | 零依赖隔离沙盒 Python AST 变异测试探针（`--diff-base` 推导改动文件，接入 `deliver_gate --tier heavy --mutation-test-cmd`） | 在 `copytree` 隔离副本中执行测试，不污染原工作区 |
+| `scripts/semantic_providers.py` | 可选多语言语义 Provider 桥接（`go/types`、`tsc`、`pyright` + `symtable` 闭包污点兜底） | 缺失外部工具时按 `.dev-skills.json` 策略降级或 `--strict-semantic` 阻断 |
+| `scripts/runtime_sql_probe.py` | 运行时 SQL N+1 探针（1-vs-N 行数对比查询计数） | 零第三方依赖标准库实现 |
+| `scripts/verified_autofix.py` | 确定性安全自动修复引擎（接入 `deliver_gate.py check --fix`） | 仅修复无歧义安全项并校验语法 |
+| `scripts/deliver_daemon.py` | 本地增量守护进程（mtime 指纹缓存 + `127.0.0.1` HTTP IPC，接入 `deliver_gate.py serve` / `--daemon-port`） | 守护进程未运行或连接失败时自动回退本地全量扫描 |
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse`/`SessionStart`/`UserPromptSubmit` Hook | 支持 `--exclude`、防死循环、只读工具自动放行、用户输入约束自动锁存与压缩后重注，以及事件驱动 `SCENARIO_HINT` 注入 |
+| `scripts/eval_corpus.py` | 外部开源仓并发评测与语料回归器（600+ 野生负样本、时间切片 CVE、双向蜕变测试、13 仓 `ThreadPoolExecutor`） | 支持 `--mode negatives/cve/metamorphic/external` |
 | `evals/` | 35 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 3 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
 | `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 104 条已声明静态门禁规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |

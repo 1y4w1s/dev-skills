@@ -1768,6 +1768,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Refresh .dev-skills-baseline.json without rewriting host hooks.",
     )
+    init_p.add_argument(
+        "--daemon-port",
+        type=int,
+        default=None,
+        help="Persist localhost deliver_daemon port into .dev-skills.json.",
+    )
     ai_p = sub.add_parser("audit-ignores", help="Audit expiring gate-ignore exemptions.")
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
@@ -2823,6 +2829,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg_data.setdefault("diff_base", "auto")
         cfg_data.setdefault("fail_on", "critical")
         cfg_data.setdefault("stop_tests", True)
+        if getattr(args, "daemon_port", None) is not None:
+            cfg_data["daemon_port"] = int(args.daemon_port)
         sealed = 0
         if not args.no_baseline:
             rep_init = run_deliver_gate(root, profile=str(cfg_data["profile"]), full_repo=True)
@@ -3238,6 +3246,10 @@ def main(argv: list[str] | None = None) -> int:
         raw_dp = os.environ.get("DEV_SKILLS_DAEMON_PORT", "").strip()
         if raw_dp.isdigit():
             d_port = int(raw_dp)
+    if d_port is None:
+        cfg_dp = _ensure_gate("gate_common").load_repo_config(target).get("daemon_port")
+        if isinstance(cfg_dp, int) and cfg_dp > 0:
+            d_port = cfg_dp
     if d_port is not None and not getattr(args, "fix", False):
         try:
             import deliver_daemon  # noqa: E402

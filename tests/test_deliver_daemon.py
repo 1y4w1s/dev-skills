@@ -54,6 +54,33 @@ class TestDeliverDaemon(unittest.TestCase):
             finally:
                 daemon.stop()
 
+    def test_init_daemon_port_config_used_by_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ok.py").write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+            daemon = deliver_daemon.DeliverDaemon(port=0)
+            port = daemon.start()
+            try:
+                rc_init = deliver_gate.main(
+                    [
+                        "init",
+                        str(root),
+                        "--host",
+                        "claude",
+                        "--local",
+                        "--no-baseline",
+                        "--daemon-port",
+                        str(port),
+                    ]
+                )
+                self.assertEqual(rc_init, 0)
+                rc_chk = deliver_gate.main(["check", str(root)])
+                self.assertEqual(rc_chk, 0)
+                r2 = deliver_daemon.query_daemon(port, {"root": str(root), "lang": "en"})
+                self.assertTrue(r2["cache_hit"])
+            finally:
+                daemon.stop()
+
 
 if __name__ == "__main__":
     unittest.main()
