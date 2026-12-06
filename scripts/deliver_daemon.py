@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import http.client
 import json
 import sys
 import threading
 import time
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -119,11 +119,15 @@ def query_daemon(
     port: int, payload: dict[str, Any], *, timeout_sec: float = 10.0
 ) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/check",
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout_sec)
+    try:
+        conn.request(
+            "POST",
+            "/check",
+            body=data,
+            headers={"Content-Type": "application/json", "Content-Length": str(len(data))},
+        )
+        resp = conn.getresponse()
         return json.loads(resp.read().decode("utf-8"))
+    finally:
+        conn.close()
