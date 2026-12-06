@@ -290,9 +290,10 @@ class TestHeavySandbox(unittest.TestCase):
 
         app = FastAPI()
 
-        @app.get("/api/orders/{order_id}")
         def get_order(order_id: str) -> dict[str, str]:
             return {"id": order_id}
+
+        app.add_api_route("/api/orders/{order_id}", get_order, methods=["GET"])
 
         @app.get("/api/secret")
         def get_secret() -> dict[str, str]:
