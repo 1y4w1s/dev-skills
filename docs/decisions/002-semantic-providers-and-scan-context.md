@@ -11,7 +11,7 @@ source_files:
 
 # ADR-002：共享扫描上下文与可选语义 Provider 策略边界
 
-> updated 2026-12-06 · v0.5.3
+> updated 2026-12-06 · v0.6.0
 
 ## Context
 

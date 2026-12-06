@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- **Multi-language & semantic providers**: Added Go, Rust, and Java/Spring indexing in `scripts/repo_index.py`, AST mutation support in `scripts/mutation_probe.py`, and optional semantic providers (`go/types`, `tsc`, `pyright`, plus `symtable` closure-taint fallback) in `scripts/semantic_providers.py` (`ADR-002`).
+- **Incremental localhost daemon & runtime probes**: Added `scripts/deliver_daemon.py` (`http.client.HTTPConnection` localhost IPC) wired into `scripts/deliver_gate.py` (`serve --port`, `--daemon-port`, `DEV_SKILLS_DAEMON_PORT`), `scripts/runtime_sql_probe.py` for runtime SQL N+1 detection, and `scripts/verified_autofix.py` (`deliver_gate.py --fix`) with PostgreSQL version-aware DDL lock modeling in `scripts/db_gate.py`.
+- **Corpus & metamorphic evaluation suite**: Added `evals/corpus_manifest.json` and `scripts/eval_corpus.py` covering 600+ wild negative samples, time-sliced CVEs, bidirectional metamorphic tests, and parallelized external OSS repo benchmarks (`ThreadPoolExecutor`), plus `deliver-gate init --refresh`.
+
+### Changed
+- **Shared `ScanContext` & Stop-hook ergonomics**: Added `ScanContext` in `scripts/gate_common.py` to deduplicate file walks and `RepoIndex` builds across gates (`DEV_SKILLS_NO_CTX=1` fallback), enabled lazy gate imports and Stop `--diff-base auto` in `scripts/deliver_gate.py`, and linearized URL sanitizer checks in `scripts/sec_gate.py`.
+
+### Fixed
+- **Cross-language gate precision & CI hardening**: Hardened Go/Rust/Java comment stripping and non-prod directory exclusions in `be_gate.py`, `sec_gate.py`, and `test_gate.py`, calmed `rel_gate.py` monorepo changelog noise, and expanded `sec_gate.py` `_collect_ip_helpers` for inter-procedural IP/SSRF checks.
+
 ## [0.5.3] - 2026-12-05
 
 ### Added

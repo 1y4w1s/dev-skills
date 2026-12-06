@@ -45,7 +45,7 @@ source_files:
 
 # 系统架构、自动路由与防幻觉边界总览
 
-> updated 2026-12-05 · v0.5.3
+> updated 2026-12-06 · v0.6.0
 
 ## 1. 项目一句话定位
 `dev-skills` 是一套按 11 个软件工程领域模块化演进的自动路由 Agent Skills 集合包与零依赖 Python 确定性质量门禁，遵循 [Skill 4 层微架构规范](skill-micro-architecture.md)，通过渐进加载、写审分离与分层验证防止 AI 幻觉、规则互搏与文档/UI 漂移。

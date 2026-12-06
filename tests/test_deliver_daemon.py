@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import deliver_daemon  # noqa: E402
+import deliver_gate  # noqa: E402
 
 
 class TestDeliverDaemon(unittest.TestCase):
@@ -36,6 +37,20 @@ class TestDeliverDaemon(unittest.TestCase):
                 r3 = deliver_daemon.query_daemon(port, {"root": str(root), "lang": "en"})
                 self.assertFalse(r3["cache_hit"])
                 self.assertFalse(r3["passed"])
+            finally:
+                daemon.stop()
+
+    def test_deliver_gate_cli_check_uses_daemon_port(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ok.py").write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+            daemon = deliver_daemon.DeliverDaemon(port=0)
+            port = daemon.start()
+            try:
+                rc1 = deliver_gate.main(["check", str(root), "--daemon-port", str(port)])
+                self.assertEqual(rc1, 0)
+                r2 = deliver_daemon.query_daemon(port, {"root": str(root), "lang": "en"})
+                self.assertTrue(r2["cache_hit"])
             finally:
                 daemon.stop()
 

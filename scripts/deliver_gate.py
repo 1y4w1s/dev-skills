@@ -1772,6 +1772,8 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
     ai_p.add_argument("--format", choices=["text", "json"], default="text")
+    serve_p = sub.add_parser("serve", help="Run localhost incremental scan daemon.")
+    serve_p.add_argument("--port", type=int, default=0)
     for name in ("check", "hook"):
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
@@ -1809,6 +1811,12 @@ def build_parser() -> argparse.ArgumentParser:
             "--full-repo",
             action="store_true",
             help="Force full-repo scan even if .dev-skills.json sets diff_base.",
+        )
+        p.add_argument(
+            "--daemon-port",
+            type=int,
+            default=None,
+            help="Query a running deliver_daemon on 127.0.0.1:<port> before local scan.",
         )
         if name == "check":
             p.add_argument(
@@ -2836,6 +2844,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[INIT] hosts={hosts} config={cfg_path.name} baseline_sealed={sealed}")
         return 0
 
+    if args.command == "serve":
+        import deliver_daemon  # noqa: E402
+
+        daemon = deliver_daemon.DeliverDaemon(port=args.port)
+        print(f"[SERVE] deliver_daemon listening on 127.0.0.1:{daemon.port}", flush=True)
+        try:
+            daemon.server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            daemon.stop()
+        return 0
     if args.command == "audit-ignores":
         _load_gates()
         ign = gate_common.scan_expiring_ignores(target, within_days=args.days)
@@ -3212,29 +3232,51 @@ def main(argv: list[str] | None = None) -> int:
                 f"[FIX] applied safe fixes (doc_counts={doc_fixed}, "
                 f"sec_files={sec_fixed}, verified_autofix={af_fixed})"
             )
-    rep = run_deliver_gate(
-        target,
-        lang=args.lang,
-        strict_unknown=not args.allow_unknown,
-        require_runtime=args.require_runtime,
-        no_suppress=args.no_suppress,
-        prd=args.prd,
-        arch=args.arch,
-        impl=args.impl,
-        manifest=args.manifest,
-        html_targets=args.html,
-        exclude_paths=args.exclude,
-        profile=args.profile,
-        baseline_path=args.baseline,
-        tier=args.tier,
-        diff_base=args.diff_base,
-        diff_tracked_only=args.diff_tracked_only,
-        fail_on=args.fail_on,
-        allow_skipped_engines=args.allow_skipped_engines,
-        full_repo=getattr(args, "full_repo", False),
-        mutation_test_cmd=getattr(args, "mutation_test_cmd", None),
-        strict_semantic=getattr(args, "strict_semantic", False),
-    )
+    rep: dict[str, Any] | None = None
+    d_port = getattr(args, "daemon_port", None)
+    if d_port is None:
+        raw_dp = os.environ.get("DEV_SKILLS_DAEMON_PORT", "").strip()
+        if raw_dp.isdigit():
+            d_port = int(raw_dp)
+    if d_port is not None and not getattr(args, "fix", False):
+        try:
+            import deliver_daemon  # noqa: E402
+
+            rep = deliver_daemon.query_daemon(
+                d_port,
+                {
+                    "root": str(target),
+                    "lang": args.lang,
+                    "diff_base": args.diff_base,
+                    "strict_unknown": not args.allow_unknown,
+                },
+            )
+        except OSError:
+            rep = None
+    if rep is None:
+        rep = run_deliver_gate(
+            target,
+            lang=args.lang,
+            strict_unknown=not args.allow_unknown,
+            require_runtime=args.require_runtime,
+            no_suppress=args.no_suppress,
+            prd=args.prd,
+            arch=args.arch,
+            impl=args.impl,
+            manifest=args.manifest,
+            html_targets=args.html,
+            exclude_paths=args.exclude,
+            profile=args.profile,
+            baseline_path=args.baseline,
+            tier=args.tier,
+            diff_base=args.diff_base,
+            diff_tracked_only=args.diff_tracked_only,
+            fail_on=args.fail_on,
+            allow_skipped_engines=args.allow_skipped_engines,
+            full_repo=getattr(args, "full_repo", False),
+            mutation_test_cmd=getattr(args, "mutation_test_cmd", None),
+            strict_semantic=getattr(args, "strict_semantic", False),
+        )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)
         args.sarif_out.write_text(
