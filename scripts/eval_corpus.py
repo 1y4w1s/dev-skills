@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 import json
 import math
 import re
@@ -437,6 +438,86 @@ def _percentile(values: list[float], pct: float) -> float:
     return round(ordered[idx], 2)
 
 
+def _evaluate_single_external_repo(
+    entry: dict[str, Any],
+    *,
+    git_bin: str,
+    timed_runs: int,
+    clone_timeout_sec: int,
+) -> dict[str, Any]:
+    repo_spec = str(entry.get("repo") or "")
+    commit = str(entry.get("commit") or "")
+    url = (
+        repo_spec
+        if repo_spec.startswith(("http://", "https://", "file://", "/", "\\"))
+        or (len(repo_spec) > 1 and repo_spec[1] == ":")
+        else f"https://github.com/{repo_spec}.git"
+    )
+    with tempfile.TemporaryDirectory(prefix="dev_skills_ext_repo_") as tmp:
+        clone_dir = Path(tmp) / "repo"
+        try:
+            proc = subprocess.run(
+                [git_bin, "clone", "--depth", "1", url, str(clone_dir)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=clone_timeout_sec,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"repo": repo_spec, "status": "CLONE_ERROR", "detail": str(exc)}
+        if proc.returncode != 0:
+            return {
+                "repo": repo_spec,
+                "status": "CLONE_ERROR",
+                "detail": (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:200],
+            }
+        if re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+            subprocess.run(
+                [git_bin, "-C", str(clone_dir), "fetch", "--depth", "1", "origin", commit],
+                capture_output=True,
+                timeout=clone_timeout_sec,
+                check=False,
+            )
+            subprocess.run(
+                [git_bin, "-C", str(clone_dir), "checkout", "--force", commit],
+                capture_output=True,
+                timeout=clone_timeout_sec,
+                check=False,
+            )
+
+        t0 = time.perf_counter()
+        last_rep = deliver_gate.run_deliver_gate(
+            clone_dir,
+            lang="en",
+            strict_unknown=False,
+            no_suppress=True,
+        )
+        p50 = round((time.perf_counter() - t0) * 1000.0, 2)
+        if timed_runs > 1:
+            t1 = time.perf_counter()
+            last_rep = deliver_gate.run_deliver_gate(
+                clone_dir,
+                lang="en",
+                strict_unknown=False,
+                no_suppress=True,
+            )
+            p50 = round(statistics.median([p50, (time.perf_counter() - t1) * 1000.0]), 2)
+        scanned = int(last_rep.get("total_scanned_files") or 0)
+        f_cnt = len(last_rep.get("findings") or [])
+        return {
+            "repo": repo_spec,
+            "commit": commit,
+            "status": "OK",
+            "scanned_files": scanned,
+            "findings": f_cnt,
+            "findings_per_file": round(f_cnt / max(scanned, 1), 4),
+            "p50_ms": p50,
+            "gate_timings_ms": last_rep.get("gate_timings_ms", {}),
+        }
+
+
 def run_external_corpus_eval(
     manifest_path: Path | None = None,
     *,
@@ -453,92 +534,26 @@ def run_external_corpus_eval(
     else:
         targets = entries[:max_repos] if max_repos is not None else entries
 
-    results: list[dict[str, Any]] = []
-    latencies_ms: list[float] = []
-    total_files = 0
-    total_findings = 0
     git_bin = shutil.which("git")
     if not git_bin:
         return {"error": "git not found", "repos": [], "p50_ms": 0.0, "p95_ms": 0.0}
 
-    for entry in targets:
-        repo_spec = str(entry.get("repo") or "")
-        commit = str(entry.get("commit") or "")
-        url = (
-            repo_spec
-            if repo_spec.startswith(("http://", "https://", "file://", "/", "\\"))
-            or (len(repo_spec) > 1 and repo_spec[1] == ":")
-            else f"https://github.com/{repo_spec}.git"
-        )
-        with tempfile.TemporaryDirectory(prefix="dev_skills_ext_repo_") as tmp:
-            clone_dir = Path(tmp) / "repo"
-            try:
-                proc = subprocess.run(
-                    [git_bin, "clone", "--depth", "1", url, str(clone_dir)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=clone_timeout_sec,
-                    check=False,
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                results.append({"repo": repo_spec, "status": "CLONE_ERROR", "detail": str(exc)})
-                continue
-            if proc.returncode != 0:
-                results.append(
-                    {
-                        "repo": repo_spec,
-                        "status": "CLONE_ERROR",
-                        "detail": (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:200],
-                    }
-                )
-                continue
-            if re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
-                subprocess.run(
-                    [git_bin, "-C", str(clone_dir), "fetch", "--depth", "1", "origin", commit],
-                    capture_output=True,
-                    timeout=clone_timeout_sec,
-                    check=False,
-                )
-                subprocess.run(
-                    [git_bin, "-C", str(clone_dir), "checkout", "--force", commit],
-                    capture_output=True,
-                    timeout=clone_timeout_sec,
-                    check=False,
-                )
-
-            run_times: list[float] = []
-            last_rep: dict[str, Any] = {}
-            for _ in range(max(1, timed_runs)):
-                t0 = time.perf_counter()
-                last_rep = deliver_gate.run_deliver_gate(
-                    clone_dir,
-                    lang="en",
-                    strict_unknown=False,
-                    no_suppress=True,
-                )
-                run_times.append((time.perf_counter() - t0) * 1000.0)
-
-            p50 = round(statistics.median(run_times), 2)
-            scanned = int(last_rep.get("total_scanned_files") or 0)
-            f_cnt = len(last_rep.get("findings") or [])
-            density = round(f_cnt / max(scanned, 1), 4)
-            latencies_ms.append(p50)
-            total_files += scanned
-            total_findings += f_cnt
-            results.append(
-                {
-                    "repo": repo_spec,
-                    "commit": commit,
-                    "status": "OK",
-                    "scanned_files": scanned,
-                    "findings": f_cnt,
-                    "findings_per_file": density,
-                    "p50_ms": p50,
-                    "gate_timings_ms": last_rep.get("gate_timings_ms", {}),
-                }
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(2, len(targets)))) as pool:
+        results = list(
+            pool.map(
+                lambda entry: _evaluate_single_external_repo(
+                    entry,
+                    git_bin=git_bin,
+                    timed_runs=timed_runs,
+                    clone_timeout_sec=clone_timeout_sec,
+                ),
+                targets,
             )
+        )
+
+    latencies_ms = [float(r["p50_ms"]) for r in results if r.get("status") == "OK"]
+    total_files = sum(int(r.get("scanned_files") or 0) for r in results if r.get("status") == "OK")
+    total_findings = sum(int(r.get("findings") or 0) for r in results if r.get("status") == "OK")
 
     return {
         "repo_count": len(results),
