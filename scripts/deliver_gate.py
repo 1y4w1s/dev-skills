@@ -3201,10 +3201,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if getattr(args, "fix", False):
         _load_gates()
+        import verified_autofix  # noqa: E402
+
         doc_fixed = doc_gate.sync_doc_counts(target) if target.is_dir() else 0
         sec_fixed = sec_gate.apply_safe_fixes(target, exclude_paths=args.exclude)
-        if args.format == "text" and (doc_fixed or sec_fixed):
-            print(f"[FIX] applied safe fixes (doc_counts={doc_fixed}, sec_files={sec_fixed})")
+        af_res = verified_autofix.apply_verified_fixes(target, exclude_paths=args.exclude)
+        af_fixed = int(af_res.get("fixed_count") or 0)
+        if args.format == "text" and (doc_fixed or sec_fixed or af_fixed):
+            print(
+                f"[FIX] applied safe fixes (doc_counts={doc_fixed}, "
+                f"sec_files={sec_fixed}, verified_autofix={af_fixed})"
+            )
     rep = run_deliver_gate(
         target,
         lang=args.lang,

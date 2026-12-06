@@ -43,6 +43,73 @@ FLOAT_TYPE_RE = re.compile(
     r"^(?:float|real|double|float4|float8|binary_float|binary_double)\b",
     re.IGNORECASE,
 )
+_VOLATILE_DEFAULT_RE = re.compile(
+    r"\b(?:random|clock_timestamp|timeofday|uuid_generate_v\d+|gen_random_uuid|nextval)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def classify_ddl_lock(stmt: str, *, pg_version: int = 15) -> dict[str, Any]:
+    low = " ".join(stmt.split())
+    if re.match(r"^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b", low, re.I):
+        return {
+            "lock_mode": "SHARE UPDATE EXCLUSIVE",
+            "blocks_writes": False,
+            "blocks_reads": False,
+            "rewrites_table": False,
+            "reason": "concurrent index build",
+        }
+    if re.match(r"^CREATE\s+(?:UNIQUE\s+)?INDEX\b", low, re.I):
+        return {
+            "lock_mode": "SHARE",
+            "blocks_writes": True,
+            "blocks_reads": False,
+            "rewrites_table": False,
+            "reason": "non-concurrent index build blocks writes",
+        }
+    if re.match(r"^ALTER\s+TABLE\b", low, re.I):
+        if re.search(r"\bADD\s+(?:COLUMN\s+)?", low, re.I) and re.search(r"\bDEFAULT\b", low, re.I):
+            has_volatile = bool(_VOLATILE_DEFAULT_RE.search(low))
+            rewrites = has_volatile or pg_version < 11
+            return {
+                "lock_mode": "ACCESS EXCLUSIVE",
+                "blocks_writes": True,
+                "blocks_reads": True,
+                "rewrites_table": rewrites,
+                "reason": (
+                    "volatile DEFAULT or PG<11 ADD COLUMN DEFAULT rewrites table"
+                    if rewrites
+                    else f"PG{pg_version} constant DEFAULT is metadata-only"
+                ),
+            }
+        m_type = re.search(
+            r"\bALTER\s+COLUMN\b[^\s]*\s+(?:SET\s+DATA\s+)?TYPE\s+([A-Za-z0-9_()]+)",
+            low,
+            re.I,
+        )
+        if m_type:
+            new_t = m_type.group(1).lower()
+            is_text_widening = pg_version >= 10 and (
+                new_t == "text" or new_t.startswith(("varchar(", "character varying("))
+            )
+            return {
+                "lock_mode": "ACCESS EXCLUSIVE",
+                "blocks_writes": True,
+                "blocks_reads": True,
+                "rewrites_table": not is_text_widening,
+                "reason": (
+                    "varchar/text widening is metadata-only"
+                    if is_text_widening
+                    else "ALTER COLUMN TYPE may rewrite table"
+                ),
+            }
+    return {
+        "lock_mode": "NONE",
+        "blocks_writes": False,
+        "blocks_reads": False,
+        "rewrites_table": False,
+        "reason": "",
+    }
 
 
 @dataclass(frozen=True)
@@ -181,23 +248,32 @@ def _norm_table_name(raw: str) -> str:
 
 
 def _scan_sql_file(
-    sql_path: Path, rel_path: Path, messages: dict[str, str]
-) -> tuple[list[Finding], list[UnknownItem]]:
+    sql_path: Path,
+    rel_path: Path,
+    messages: dict[str, str],
+    *,
+    pg_version: int = 15,
+) -> tuple[list[Finding], list[UnknownItem], list[Finding]]:
     rel_str = rel_path.as_posix()
     try:
         raw = sql_path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
-        return [], [
-            UnknownItem(
-                "DB_DECODE_ERROR",
-                rel_str,
-                1,
-                messages.get("DB_DECODE_ERROR", str(exc)[:120]),
-            )
-        ]
+        return (
+            [],
+            [
+                UnknownItem(
+                    "DB_DECODE_ERROR",
+                    rel_str,
+                    1,
+                    messages.get("DB_DECODE_ERROR", str(exc)[:120]),
+                )
+            ],
+            [],
+        )
     cleaned = _strip_sql_comments_keep_lines(raw)
     stmts = _split_sql_statements(cleaned)
     findings: list[Finding] = []
+    warnings: list[Finding] = []
     rel_low = f"/{rel_str.lower()}"
     is_sqlite = "/sqlite/" in rel_low or any(
         re.match(r"^PRAGMA\b", st, re.I) for _, st in stmts
@@ -302,6 +378,19 @@ def _scan_sql_file(
                 )
 
         if re.match(r"^ALTER\s+TABLE\b", low, re.I):
+            if not is_sqlite and not is_mysql:
+                lock_info = classify_ddl_lock(low, pg_version=pg_version)
+                if lock_info["rewrites_table"]:
+                    warnings.append(
+                        Finding(
+                            "DB_DDL_TABLE_REWRITE",
+                            "warning",
+                            rel_str,
+                            line_no,
+                            str(lock_info["reason"]),
+                            low[:72],
+                        )
+                    )
             if not has_lock_timeout and not is_sqlite and not is_mysql:
                 findings.append(
                     Finding(
@@ -433,7 +522,7 @@ def _scan_sql_file(
                         )
                     )
 
-    return findings, []
+    return findings, [], warnings
 
 
 def _norm_rel_prefix(raw: str) -> str:
@@ -529,6 +618,7 @@ def check_path_report(
     exclude_paths: list[str] | tuple[str, ...] = (),
     baseline_path: Path | None = None,
     no_suppress: bool = False,
+    pg_version: int = 15,
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -554,10 +644,12 @@ def check_path_report(
         )
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
+    all_warnings: list[Finding] = []
     for sp, rel in sql_files:
-        fl, ul = _scan_sql_file(sp, rel, messages)
+        fl, ul, wl = _scan_sql_file(sp, rel, messages, pg_version=pg_version)
         all_findings.extend(fl)
         all_unknowns.extend(ul)
+        all_warnings.extend(wl)
     for pp, rel in py_files:
         fl, ul = _scan_py_drop_all(pp, rel, messages)
         all_findings.extend(fl)
@@ -579,6 +671,7 @@ def check_path_report(
         scanned_files=len(sql_files) + len(py_files),
         findings=all_findings,
         unknowns=all_unknowns,
+        warnings=all_warnings,
     )
 
 
@@ -597,6 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
     chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON path.")
     chk.add_argument("--write-baseline", type=Path, default=None, help="Write baseline JSON.")
+    chk.add_argument("--pg-version", type=int, default=15, help="Target PostgreSQL major version.")
     sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
     return parser
 
@@ -645,6 +739,7 @@ def main(argv: list[str] | None = None) -> int:
                 exclude_paths=args.exclude,
                 baseline_path=args.baseline,
                 no_suppress=args.no_suppress,
+                pg_version=args.pg_version,
             )
         except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
             print(f"[ERROR] {exc}", file=sys.stderr)

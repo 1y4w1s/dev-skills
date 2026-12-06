@@ -78,6 +78,40 @@ class TestDbGate(unittest.TestCase):
             self.assertEqual(rep.unknowns[0].code, "DB_DECODE_ERROR")
         self.assertEqual(db_gate.main(["self-test"]), 0)
 
+    def test_pg_version_aware_rewrite_and_lock_modeling(self) -> None:
+        lock_non_conc = db_gate.classify_ddl_lock("CREATE INDEX idx_a ON t (a)")
+        self.assertEqual(lock_non_conc["lock_mode"], "SHARE")
+        self.assertTrue(lock_non_conc["blocks_writes"])
+        self.assertFalse(lock_non_conc["blocks_reads"])
+
+        lock_conc = db_gate.classify_ddl_lock("CREATE INDEX CONCURRENTLY idx_a ON t (a)")
+        self.assertEqual(lock_conc["lock_mode"], "SHARE UPDATE EXCLUSIVE")
+        self.assertFalse(lock_conc["blocks_writes"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            const_sql = base / "const_default.sql"
+            const_sql.write_text(
+                "SET LOCAL lock_timeout = '2s';\n"
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';\n",
+                encoding="utf-8",
+            )
+            rep_pg15 = db_gate.check_path_report(const_sql, lang="en", pg_version=15)
+            self.assertEqual(rep_pg15.warnings, [])
+            rep_pg10 = db_gate.check_path_report(const_sql, lang="en", pg_version=10)
+            self.assertEqual(len(rep_pg10.warnings), 1)
+            self.assertEqual(rep_pg10.warnings[0].rule_id, "DB_DDL_TABLE_REWRITE")
+
+            vol_sql = base / "volatile_default.sql"
+            vol_sql.write_text(
+                "SET LOCAL lock_timeout = '2s';\n"
+                "ALTER TABLE users ADD COLUMN tok UUID NOT NULL DEFAULT gen_random_uuid();\n",
+                encoding="utf-8",
+            )
+            rep_vol = db_gate.check_path_report(vol_sql, lang="en", pg_version=15)
+            self.assertEqual(len(rep_vol.warnings), 1)
+            self.assertEqual(rep_vol.warnings[0].rule_id, "DB_DDL_TABLE_REWRITE")
+
     def test_money_col_word_boundary_no_substring_fp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "003_boundary.sql"
