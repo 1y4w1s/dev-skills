@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -43,6 +45,28 @@ class TestEvalCorpus(unittest.TestCase):
         self.assertEqual(rep["n"], 600)
         self.assertEqual(rep["fp"], 0, rep["false_positives"])
         self.assertTrue(rep["passes_half_percent_bound"], rep)
+
+    def test_external_corpus_eval_measures_local_git_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "sample_repo"
+            repo.mkdir()
+            (repo / "app.py").write_text(
+                "def add(a: int, b: int) -> int:\n    return a + b\n",
+                encoding="utf-8",
+            )
+            for cmd in (
+                ["git", "init"],
+                ["git", "config", "user.email", "t@example.com"],
+                ["git", "config", "user.name", "T"],
+                ["git", "add", "."],
+                ["git", "commit", "-m", "init"],
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+
+            rep = eval_corpus.run_external_corpus_eval(repo_urls=[repo.as_uri()])
+            self.assertEqual(rep["ok_count"], 1, rep)
+            self.assertEqual(rep["total_findings"], 0, rep)
+            self.assertGreater(rep["p50_ms"], 0.0)
 
 
 if __name__ == "__main__":

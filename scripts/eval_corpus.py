@@ -5,6 +5,9 @@ import ast
 import json
 import math
 import re
+import shutil
+import statistics
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,6 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import be_gate  # noqa: E402
+import deliver_gate  # noqa: E402
 import sec_gate  # noqa: E402
 
 DEFAULT_MANIFEST_PATH = ROOT_DIR / "evals" / "corpus_manifest.json"
@@ -425,14 +429,138 @@ def check_demote_guardrail(
     }
 
 
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(math.ceil((pct / 100.0) * len(ordered))) - 1))
+    return round(ordered[idx], 2)
+
+
+def run_external_corpus_eval(
+    manifest_path: Path | None = None,
+    *,
+    max_repos: int | None = None,
+    timed_runs: int = 1,
+    clone_timeout_sec: int = 60,
+    repo_urls: list[str] | None = None,
+) -> dict[str, Any]:
+    path = manifest_path or DEFAULT_MANIFEST_PATH
+    data = json.loads(path.read_text(encoding="utf-8"))
+    entries = list(data.get("external_repos") or [])
+    if repo_urls is not None:
+        targets = [{"repo": u, "commit": "HEAD"} for u in repo_urls]
+    else:
+        targets = entries[:max_repos] if max_repos is not None else entries
+
+    results: list[dict[str, Any]] = []
+    latencies_ms: list[float] = []
+    total_files = 0
+    total_findings = 0
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return {"error": "git not found", "repos": [], "p50_ms": 0.0, "p95_ms": 0.0}
+
+    for entry in targets:
+        repo_spec = str(entry.get("repo") or "")
+        commit = str(entry.get("commit") or "")
+        url = (
+            repo_spec
+            if repo_spec.startswith(("http://", "https://", "file://", "/", "\\"))
+            or (len(repo_spec) > 1 and repo_spec[1] == ":")
+            else f"https://github.com/{repo_spec}.git"
+        )
+        with tempfile.TemporaryDirectory(prefix="dev_skills_ext_repo_") as tmp:
+            clone_dir = Path(tmp) / "repo"
+            try:
+                proc = subprocess.run(
+                    [git_bin, "clone", "--depth", "1", url, str(clone_dir)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=clone_timeout_sec,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                results.append({"repo": repo_spec, "status": "CLONE_ERROR", "detail": str(exc)})
+                continue
+            if proc.returncode != 0:
+                results.append(
+                    {
+                        "repo": repo_spec,
+                        "status": "CLONE_ERROR",
+                        "detail": (proc.stderr or proc.stdout or f"exit={proc.returncode}")[:200],
+                    }
+                )
+                continue
+            if re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+                subprocess.run(
+                    [git_bin, "-C", str(clone_dir), "fetch", "--depth", "1", "origin", commit],
+                    capture_output=True,
+                    timeout=clone_timeout_sec,
+                    check=False,
+                )
+                subprocess.run(
+                    [git_bin, "-C", str(clone_dir), "checkout", "--force", commit],
+                    capture_output=True,
+                    timeout=clone_timeout_sec,
+                    check=False,
+                )
+
+            run_times: list[float] = []
+            last_rep: dict[str, Any] = {}
+            for _ in range(max(1, timed_runs)):
+                t0 = time.perf_counter()
+                last_rep = deliver_gate.run_deliver_gate(
+                    clone_dir,
+                    lang="en",
+                    strict_unknown=False,
+                    no_suppress=True,
+                )
+                run_times.append((time.perf_counter() - t0) * 1000.0)
+
+            p50 = round(statistics.median(run_times), 2)
+            scanned = int(last_rep.get("total_scanned_files") or 0)
+            f_cnt = len(last_rep.get("findings") or [])
+            density = round(f_cnt / max(scanned, 1), 4)
+            latencies_ms.append(p50)
+            total_files += scanned
+            total_findings += f_cnt
+            results.append(
+                {
+                    "repo": repo_spec,
+                    "commit": commit,
+                    "status": "OK",
+                    "scanned_files": scanned,
+                    "findings": f_cnt,
+                    "findings_per_file": density,
+                    "p50_ms": p50,
+                    "gate_timings_ms": last_rep.get("gate_timings_ms", {}),
+                }
+            )
+
+    return {
+        "repo_count": len(results),
+        "ok_count": sum(1 for r in results if r.get("status") == "OK"),
+        "total_scanned_files": total_files,
+        "total_findings": total_findings,
+        "overall_findings_per_file": round(total_findings / max(total_files, 1), 4),
+        "p50_ms": _percentile(latencies_ms, 50.0),
+        "p95_ms": _percentile(latencies_ms, 95.0),
+        "repos": results,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Corpus, CVE, and metamorphic gate evaluator.")
     parser.add_argument(
         "--mode",
-        choices=("all", "negatives", "cve", "metamorphic"),
+        choices=("all", "negatives", "cve", "metamorphic", "external"),
         default="all",
     )
     parser.add_argument("--neg-count", type=int, default=600)
+    parser.add_argument("--max-repos", type=int, default=None)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
@@ -452,6 +580,11 @@ def main(argv: list[str] | None = None) -> int:
         meta_rep = run_bidirectional_metamorphic()
         out["metamorphic"] = meta_rep
         if not meta_rep["passed"]:
+            ok = False
+    if args.mode == "external":
+        ext_rep = run_external_corpus_eval(max_repos=args.max_repos)
+        out["external"] = ext_rep
+        if ext_rep.get("ok_count", 0) == 0:
             ok = False
 
     if args.json:
@@ -474,6 +607,13 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"[META] pos={me['pos_checks']} (fail={len(me['pos_failures'])}) "
                 f"neg={me['neg_checks']} (fail={len(me['neg_failures'])})"
+            )
+        if "external" in out:
+            ex = out["external"]
+            print(
+                f"[EXT] repos={ex['ok_count']}/{ex['repo_count']} "
+                f"files={ex['total_scanned_files']} findings={ex['total_findings']} "
+                f"p50={ex['p50_ms']}ms p95={ex['p95_ms']}ms"
             )
     return 0 if ok else 1
 

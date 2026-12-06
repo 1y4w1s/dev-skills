@@ -89,6 +89,35 @@ class TestSemanticProviders(unittest.TestCase):
             self.assertEqual(rep["findings"][0]["line"], 6)
             self.assertEqual(rep["findings"][0]["rule_id"], "BE_GO_HTTP_CLIENT_NO_TIMEOUT")
 
+    def test_python_symtable_fallback_and_ts_missing_runtime_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "closure_sqli.py").write_text(
+                "def outer(cur, uid: str):\n"
+                "    sql_q = f'SELECT * FROM users WHERE id = {uid}'\n"
+                "    def inner():\n"
+                "        return cur.execute(sql_q)\n"
+                "    return inner()\n",
+                encoding="utf-8",
+            )
+            (root / "app.ts").write_text("export const x: number = 1;\n", encoding="utf-8")
+
+            with patch.object(shutil, "which", return_value=None):
+                rep = semantic_providers.run_all_semantic_providers(
+                    root,
+                    {
+                        "semantic_providers": {
+                            "py_semantic": "block",
+                            "ts_compiler": "partial",
+                        }
+                    },
+                )
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertEqual(len(rep["findings"]), 1, rep["findings"])
+            roles = [st["role"] for st in rep["findings"][0]["trace"]]
+            self.assertEqual(roles, ["source", "propagator", "sink"])
+            self.assertEqual(rep["partial_engines"], ["semantic:ts_compiler:MISSING_RUNTIME"])
+
 
 if __name__ == "__main__":
     unittest.main()
