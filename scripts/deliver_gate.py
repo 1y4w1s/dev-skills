@@ -1779,7 +1779,10 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("--days", type=int, default=14)
     ai_p.add_argument("--format", choices=["text", "json"], default="text")
     serve_p = sub.add_parser("serve", help="Run localhost incremental scan daemon.")
+    serve_p.add_argument("target", type=Path, nargs="?", default=Path("."))
     serve_p.add_argument("--port", type=int, default=0)
+    serve_p.add_argument("--idle-ttl", type=float, default=1800.0)
+    serve_p.add_argument("--state-file", type=Path, default=None)
     for name in ("check", "hook"):
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
@@ -2784,6 +2787,21 @@ def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
     return None
 
 
+def _resolve_daemon_port(args: argparse.Namespace, target: Path) -> int | None:
+    d_port = getattr(args, "daemon_port", None)
+    if d_port is not None:
+        return int(d_port)
+    raw_dp = os.environ.get("DEV_SKILLS_DAEMON_PORT", "").strip()
+    if raw_dp.isdigit():
+        return int(raw_dp)
+    cfg_dp = _ensure_gate("gate_common").load_repo_config(target).get("daemon_port")
+    if isinstance(cfg_dp, int) and cfg_dp > 0:
+        return cfg_dp
+    import deliver_daemon  # noqa: E402
+
+    return deliver_daemon.resolve_running_daemon_port(target)
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -2855,7 +2873,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         import deliver_daemon  # noqa: E402
 
-        daemon = deliver_daemon.DeliverDaemon(port=args.port)
+        daemon = deliver_daemon.DeliverDaemon(
+            port=args.port,
+            idle_timeout_sec=args.idle_ttl,
+            state_file=args.state_file,
+            root=Path(args.target),
+        )
+        daemon.write_state()
+        daemon._start_idle_watchdog()
         print(f"[SERVE] deliver_daemon listening on 127.0.0.1:{daemon.port}", flush=True)
         try:
             daemon.server.serve_forever()
@@ -3079,6 +3104,26 @@ def main(argv: list[str] | None = None) -> int:
 
             def _run_gate_worker() -> None:
                 try:
+                    if hook_event == "Stop" and touched_file is None:
+                        hk_port = _resolve_daemon_port(args, target)
+                        if hk_port is not None:
+                            try:
+                                import deliver_daemon  # noqa: E402
+
+                                gate_box["rep"] = deliver_daemon.query_daemon(
+                                    hk_port,
+                                    {
+                                        "root": str(target),
+                                        "lang": args.lang,
+                                        "diff_base": "auto",
+                                        "profile": args.profile,
+                                        "strict_unknown": not args.allow_unknown,
+                                        "no_suppress": args.no_suppress,
+                                    },
+                                )
+                                return
+                            except OSError:
+                                pass
                     gate_box["rep"] = run_deliver_gate(
                         target,
                         lang=args.lang,
@@ -3241,15 +3286,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"sec_files={sec_fixed}, verified_autofix={af_fixed})"
             )
     rep: dict[str, Any] | None = None
-    d_port = getattr(args, "daemon_port", None)
-    if d_port is None:
-        raw_dp = os.environ.get("DEV_SKILLS_DAEMON_PORT", "").strip()
-        if raw_dp.isdigit():
-            d_port = int(raw_dp)
-    if d_port is None:
-        cfg_dp = _ensure_gate("gate_common").load_repo_config(target).get("daemon_port")
-        if isinstance(cfg_dp, int) and cfg_dp > 0:
-            d_port = cfg_dp
+    d_port = _resolve_daemon_port(args, target)
     if d_port is not None and not getattr(args, "fix", False):
         try:
             import deliver_daemon  # noqa: E402

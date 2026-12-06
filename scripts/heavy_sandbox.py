@@ -601,3 +601,58 @@ def run_heavy_sandbox(
         "probes": {"mutation": mut, "pg_migration": pg, "readyz_fault": rdy},
         "failures": failures,
     }
+
+
+def run_bola_asgi_probe(
+    asgi_app: Any,
+    *,
+    target_paths: list[str],
+    low_priv_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    try:
+        from fastapi.testclient import TestClient
+    except ImportError:
+        return {
+            "status": "SKIPPED_MISSING_RUNTIME",
+            "checked": 0,
+            "failures": [],
+        }
+    client = TestClient(asgi_app, raise_server_exceptions=False)
+    failures: list[str] = []
+    for path in target_paths:
+        resp = client.get(path, headers=low_priv_headers or {})
+        if resp.status_code not in {401, 403}:
+            failures.append(f"BOLA_AUTHZ_BYPASS: {path} returned HTTP {resp.status_code}")
+    return {
+        "status": "FAIL" if failures else "PASS",
+        "checked": len(target_paths),
+        "failures": failures,
+    }
+
+
+def run_openapi_contract_probe(
+    asgi_app: Any,
+    frontend_api_paths: list[str],
+) -> dict[str, Any]:
+    if not hasattr(asgi_app, "openapi"):
+        return {
+            "status": "SKIPPED_MISSING_RUNTIME",
+            "checked": 0,
+            "failures": [],
+        }
+    schema = asgi_app.openapi()
+    raw_paths = set((schema.get("paths") or {}).keys())
+    be_patterns = [
+        re.compile("^" + re.sub(r"\\\{[^}]+\\\}", r"[^/]+", re.escape(p.rstrip("/") or "/")) + "$")
+        for p in raw_paths
+    ]
+    failures: list[str] = []
+    for fe_path in frontend_api_paths:
+        norm_fe = re.sub(r"\{[^}]+\}|:[A-Za-z_][A-Za-z0-9_]*", "PARAM", fe_path.rstrip("/") or "/")
+        if not any(pat.match(norm_fe) for pat in be_patterns):
+            failures.append(f"CONTRACT_OPENAPI_PATH_MISMATCH: {fe_path} not in OpenAPI paths")
+    return {
+        "status": "FAIL" if failures else "PASS",
+        "checked": len(frontend_api_paths),
+        "failures": failures,
+    }

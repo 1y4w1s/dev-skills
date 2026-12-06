@@ -285,5 +285,28 @@ class TestHeavySandbox(unittest.TestCase):
                 )
             self.assertEqual(rep_mysql["status"], "SKIPPED_MISSING_RUNTIME", rep_mysql)
 
+    def test_bola_asgi_probe_and_openapi_contract_probe(self) -> None:
+        from fastapi import FastAPI, HTTPException
+
+        app = FastAPI()
+
+        @app.get("/api/orders/{order_id}")
+        def get_order(order_id: str) -> dict[str, str]:
+            return {"id": order_id}
+
+        @app.get("/api/secret")
+        def get_secret() -> dict[str, str]:
+            raise HTTPException(status_code=403, detail="forbidden")
+
+        bola_fail = heavy_sandbox.run_bola_asgi_probe(app, target_paths=["/api/orders/1"])
+        self.assertEqual(bola_fail["status"], "FAIL", bola_fail)
+        bola_pass = heavy_sandbox.run_bola_asgi_probe(app, target_paths=["/api/secret"])
+        self.assertEqual(bola_pass["status"], "PASS", bola_pass)
+
+        c_pass = heavy_sandbox.run_openapi_contract_probe(app, ["/api/orders/42"])
+        self.assertEqual(c_pass["status"], "PASS", c_pass)
+        c_fail = heavy_sandbox.run_openapi_contract_probe(app, ["/api/missing"])
+        self.assertEqual(c_fail["status"], "FAIL", c_fail)
+
 if __name__ == "__main__":
     unittest.main()

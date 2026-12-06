@@ -54,6 +54,35 @@ class TestDeliverDaemon(unittest.TestCase):
             finally:
                 daemon.stop()
 
+    def test_state_file_discovery_and_stop_hook_uses_daemon(self) -> None:
+        import io
+        import json
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ok.py").write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+            sf = root / "daemon.json"
+            daemon = deliver_daemon.DeliverDaemon(port=0, state_file=sf, root=root)
+            port = daemon.start()
+            try:
+                self.assertEqual(
+                    deliver_daemon.resolve_running_daemon_port(root, state_file=sf), port
+                )
+                with patch.object(
+                    deliver_daemon, "resolve_running_daemon_port", return_value=port
+                ):
+                    with patch.object(
+                        sys,
+                        "stdin",
+                        io.StringIO(json.dumps({"cwd": str(root), "hook_event_name": "Stop"})),
+                    ):
+                        rc = deliver_gate.main(["hook"])
+                    self.assertEqual(rc, 0)
+            finally:
+                daemon.stop()
+                self.assertFalse(sf.exists())
+
     def test_init_daemon_port_config_used_by_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -69,6 +69,13 @@ class TestEvalCorpus(unittest.TestCase):
             self.assertEqual(rep["total_findings"], 0, rep)
             self.assertGreater(rep["p50_ms"], 0.0)
 
+    def test_ground_truth_eval_meets_precision_floor(self) -> None:
+        rep = eval_corpus.run_ground_truth_eval()
+        self.assertGreaterEqual(rep["total"], 10)
+        self.assertTrue(rep["passes_precision_floor"], rep)
+        self.assertGreaterEqual(rep["precision"], 0.90)
+        self.assertEqual(rep["fn"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -217,5 +217,97 @@
         "store/users.go": "package store\n\nimport \"database/sql\"\n\nfunc FindUser(db *sql.DB, name string) (*sql.Rows, error) {\n\treturn db.Query(\"SELECT id FROM users WHERE name = $1\", name)\n}\n"
       }
     }
+  ],
+  "ground_truth_cases": [
+    {
+      "case_id": "GT-PY-PICKLE-TP",
+      "repo": "pallets/click",
+      "gate": "sec",
+      "expected_tp": true,
+      "expected_rule_ids": ["SEC_APP_UNSAFE_DESER_OR_EVAL"],
+      "rel_path": "src/loader.py",
+      "content": "import pickle\ndef load_state(raw: bytes):\n    return pickle.loads(raw)\n"
+    },
+    {
+      "case_id": "GT-PY-SWALLOW-TP",
+      "repo": "openai/swarm",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": ["BE_BARE_OR_SILENT_EXCEPT"],
+      "rel_path": "swarm/core.py",
+      "content": "def run_step(fn):\n    try:\n        return fn()\n    except Exception:\n        pass\n"
+    },
+    {
+      "case_id": "GT-PY-HTTPX-TIMEOUT-FP",
+      "repo": "encode/httpx",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "rel_path": "httpx/_client.py",
+      "content": "import httpx\ndef fetch_ok(url: str):\n    return httpx.get(url, timeout=5.0)\n"
+    },
+    {
+      "case_id": "GT-GO-GIN-ERR-FP",
+      "repo": "gin-gonic/gin",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "rel_path": "context.go",
+      "content": "package gin\nimport \"errors\"\nfunc check(v int) error {\n\tif v < 0 {\n\t\treturn errors.New(\"bad\")\n\t}\n\treturn nil\n}\n"
+    },
+    {
+      "case_id": "GT-GO-CLI-SQLI-TP",
+      "repo": "cli/cli",
+      "gate": "sec",
+      "expected_tp": true,
+      "expected_rule_ids": ["SEC_APP_INJECTION_SQL_OR_CMD"],
+      "rel_path": "pkg/store/db.go",
+      "content": "package store\nimport \"database/sql\"\nfunc GetRow(db *sql.DB, q string) {\n\t_, _ = db.Query(\"SELECT * FROM t WHERE k=\" + q)\n}\n"
+    },
+    {
+      "case_id": "GT-RS-SERDE-TEST-UNWRAP-FP",
+      "repo": "serde-rs/json",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "rel_path": "src/de.rs",
+      "content": "#[cfg(test)]\nmod tests {\n    #[test]\n    fn it_works() {\n        let x: Option<i32> = Some(1);\n        assert_eq!(x.unwrap(), 1);\n    }\n}\n"
+    },
+    {
+      "case_id": "GT-RS-AXUM-UNWRAP-TP",
+      "repo": "tokio-rs/axum",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": ["BE_RUST_UNWRAP_IN_PROD"],
+      "rel_path": "src/handler.rs",
+      "content": "pub fn parse_id(raw: Option<i32>) -> i32 {\n    raw.unwrap()\n}\n"
+    },
+    {
+      "case_id": "GT-TS-FETCH-TIMEOUT-FP",
+      "repo": "fastapi/full-stack-fastapi-template",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "rel_path": "frontend/src/client.ts",
+      "content": "export async function ping(u: string) {\n  return fetch(u, { signal: AbortSignal.timeout(3000) });\n}\n"
+    },
+    {
+      "case_id": "GT-TS-BOLA-TP",
+      "repo": "shadcn-ui/taxonomy",
+      "gate": "sec",
+      "expected_tp": true,
+      "expected_rule_ids": ["SEC_APP_BOLA_MISSING_AUTHZ"],
+      "rel_path": "app/api/posts/[postId]/route.ts",
+      "content": "export function mount(app: any) {\n  app.delete('/posts/:postId', async (req: any, res: any) => {\n    return res.json({ deleted: req.params.postId });\n  });\n}\n"
+    },
+    {
+      "case_id": "GT-PY-SSRF-GUARD-FP",
+      "repo": "fastapi/full-stack-fastapi-template",
+      "gate": "sec",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "rel_path": "backend/app/net.py",
+      "content": "import ipaddress\nfrom urllib.parse import urlparse\ndef safe_url(raw: str) -> str:\n    p = urlparse(raw)\n    ip = ipaddress.ip_address(p.hostname or '127.0.0.1')\n    if ip.is_private or ip.is_loopback:\n        raise ValueError('blocked')\n    return raw\n"
+    }
   ]
 }

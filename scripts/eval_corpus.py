@@ -586,11 +586,57 @@ def run_external_corpus_eval(
     }
 
 
+def run_ground_truth_eval(manifest_path: Path | None = None) -> dict[str, Any]:
+    path = manifest_path or DEFAULT_MANIFEST_PATH
+    data = json.loads(path.read_text(encoding="utf-8"))
+    cases = list(data.get("ground_truth_cases") or [])
+    tp = fp = fn = tn = 0
+    details: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="dev_skills_gt_") as tmp:
+        root = Path(tmp)
+        for item in cases:
+            cid = str(item["case_id"])
+            cdir = root / cid
+            fp_path = cdir / str(item["rel_path"])
+            fp_path.parent.mkdir(parents=True, exist_ok=True)
+            fp_path.write_text(str(item["content"]), encoding="utf-8")
+            got = set(_run_gate_for_dir(str(item["gate"]), cdir))
+            expected_tp = bool(item.get("expected_tp"))
+            expected_rules = set(item.get("expected_rule_ids") or [])
+            if expected_tp:
+                if expected_rules & got:
+                    tp += 1
+                else:
+                    fn += 1
+                    details.append({"case_id": cid, "outcome": "FN", "got": sorted(got)})
+            else:
+                if got:
+                    fp += 1
+                    details.append({"case_id": cid, "outcome": "FP", "got": sorted(got)})
+                else:
+                    tn += 1
+    precision = round(tp / max(tp + fp, 1), 4)
+    recall = round(tp / max(tp + fn, 1), 4)
+    f1 = round((2 * precision * recall) / max(precision + recall, 1e-9), 4)
+    return {
+        "total": len(cases),
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "tn": tn,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "passes_precision_floor": precision >= 0.90 and fn == 0,
+        "mismatches": details,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Corpus, CVE, and metamorphic gate evaluator.")
     parser.add_argument(
         "--mode",
-        choices=("all", "negatives", "cve", "metamorphic", "external"),
+        choices=("all", "negatives", "cve", "metamorphic", "external", "ground-truth"),
         default="all",
     )
     parser.add_argument("--neg-count", type=int, default=600)
@@ -614,6 +660,11 @@ def main(argv: list[str] | None = None) -> int:
         meta_rep = run_bidirectional_metamorphic()
         out["metamorphic"] = meta_rep
         if not meta_rep["passed"]:
+            ok = False
+    if args.mode in {"all", "ground-truth"}:
+        gt_rep = run_ground_truth_eval()
+        out["ground_truth"] = gt_rep
+        if not gt_rep["passes_precision_floor"]:
             ok = False
     if args.mode == "external":
         ext_rep = run_external_corpus_eval(max_repos=args.max_repos)
@@ -641,6 +692,12 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"[META] pos={me['pos_checks']} (fail={len(me['pos_failures'])}) "
                 f"neg={me['neg_checks']} (fail={len(me['neg_failures'])})"
+            )
+        if "ground_truth" in out:
+            gt = out["ground_truth"]
+            print(
+                f"[GT] total={gt['total']} tp={gt['tp']} fp={gt['fp']} fn={gt['fn']} "
+                f"precision={gt['precision']:.2%} recall={gt['recall']:.2%}"
             )
         if "external" in out:
             ex = out["external"]

@@ -611,7 +611,12 @@ def probe_target(
                             "values: ['wcag2a', 'wcag2aa', "
                             "'wcag21a', 'wcag21aa', 'wcag22aa'] } }); "
                             "return (r.violations || []).map(v => ({ id: v.id, impact: v.impact, "
-                            "help: v.help, nodes: (v.nodes || []).length })); }"
+                            "help: v.help, nodes: (v.nodes || []).length, "
+                            "targets: (v.nodes || []).slice(0, 5).map(n => "
+                            "Array.isArray(n.target) ? n.target.join(' ') "
+                            ": String(n.target || '')), "
+                            "summaries: (v.nodes || []).slice(0, 3).map(n => "
+                            "String(n.failureSummary || '').slice(0, 220)) })); }"
                         )
                         axe_violations = axe_raw if isinstance(axe_raw, list) else []
                         axe_engine = "axe-core"

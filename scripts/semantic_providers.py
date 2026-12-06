@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -507,6 +508,211 @@ def _scan_py_symtable_closure_taint(root: Path, py_files: list[Path]) -> list[di
     return findings
 
 
+_TAINT_SOURCE_RE = re.compile(
+    r"\b(?:request|req)\.(?:args|form|json|values|query_params|path_params|body)"
+    r"|\binput\s*\(|\bsys\.argv\b"
+)
+
+
+def _node_is_tainted(node: ast.AST, tainted_vars: set[str], src_text: str) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and sub.id in tainted_vars:
+            return True
+    seg = ast.get_source_segment(src_text, node) or ""
+    return bool(_TAINT_SOURCE_RE.search(seg))
+
+
+def _scan_py_interprocedural_taint(
+    root: Path, py_files: list[Path], *, max_hops: int = 4
+) -> list[dict[str, Any]]:
+    fn_defs: dict[str, list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, str]]] = {}
+    for fp in py_files:
+        try:
+            text = fp.read_text(encoding="utf-8", errors="replace")
+            tree = gate_common.parse_python_ast(text, fp.name)
+        except (OSError, SyntaxError):
+            continue
+        rel = fp.relative_to(root).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn_defs.setdefault(node.name, []).append((rel, node, text))
+
+    tainted_params: dict[tuple[str, str, int], dict[str, list[dict[str, Any]]]] = {}
+    for _name, defs in fn_defs.items():
+        for rel, fn, text in defs:
+            local_taint: dict[str, list[dict[str, Any]]] = {}
+            for dec in fn.decorator_list:
+                d_txt = ast.get_source_segment(text, dec) or ""
+                if re.search(r"\b(?:app|router)\.(?:get|post|put|patch|delete)\b", d_txt):
+                    for arg in fn.args.args:
+                        if arg.arg not in {"self", "cls", "db", "cur", "conn", "session"}:
+                            local_taint[arg.arg] = [
+                                {
+                                    "role": "source",
+                                    "file": rel,
+                                    "line": fn.lineno,
+                                    "symbol": arg.arg,
+                                    "detail": f"route handler parameter '{arg.arg}'",
+                                }
+                            ]
+            for stmt in ast.walk(fn):
+                if isinstance(stmt, ast.Assign):
+                    if _node_is_tainted(stmt.value, set(local_taint), text):
+                        for tgt in stmt.targets:
+                            if isinstance(tgt, ast.Name):
+                                local_taint.setdefault(
+                                    tgt.id,
+                                    [
+                                        {
+                                            "role": "source",
+                                            "file": rel,
+                                            "line": stmt.lineno,
+                                            "symbol": tgt.id,
+                                            "detail": "tainted assignment",
+                                        }
+                                    ],
+                                )
+            for call in ast.walk(fn):
+                if not isinstance(call, ast.Call):
+                    continue
+                cname = (
+                    call.func.id
+                    if isinstance(call.func, ast.Name)
+                    else (call.func.attr if isinstance(call.func, ast.Attribute) else "")
+                )
+                if not cname or cname not in fn_defs:
+                    continue
+                for idx, arg in enumerate(call.args):
+                    if _node_is_tainted(arg, set(local_taint), text):
+                        for c_rel, c_fn, _c_txt in fn_defs[cname]:
+                            if idx < len(c_fn.args.args):
+                                p_name = c_fn.args.args[idx].arg
+                                c_key = (c_rel, c_fn.name, c_fn.lineno)
+                                bucket = tainted_params.setdefault(c_key, {})
+                                if p_name not in bucket:
+                                    bucket[p_name] = [
+                                        {
+                                            "role": "source",
+                                            "file": rel,
+                                            "line": call.lineno,
+                                            "symbol": cname,
+                                            "detail": f"tainted arg passed to {cname}({p_name})",
+                                        }
+                                    ]
+
+    for _hop in range(max_hops):
+        changed = False
+        for _name, defs in fn_defs.items():
+            for rel, fn, text in defs:
+                fkey = (rel, fn.name, fn.lineno)
+                seed = dict(tainted_params.get(fkey) or {})
+                if not seed:
+                    continue
+                for stmt in ast.walk(fn):
+                    if isinstance(stmt, ast.Assign):
+                        if _node_is_tainted(stmt.value, set(seed), text):
+                            for tgt in stmt.targets:
+                                if isinstance(tgt, ast.Name) and tgt.id not in seed:
+                                    first_trace = next(iter(seed.values()))
+                                    seed[tgt.id] = first_trace + [
+                                        {
+                                            "role": "propagator",
+                                            "file": rel,
+                                            "line": stmt.lineno,
+                                            "symbol": tgt.id,
+                                            "detail": f"assigned from tainted param in {fn.name}",
+                                        }
+                                    ]
+                for call in ast.walk(fn):
+                    if not isinstance(call, ast.Call):
+                        continue
+                    cname = (
+                        call.func.id
+                        if isinstance(call.func, ast.Name)
+                        else (call.func.attr if isinstance(call.func, ast.Attribute) else "")
+                    )
+                    if not cname or cname not in fn_defs:
+                        continue
+                    for idx, arg in enumerate(call.args):
+                        if _node_is_tainted(arg, set(seed), text):
+                            for c_rel, c_fn, _c_txt in fn_defs[cname]:
+                                if idx < len(c_fn.args.args):
+                                    p_name = c_fn.args.args[idx].arg
+                                    c_key = (c_rel, c_fn.name, c_fn.lineno)
+                                    bucket = tainted_params.setdefault(c_key, {})
+                                    if p_name not in bucket:
+                                        first_trace = next(iter(seed.values()))
+                                        bucket[p_name] = first_trace + [
+                                            {
+                                                "role": "propagator",
+                                                "file": rel,
+                                                "line": call.lineno,
+                                                "symbol": cname,
+                                                "detail": f"forwarded to {cname}({p_name})",
+                                            }
+                                        ]
+                                        changed = True
+        if not changed:
+            break
+
+    findings: list[dict[str, Any]] = []
+    seen_sinks: set[tuple[str, int]] = set()
+    for _name, defs in fn_defs.items():
+        for rel, fn, text in defs:
+            fkey = (rel, fn.name, fn.lineno)
+            seed = dict(tainted_params.get(fkey) or {})
+            if not seed:
+                continue
+            for stmt in ast.walk(fn):
+                if isinstance(stmt, ast.Assign) and _node_is_tainted(stmt.value, set(seed), text):
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id not in seed:
+                            seed[tgt.id] = next(iter(seed.values()))
+            for call in ast.walk(fn):
+                if not isinstance(call, ast.Call):
+                    continue
+                sink_name = ""
+                if (
+                    isinstance(call.func, ast.Attribute)
+                    and call.func.attr in {"execute", "executemany", "system", "popen"}
+                ):
+                    sink_name = call.func.attr
+                elif isinstance(call.func, ast.Name) and call.func.id in {"eval", "exec"}:
+                    sink_name = call.func.id
+                if not sink_name or not call.args:
+                    continue
+                if _node_is_tainted(call.args[0], set(seed), text):
+                    sk = (rel, call.lineno)
+                    if sk in seen_sinks:
+                        continue
+                    seen_sinks.add(sk)
+                    trace = list(next(iter(seed.values()))) + [
+                        {
+                            "role": "sink",
+                            "file": rel,
+                            "line": call.lineno,
+                            "symbol": sink_name,
+                            "detail": f"tainted argument reaches {sink_name}()",
+                        }
+                    ]
+                    findings.append(
+                        {
+                            "gate": "semantic:py_semantic",
+                            "rule_id": "SEC_APP_INJECTION_SQL_OR_CMD",
+                            "severity": "error",
+                            "file": rel,
+                            "line": call.lineno,
+                            "message": (
+                                f"Inter-procedural tainted flow ({len(trace) - 1} hops) "
+                                f"reaches {sink_name}() in {fn.name}()"
+                            ),
+                            "detail": f"Inter-procedural taint reaches {sink_name}()",
+                            "trace": trace,
+                        }
+                    )
+    return findings
+
+
 def run_py_semantic_provider(
     root: Path,
     *,
@@ -595,11 +801,13 @@ def run_py_semantic_provider(
         }
 
     sym_findings = _scan_py_symtable_closure_taint(root, py_files)
+    ip_findings = _scan_py_interprocedural_taint(root, py_files)
+    all_py = sym_findings + ip_findings
     return {
         "provider": "py_semantic",
-        "engine": "symtable_fallback",
-        "status": "FAIL" if sym_findings else "PASS",
-        "findings": sym_findings,
+        "engine": "symtable+interproc",
+        "status": "FAIL" if all_py else "PASS",
+        "findings": all_py,
         "scanned_files": len(py_files),
     }
 

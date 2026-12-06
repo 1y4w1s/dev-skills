@@ -118,6 +118,41 @@ class TestSemanticProviders(unittest.TestCase):
             self.assertEqual(roles, ["source", "propagator", "sink"])
             self.assertEqual(rep["partial_engines"], ["semantic:ts_compiler:MISSING_RUNTIME"])
 
+    def test_python_interprocedural_multi_hop_taint_across_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sink.py").write_text(
+                "def run_query(cur, raw_q: str):\n"
+                "    sql = 'SELECT * FROM items WHERE k = ' + raw_q\n"
+                "    return cur.execute(sql)\n",
+                encoding="utf-8",
+            )
+            (root / "service.py").write_text(
+                "from sink import run_query\n"
+                "def handle_item(cur, user_q: str):\n"
+                "    cleaned = user_q.strip()\n"
+                "    return run_query(cur, cleaned)\n",
+                encoding="utf-8",
+            )
+            (root / "routes.py").write_text(
+                "from service import handle_item\n"
+                "@app.get('/items')\n"
+                "def get_items(cur, q: str):\n"
+                "    return handle_item(cur, q)\n",
+                encoding="utf-8",
+            )
+            with patch.object(shutil, "which", return_value=None):
+                rep = semantic_providers.run_py_semantic_provider(root)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertTrue(
+                any(
+                    f["rule_id"] == "SEC_APP_INJECTION_SQL_OR_CMD"
+                    and len(f.get("trace", [])) >= 3
+                    for f in rep["findings"]
+                ),
+                rep["findings"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

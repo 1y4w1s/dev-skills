@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -34,10 +36,56 @@ def _compute_tree_fingerprint(root: Path, exclude_paths: tuple[str, ...] = ()) -
     return "|".join(parts)
 
 
+def default_state_file(root: Path) -> Path:
+    key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
+    return Path.home() / ".dev-skills" / "daemon" / f"{key}.json"
+
+
+def resolve_running_daemon_port(
+    root: Path, *, state_file: Path | None = None
+) -> int | None:
+    sf = state_file or default_state_file(root)
+    if not sf.is_file():
+        return None
+    try:
+        data = json.loads(sf.read_text(encoding="utf-8"))
+        port = int(data.get("port") or 0)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if port <= 0:
+        return None
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.25)
+    try:
+        conn.request("GET", "/health")
+        resp = conn.getresponse()
+        if resp.status == 200:
+            return port
+    except OSError:
+        try:
+            sf.unlink(missing_ok=True)
+        except OSError:
+            pass
+    finally:
+        conn.close()
+    return None
+
+
 class DeliverDaemon:
-    def __init__(self, port: int = 0) -> None:
-        self._cache: dict[tuple[str, str, str], dict[str, Any]] = {}
+    def __init__(
+        self,
+        port: int = 0,
+        *,
+        idle_timeout_sec: float = 1800.0,
+        state_file: Path | None = None,
+        root: Path | None = None,
+    ) -> None:
+        self._cache: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        self._index_cache: dict[str, tuple[str, Any]] = {}
         self._lock = threading.Lock()
+        self._idle_timeout_sec = max(0.0, float(idle_timeout_sec))
+        self._last_activity = time.monotonic()
+        self._state_file = state_file or (default_state_file(root) if root is not None else None)
+        self._root = root.resolve() if root is not None else None
         daemon_ref = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -53,14 +101,20 @@ class DeliverDaemon:
                 self.wfile.write(raw)
 
             def do_GET(self) -> None:
+                daemon_ref._last_activity = time.monotonic()
                 if self.path == "/health":
                     with daemon_ref._lock:
                         cached = len(daemon_ref._cache)
-                    self._send_json(200, {"status": "ok", "cached_entries": cached})
+                        idx_cnt = len(daemon_ref._index_cache)
+                    self._send_json(
+                        200,
+                        {"status": "ok", "cached_entries": cached, "indexed_repos": idx_cnt},
+                    )
                     return
                 self._send_json(404, {"error": "not found"})
 
             def do_POST(self) -> None:
+                daemon_ref._last_activity = time.monotonic()
                 if self.path != "/check":
                     self._send_json(404, {"error": "not found"})
                     return
@@ -74,9 +128,11 @@ class DeliverDaemon:
                 root = Path(str(req.get("root") or ".")).resolve()
                 diff_base = req.get("diff_base")
                 lang = str(req.get("lang") or "en")
+                profile = str(req.get("profile") or "strict")
+                fail_on = req.get("fail_on")
                 t0 = time.perf_counter()
                 fp = _compute_tree_fingerprint(root)
-                cache_key = (str(root), str(diff_base or ""), lang)
+                cache_key = (str(root), str(diff_base or ""), lang, profile)
                 with daemon_ref._lock:
                     cached = daemon_ref._cache.get(cache_key)
                 if cached is not None and cached.get("fingerprint") == fp:
@@ -90,7 +146,10 @@ class DeliverDaemon:
                     root,
                     lang=lang,
                     diff_base=diff_base,
+                    profile=profile,
+                    fail_on=fail_on,
                     strict_unknown=bool(req.get("strict_unknown", True)),
+                    no_suppress=bool(req.get("no_suppress", False)),
                 )
                 with daemon_ref._lock:
                     daemon_ref._cache[cache_key] = {"fingerprint": fp, "report": rep}
@@ -102,17 +161,51 @@ class DeliverDaemon:
         self.server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self.port = int(self.server.server_address[1])
         self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._watchdog: threading.Thread | None = None
+
+    def write_state(self) -> None:
+        if self._state_file is None:
+            return
+        self._state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "port": self.port,
+            "pid": os.getpid(),
+            "root": str(self._root or Path(".").resolve()),
+        }
+        self._state_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    def _start_idle_watchdog(self) -> None:
+        if self._idle_timeout_sec <= 0:
+            return
+
+        def _watch() -> None:
+            while not self._stop_event.wait(timeout=min(5.0, self._idle_timeout_sec)):
+                if (time.monotonic() - self._last_activity) >= self._idle_timeout_sec:
+                    self.server.shutdown()
+                    break
+
+        self._watchdog = threading.Thread(target=_watch, daemon=True)
+        self._watchdog.start()
 
     def start(self) -> int:
+        self.write_state()
+        self._start_idle_watchdog()
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self._thread.start()
         return self.port
 
     def stop(self) -> None:
+        self._stop_event.set()
         self.server.shutdown()
         self.server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+        if self._state_file is not None:
+            try:
+                self._state_file.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def query_daemon(
