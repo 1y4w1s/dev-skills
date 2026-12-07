@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PulseQueue — Deterministic Execution Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: oklch(0.105 0.009 262);
+      --surface: oklch(0.142 0.011 262);
+      --surface-hi: oklch(0.178 0.013 262);
+      --surface-well: oklch(0.118 0.009 262);
+      --ink: oklch(0.96 0.005 262);
+      --muted: oklch(0.70 0.014 262);
+      --subtle: oklch(0.60 0.012 262);
+      --accent: oklch(0.72 0.148 248);
+      --accent-ink: oklch(0.11 0.01 262);
+      --ring: oklch(0.84 0.11 246);
+      --ok: oklch(0.74 0.14 156);
+      --warn: oklch(0.79 0.14 78);
+      --danger: oklch(0.70 0.17 24);
+      --border: oklch(0.255 0.013 262);
+      --border-hi: oklch(0.35 0.016 262);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; overflow-x: clip;
+      background: var(--bg); color: var(--ink);
+      font-family: "Inter", "Noto Sans SC", system-ui, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+    .backdrop {
+      position: relative;
+      background-image:
+        radial-gradient(64% 38% at 50% 0%, oklch(0.32 0.055 250 / 0.22), transparent 72%),
+        radial-gradient(oklch(1 0 0 / 0.045) 1px, transparent 0);
+      background-size: 100% 100%, 24px 24px;
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+    header {
+      position: sticky; top: 0; z-index: 20;
+      background: oklch(0.105 0.009 262 / 0.84);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      max-width: 1200px; margin: 0 auto; padding: 14px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .logo-group { display: flex; align-items: center; gap: 10px; }
+    .logo-mark {
+      width: 26px; height: 26px; border-radius: 7px;
+      border: 1px solid oklch(0.42 0.05 250);
+      background: linear-gradient(180deg, oklch(0.26 0.04 250), oklch(0.15 0.02 250));
+      display: inline-flex; align-items: center; justify-content: center;
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.16);
+    }
+    .logo { font-family: "Plus Jakarta Sans", "Inter", sans-serif; font-weight: 600; letter-spacing: -0.025em; font-size: 1rem; }
+    .nav-links { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+    /* Unified interactive control physics (50-80ms press, 200ms damped release, 2px breathing focus gap) */
+    .btn, .tab-btn, .row-btn, .replay-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; min-width: 44px;
+      font-weight: 500; text-decoration: none; cursor: pointer;
+      transition:
+        transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+        background-color 150ms ease-out,
+        border-color 150ms ease-out,
+        color 150ms ease-out,
+        box-shadow 150ms ease-out;
+    }
+    .btn { padding: 0 16px; border-radius: 8px; font-size: 0.875rem; }
+    .btn:focus-visible, .tab-btn:focus-visible, .row-btn:focus-visible, .replay-btn:focus-visible,
+    a:focus-visible, input:focus-visible, tbody tr:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring);
+    }
+    .btn-primary {
+      background: var(--accent); color: var(--accent-ink); border: 1px solid oklch(0.78 0.13 248);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.18), inset 0 -1px 0 oklch(0 0 0 / 0.22), 0 1px 2px oklch(0 0 0 / 0.35);
+    }
+    .btn-subtle {
+      background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06);
+    }
+    .btn-ghost { background: transparent; color: var(--muted); border: 1px solid transparent; }
+    .btn:active:not(:disabled):not([aria-disabled="true"]),
+    .tab-btn:active:not(:disabled),
+    .row-btn:active:not(:disabled),
+    .replay-btn:active:not(:disabled) {
+      transform: scale(0.965);
+      transition-duration: 60ms;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-primary:hover { filter: brightness(1.06); }
+      .btn-subtle:hover, .row-btn:hover, .replay-btn:hover { background: var(--surface-hi); border-color: var(--border-hi); }
+      .btn-ghost:hover { color: var(--ink); background: var(--surface); }
+      .tab-btn:hover:not([aria-selected="true"]) { color: var(--ink); background: oklch(0.16 0.011 262 / 0.7); }
+    }
+
+    .hero { padding: 52px 0 44px; }
+    .hero-top {
+      display: flex; align-items: flex-end; justify-content: space-between;
+      gap: 32px; flex-wrap: wrap; margin-bottom: 36px;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      color: var(--accent); letter-spacing: 0.08em; margin: 0 0 14px;
+      padding: 4px 11px; border-radius: 999px; border: 1px solid oklch(0.32 0.04 250);
+      background: oklch(0.17 0.02 250 / 0.5);
+    }
+    h1 {
+      margin: 0 0 14px; max-width: 17ch;
+      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-size: clamp(2.5rem, 5vw, 4rem);
+      line-height: 1.01; letter-spacing: -0.042em; font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .sub { margin: 0; max-width: 52ch; color: var(--muted); font-size: 1.03125rem; overflow-wrap: anywhere; }
+    .hero-cta { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    /* Product Stage */
+    .stage {
+      position: relative; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+      box-shadow: 0 24px 60px oklch(0 0 0 / 0.48), 0 2px 8px oklch(0 0 0 / 0.28);
+    }
+    .stage::before {
+      content: ""; position: absolute; top: 0; left: 6%; right: 6%; height: 1px;
+      background: linear-gradient(90deg, transparent, oklch(1 0 0 / 0.16) 50%, transparent);
+      pointer-events: none;
+    }
+    .stage-chrome {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-hi);
+    }
+    .chrome-left { display: flex; align-items: center; gap: 14px; }
+    .dots { display: flex; gap: 6px; align-items: center; }
+    .dot { width: 9px; height: 9px; border-radius: 999px; background: oklch(0.32 0.01 262); }
+    .crumb { font-family: "JetBrains Mono", monospace; font-size: 0.8125rem; color: var(--muted); }
+    .search-box {
+      display: flex; align-items: center; gap: 8px;
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 0 6px 0 10px; min-height: 44px;
+      transition: border-color 150ms ease-out;
+    }
+    .search-box:focus-within { border-color: var(--border-hi); }
+    .search-box input {
+      background: transparent; border: none; color: var(--ink);
+      font-size: max(16px, 0.8125rem); width: 196px; min-height: 44px;
+      font-family: "JetBrains Mono", monospace;
+    }
+    .search-box input:focus-visible { box-shadow: none; }
+    .kbd-pill {
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; letter-spacing: 0.04em;
+      color: var(--muted); border: 1px solid var(--border);
+      background: var(--surface); padding: 3px 7px; border-radius: 4px;
+    }
+    .stage-grid { display: grid; grid-template-columns: 228px minmax(0, 1fr); }
+    .rail {
+      border-right: 1px solid var(--border); padding: 14px 12px;
+      display: flex; flex-direction: column; gap: 6px; background: var(--surface-well);
+    }
+    .rail-label {
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem;
+      color: var(--subtle); padding: 6px 10px 4px; letter-spacing: 0.09em;
+    }
+    .tab-btn {
+      width: 100%; padding: 0 12px; border-radius: 8px;
+      justify-content: space-between;
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      font-size: 0.875rem; text-align: left;
+    }
+    .tab-btn-left { display: inline-flex; align-items: center; gap: 9px; }
+    .tab-count { font-family: "JetBrains Mono", monospace; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+    .tab-btn[aria-selected="true"] {
+      background: var(--surface-hi); color: var(--ink); border-color: var(--border);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.07);
+    }
+    .stage-main { min-width: 0; display: flex; flex-direction: column; }
+    .kpi-band {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-bottom: 1px solid var(--border);
+    }
+    .kpi-cell { padding: 16px 20px; border-right: 1px solid var(--border); min-width: 0; }
+    .kpi-cell:last-child { border-right: none; }
+    .kpi-lbl { font-size: 0.6875rem; color: var(--muted); font-family: "JetBrains Mono", monospace; letter-spacing: 0.08em; }
+    .kpi-row-val { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 6px; }
+    .kpi-val {
+      font-size: 1.5rem; font-weight: 600;
+      letter-spacing: -0.025em; font-variant-numeric: tabular-nums;
+    }
+    .table-scroll { overflow-x: auto; width: 100%; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    th, td { padding: 11px 18px; text-align: left; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+    th { color: var(--muted); font-weight: 500; font-size: 0.6875rem; font-family: "JetBrains Mono", monospace; letter-spacing: 0.08em; }
+    th.num, td.num { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; text-align: right; }
+    th.col-action, td.col-action { text-align: right; }
+    td.mono { font-family: "JetBrains Mono", monospace; font-size: 0.8125rem; }
+    tbody tr { cursor: pointer; transition: background-color 120ms ease-out; }
+    tbody tr[aria-selected="true"] {
+      background: oklch(0.20 0.02 252 / 0.55);
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    @media (hover: hover) and (pointer: fine) {
+      tbody tr:hover:not([aria-selected="true"]) { background: oklch(0.17 0.012 262 / 0.6); }
+    }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem;
+      font-family: "JetBrains Mono", monospace; padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--bg);
+    }
+    .pill-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+    .pill-ok { color: var(--ok); }
+    .pill-warn { color: var(--warn); }
+    .row-btn {
+      padding: 0 12px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+    }
+    .row-btn[aria-current="true"] { border-color: var(--accent); color: var(--accent); }
+    .inspector {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      padding: 12px 18px; background: var(--surface-well);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
+    }
+    .inspector-detail { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+    .inspector-sep { color: var(--subtle); }
+    .replay-btn {
+      min-width: 148px; padding: 0 14px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06);
+    }
+    .replay-btn[data-state="done"] { border-color: var(--ok); color: var(--ok); }
+
+    /* Section 2: Bento Architecture */
+    .section-head { padding: 44px 0 22px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+    .section-head h2 { margin: 0; font-family: "Plus Jakarta Sans", "Inter", sans-serif; font-size: 1.75rem; letter-spacing: -0.03em; font-weight: 600; }
+    .section-head p { margin: 0; color: var(--muted); font-size: 0.9375rem; max-width: 48ch; }
+    .bento {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px; padding: 0 0 56px;
+    }
+    .spec-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.05);
+    }
+    .spec-card h3 {
+      margin: 0 0 6px; font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.015em;
+    }
+    .spec-card p { margin: 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+    .diagram-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+      padding: 12px; overflow: hidden;
+    }
+    .term-box {
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      color: var(--ink); line-height: 1.65;
+    }
+    .term-ok { color: var(--ok); }
+    .term-muted { color: var(--muted); }
+    footer {
+      border-top: 1px solid var(--border); padding: 24px 0 40px;
+      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
+    }
+    @media (max-width: 880px) {
+      .stage-grid { grid-template-columns: minmax(0, 1fr); }
+      .rail { border-right: none; border-bottom: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; }
+      .rail-label { display: none; }
+      .tab-btn { width: auto; }
+      .kpi-band { grid-template-columns: minmax(0, 1fr); }
+      .kpi-cell { border-right: none; border-bottom: 1px solid var(--border); }
+      .bento { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop">
+    <header>
+      <div class="header-inner">
+        <div class="logo-group">
+          <span class="logo-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 8h3l2-5 2 10 2-5h3"/></svg>
+          </span>
+          <span class="logo">PulseQueue</span>
+        </div>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#stage" class="btn btn-ghost">Console</a>
+          <a href="#architecture" class="btn btn-ghost">Guarantees</a>
+          <a href="#stage" class="btn btn-primary">Deploy Worker</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero" aria-labelledby="h-title">
+        <div class="hero-top">
+          <div>
+            <p class="eyebrow">ENGINE V2.4 · ZERO-COPY DISPATCH</p>
+            <h1 id="h-title">Background jobs without queue blind spots.</h1>
+            <p class="sub">Inspect worker transitions, tail-latency histograms, and idempotent dead-letter replays from one keyboard-first console.</p>
+          </div>
+          <div class="hero-cta">
+            <a href="#stage" class="btn btn-primary">Inspect Live Stage</a>
+            <a href="#architecture" class="btn btn-subtle">Read Spec</a>
+          </div>
+        </div>
+        <div id="stage" class="stage">
+          <div class="stage-chrome">
+            <div class="chrome-left">
+              <div class="dots" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+              <span class="crumb">pulsequeue / prod-us-east</span>
+            </div>
+            <label class="search-box" for="queue-filter">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="queue-filter" type="search" placeholder="Filter queue..." aria-keyshortcuts="Meta+K Control+K">
+              <span class="kbd-pill" aria-hidden="true">Cmd+K</span>
+            </label>
+          </div>
+          <div class="stage-grid">
+            <div class="rail" role="tablist" aria-label="Queue streams">
+              <div class="rail-label">STREAMS</div>
+              <button type="button" class="tab-btn" role="tab" data-mode="active" aria-selected="true">
+                <span class="tab-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                  <span>Active Workers</span>
+                </span>
+                <span class="tab-count">4</span>
+              </button>
+              <button type="button" class="tab-btn" role="tab" data-mode="dlq" aria-selected="false">
+                <span class="tab-btn-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                  <span>Dead Letter</span>
+                </span>
+                <span class="tab-count">2</span>
+              </button>
+            </div>
+            <div class="stage-main">
+              <div class="kpi-band">
+                <div class="kpi-cell">
+                  <div class="kpi-lbl">P50 LATENCY</div>
+                  <div class="kpi-row-val">
+                    <span class="kpi-val" id="kpi-p50" data-counter="1">4.2 ms</span>
+                    <svg width="88" height="26" viewBox="0 0 88 26" aria-hidden="true">
+                      <line x1="0" y1="24" x2="88" y2="24" stroke="#2c3342" stroke-width="1"/>
+                      <rect x="2" y="18" width="6" height="6" rx="1" fill="#3a455a"/>
+                      <rect x="11" y="11" width="6" height="13" rx="1" fill="#5e9eff"/>
+                      <rect x="20" y="4" width="6" height="20" rx="1" fill="#5e9eff"/>
+                      <rect x="29" y="8" width="6" height="16" rx="1" fill="#5e9eff"/>
+                      <rect x="38" y="14" width="6" height="10" rx="1" fill="#3a455a"/>
+                      <rect x="47" y="17" width="6" height="7" rx="1" fill="#3a455a"/>
+                      <rect x="56" y="20" width="6" height="4" rx="1" fill="#3a455a"/>
+                      <rect x="65" y="21" width="6" height="3" rx="1" fill="#3a455a"/>
+                      <rect x="74" y="19" width="6" height="5" rx="1" fill="#eab308"/>
+                    </svg>
+                  </div>
+                </div>
+                <div class="kpi-cell">
+                  <div class="kpi-lbl">P99 LATENCY</div>
+                  <div class="kpi-row-val">
+                    <span class="kpi-val" id="kpi-p99" data-counter="1">18.4 ms</span>
+                  </div>
+                </div>
+                <div class="kpi-cell">
+                  <div class="kpi-lbl">THROUGHPUT</div>
+                  <div class="kpi-row-val">
+                    <span class="kpi-val" id="kpi-tput" data-counter="1">14,820/s</span>
+                  </div>
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table aria-label="Queue worker streams">
+                  <thead>
+                    <tr>
+                      <th>QUEUE</th>
+                      <th>STATE</th>
+                      <th class="num">DEPTH</th>
+                      <th class="num">P99</th>
+                      <th class="col-action">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody id="q-body"></tbody>
+                </table>
+              </div>
+              <div class="inspector" aria-live="polite">
+                <div class="inspector-detail" id="trace-msg">
+                  <span>billing.invoice.pdf</span>
+                  <span class="inspector-sep">·</span>
+                  <span>fence_epoch=41892</span>
+                  <span class="inspector-sep">·</span>
+                  <span>sha256:9f2c..81a</span>
+                </div>
+                <button type="button" class="replay-btn" id="replay-btn">Verify Lease</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="architecture" aria-labelledby="arch-h2">
+        <div class="section-head">
+          <div>
+            <h2 id="arch-h2">Built for deterministic recovery</h2>
+          </div>
+          <p>Every transition is fenced by monotonic lease tokens and verifiable payload digests.</p>
+        </div>
+        <div class="bento">
+          <article class="spec-card">
+            <div>
+              <h3>Fenced State Machine</h3>
+              <p>Stale worker heartbeats are rejected at the storage boundary before side effects commit.</p>
+            </div>
+            <div class="diagram-box">
+              <svg viewBox="0 0 280 88" width="100%" height="88" role="img" aria-label="Worker 12 holds epoch 41892 while stale worker 07 is rejected">
+                <line x1="16" y1="72" x2="264" y2="72" stroke="#262c38" stroke-width="1"/>
+                <text x="16" y="84" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">t+0ms</text>
+                <text x="132" y="84" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">t+14ms</text>
+                <text x="234" y="84" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">t+30s</text>
+                <rect x="16" y="14" width="108" height="20" rx="4" fill="#182232" stroke="#5e9eff"/>
+                <text x="24" y="27" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="8.5">w-12 · epoch 41892</text>
+                <path d="M124 24h24" stroke="#4ade80" stroke-width="1.5"/>
+                <rect x="150" y="14" width="66" height="20" rx="4" fill="#14291d" stroke="#4ade80"/>
+                <text x="158" y="27" fill="#86efac" font-family="JetBrains Mono, monospace" font-size="8.5">COMMIT</text>
+                <rect x="16" y="44" width="150" height="18" rx="4" fill="#1f171a" stroke="#7f3d44" stroke-dasharray="3 2"/>
+                <text x="24" y="56" fill="#fca5a5" font-family="JetBrains Mono, monospace" font-size="8">w-07 · epoch 41891 (STALE)</text>
+                <path d="M174 48l8 10M182 48l-8 10" stroke="#f87171" stroke-width="1.5"/>
+              </svg>
+            </div>
+          </article>
+          <article class="spec-card">
+            <div>
+              <h3>Tail-Latency Isolation</h3>
+              <p>Dedicated fast-path ring keeps p99 dispatch under 20 ms during backfill spikes.</p>
+            </div>
+            <div class="diagram-box">
+              <svg viewBox="0 0 280 88" width="100%" height="88" role="img" aria-label="Fast-path latency remains below 20ms threshold during backfill burst">
+                <line x1="28" y1="16" x2="268" y2="16" stroke="#2c3342" stroke-dasharray="3 3"/>
+                <line x1="28" y1="44" x2="268" y2="44" stroke="#222834"/>
+                <line x1="28" y1="70" x2="268" y2="70" stroke="#2c3342"/>
+                <text x="4" y="19" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">20ms</text>
+                <text x="4" y="47" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">10ms</text>
+                <text x="10" y="73" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="8">0</text>
+                <path d="M32 60 L64 56 L96 58 L128 24 L160 22 L192 52 L224 57 L256 55" fill="none" stroke="#475569" stroke-width="1.5" stroke-dasharray="3 2"/>
+                <path d="M32 58 L64 54 L96 56 L128 49 L160 46 L192 53 L224 55 L256 52" fill="none" stroke="#5e9eff" stroke-width="2"/>
+                <circle cx="160" cy="46" r="3" fill="#5e9eff"/>
+              </svg>
+            </div>
+          </article>
+          <article class="spec-card">
+            <div>
+              <h3>Idempotent Replay</h3>
+              <p>Dead-letter items carry original idempotency keys so downstream billing stays exact.</p>
+            </div>
+            <div class="diagram-box term-box">
+              <div>$ pq replay --dlq --fence 41892</div>
+              <div class="term-ok">verified 2/2 digests · dedupe_hit=0</div>
+              <div class="term-muted">lease_ttl=30s · us-east-1a</div>
+            </div>
+          </article>
+        </div>
+      </section>
+      <footer>
+        <span>PULSEQUEUE ENGINE V2.4 · MONOTONIC LEASE PROTOCOL</span>
+        <span>US-EAST-1 · EU-CENTRAL-1</span>
+      </footer>
+    </main>
+  </div>
+  <script>
+    var STREAMS = {
+      active: {
+        p50: '4.2 ms',
+        p99: '18.4 ms',
+        tput: '14,820/s',
+        rows: [
+          { q: 'billing.invoice.pdf', state: 'running', kind: 'ok', depth: 42, p99: '14 ms', epoch: 41892, hash: 'sha256:9f2c..81a', node: 'w-12' },
+          { q: 'search.index.delta', state: 'running', kind: 'ok', depth: 128, p99: '19 ms', epoch: 41895, hash: 'sha256:4a11..0fe', node: 'w-04' },
+          { q: 'notify.digest.batch', state: 'running', kind: 'ok', depth: 17, p99: '11 ms', epoch: 41889, hash: 'sha256:7c04..b22', node: 'w-09' },
+          { q: 'media.webp.encode', state: 'running', kind: 'ok', depth: 9, p99: '26 ms', epoch: 41901, hash: 'sha256:3e91..c09', node: 'w-02' }
+        ]
+      },
+      dlq: {
+        p50: '112 ms',
+        p99: '410 ms',
+        tput: '3/m',
+        rows: [
+          { q: 'webhook.stripe.retry', state: 'paused', kind: 'warn', depth: 2, p99: '410 ms', epoch: 41710, hash: 'sha256:88d2..10b', node: 'dlq-01' },
+          { q: 'crm.sync.contact', state: 'paused', kind: 'warn', depth: 1, p99: '320 ms', epoch: 41704, hash: 'sha256:12bc..99a', node: 'dlq-01' }
+        ]
+      }
+    };
+
+    var currentMode = 'active';
+    var selectedQueue = 'billing.invoice.pdf';
+    var lastFocusedBeforeSearch = null;
+    var replayTimer = null;
+
+    function getVisibleRows() {
+      var needle = (document.getElementById('queue-filter').value || '').trim().toLowerCase();
+      return STREAMS[currentMode].rows.filter(function (row) {
+        return !needle || row.q.toLowerCase().indexOf(needle) !== -1 || row.node.toLowerCase().indexOf(needle) !== -1;
+      });
+    }
+
+    function updateInspector(item) {
+      var el = document.getElementById('trace-msg');
+      el.innerHTML = '';
+      if (!item) {
+        el.textContent = 'No matching queues in current stream.';
+        return;
+      }
+      var parts = [item.q, 'fence_epoch=' + item.epoch, item.node, item.hash];
+      parts.forEach(function (part, idx) {
+        if (idx > 0) {
+          var sep = document.createElement('span');
+          sep.className = 'inspector-sep';
+          sep.textContent = '·';
+          el.appendChild(sep);
+        }
+        var span = document.createElement('span');
+        span.textContent = part;
+        el.appendChild(span);
+      });
+    }
+
+    function selectQueue(queueName) {
+      selectedQueue = queueName;
+      var visible = getVisibleRows();
+      var activeItem = visible.find(function (r) { return r.q === selectedQueue; }) || visible[0] || null;
+      if (activeItem) selectedQueue = activeItem.q;
+      document.querySelectorAll('#q-body tr').forEach(function (tr) {
+        var isSel = activeItem && tr.getAttribute('data-q') === activeItem.q;
+        tr.setAttribute('aria-selected', isSel ? 'true' : 'false');
+        var btn = tr.querySelector('.row-btn');
+        if (btn) btn.setAttribute('aria-current', isSel ? 'true' : 'false');
+      });
+      updateInspector(activeItem);
+    }
+
+    function renderTable() {
+      var data = STREAMS[currentMode];
+      document.getElementById('kpi-p50').textContent = data.p50;
+      document.getElementById('kpi-p99').textContent = data.p99;
+      document.getElementById('kpi-tput').textContent = data.tput;
+
+      var body = document.getElementById('q-body');
+      body.innerHTML = '';
+      var visible = getVisibleRows();
+      if (!visible.length) {
+        var emptyTr = document.createElement('tr');
+        var emptyTd = document.createElement('td');
+        emptyTd.colSpan = 5;
+        emptyTd.className = 'mono term-muted';
+        emptyTd.textContent = 'No queues match filter.';
+        emptyTr.appendChild(emptyTd);
+        body.appendChild(emptyTr);
+        updateInspector(null);
+        return;
+      }
+
+      if (!visible.some(function (r) { return r.q === selectedQueue; })) {
+        selectedQueue = visible[0].q;
+      }
+
+      visible.forEach(function (row) {
+        var tr = document.createElement('tr');
+        tr.setAttribute('data-q', row.q);
+        tr.tabIndex = 0;
+        tr.setAttribute('aria-selected', row.q === selectedQueue ? 'true' : 'false');
+
+        var tdQ = document.createElement('td');
+        tdQ.className = 'mono';
+        tdQ.textContent = row.q;
+
+        var tdState = document.createElement('td');
+        var pill = document.createElement('span');
+        pill.className = 'pill ' + (row.kind === 'ok' ? 'pill-ok' : 'pill-warn');
+        var dot = document.createElement('span');
+        dot.className = 'pill-dot';
+        pill.appendChild(dot);
+        pill.appendChild(document.createTextNode(row.state));
+        tdState.appendChild(pill);
+
+        var tdDepth = document.createElement('td');
+        tdDepth.className = 'num';
+        tdDepth.textContent = String(row.depth);
+
+        var tdP99 = document.createElement('td');
+        tdP99.className = 'num';
+        tdP99.textContent = row.p99;
+
+        var tdAct = document.createElement('td');
+        tdAct.className = 'col-action';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'row-btn';
+        btn.textContent = 'Trace';
+        btn.setAttribute('aria-current', row.q === selectedQueue ? 'true' : 'false');
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          selectQueue(row.q);
+        });
+        tdAct.appendChild(btn);
+
+        tr.appendChild(tdQ);
+        tr.appendChild(tdState);
+        tr.appendChild(tdDepth);
+        tr.appendChild(tdP99);
+        tr.appendChild(tdAct);
+
+        tr.addEventListener('click', function () { selectQueue(row.q); });
+        tr.addEventListener('keydown', function (e) {
+          var rows = Array.prototype.slice.call(body.querySelectorAll('tr[data-q]'));
+          var idx = rows.indexOf(tr);
+          if (e.key === 'ArrowDown' && idx < rows.length - 1) {
+            e.preventDefault();
+            rows[idx + 1].focus();
+            selectQueue(rows[idx + 1].getAttribute('data-q'));
+          } else if (e.key === 'ArrowUp' && idx > 0) {
+            e.preventDefault();
+            rows[idx - 1].focus();
+            selectQueue(rows[idx - 1].getAttribute('data-q'));
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectQueue(row.q);
+          }
+        });
+        body.appendChild(tr);
+      });
+      selectQueue(selectedQueue);
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        currentMode = btn.getAttribute('data-mode');
+        document.querySelectorAll('.tab-btn').forEach(function (el) {
+          el.setAttribute('aria-selected', el === btn ? 'true' : 'false');
+        });
+        renderTable();
+      });
+    });
+
+    var filterInput = document.getElementById('queue-filter');
+    filterInput.addEventListener('input', renderTable);
+    filterInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (filterInput.value) {
+          filterInput.value = '';
+          renderTable();
+        } else {
+          filterInput.blur();
+          if (lastFocusedBeforeSearch && typeof lastFocusedBeforeSearch.focus === 'function') {
+            lastFocusedBeforeSearch.focus();
+          }
+        }
+      }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        lastFocusedBeforeSearch = document.activeElement;
+        filterInput.focus();
+        filterInput.select();
+      }
+    });
+
+    var replayBtn = document.getElementById('replay-btn');
+    replayBtn.addEventListener('click', function () {
+      if (replayTimer) clearTimeout(replayTimer);
+      replayBtn.disabled = true;
+      replayBtn.setAttribute('data-state', 'verifying');
+      replayBtn.textContent = 'Checking...';
+      replayTimer = setTimeout(function () {
+        replayBtn.disabled = false;
+        replayBtn.setAttribute('data-state', 'done');
+        replayBtn.textContent = 'Lease Valid';
+        replayTimer = setTimeout(function () {
+          replayBtn.removeAttribute('data-state');
+          replayBtn.textContent = 'Verify Lease';
+        }, 1600);
+      }, 280);
+    });
+
+    renderTable();
+  </script>
+</body>
+</html>

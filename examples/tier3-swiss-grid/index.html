@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HELVETIA / 04 — Precision Acoustic Instrument</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: oklch(0.968 0.004 95);
+      --surface: oklch(0.938 0.005 95);
+      --screen: oklch(0.135 0.008 250);
+      --screen-ink: oklch(0.95 0.005 95);
+      --ink: oklch(0.14 0.006 95);
+      --muted: oklch(0.42 0.008 95);
+      --accent: oklch(0.53 0.215 28);
+      --accent-ink: oklch(0.99 0.002 95);
+      --ring: oklch(0.48 0.21 28);
+      --border: oklch(0.82 0.008 95);
+      --border-strong: oklch(0.65 0.008 95);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; overflow-x: clip;
+      background: var(--bg); color: var(--ink);
+      font-family: "Space Grotesk", "Noto Sans SC", system-ui, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .chassis {
+      max-width: 1260px; margin: 0 auto;
+      border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+    }
+    header {
+      display: grid; grid-template-columns: 1fr auto; align-items: stretch;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .brand-cell {
+      padding: 16px 24px; border-right: 1px solid var(--border);
+      display: flex; align-items: center; gap: 14px;
+    }
+    .brand-dot {
+      width: 10px; height: 10px; border-radius: 999px; background: var(--accent);
+    }
+    .brand-name { font-weight: 700; letter-spacing: -0.03em; font-size: 1.0625rem; }
+    .brand-code { font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted); letter-spacing: 0.06em; }
+    .nav-cell { display: flex; align-items: center; gap: 8px; padding: 10px 18px; flex-wrap: wrap; }
+
+    /* Tactile hardware keycap physics */
+    .btn, .mode-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; min-width: 44px; padding: 0 16px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; letter-spacing: 0.04em;
+      text-decoration: none; cursor: pointer; border-radius: 2px;
+      transition:
+        transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+        background-color 140ms ease-out,
+        border-color 140ms ease-out,
+        color 140ms ease-out,
+        box-shadow 140ms ease-out;
+    }
+    .btn:focus-visible, .mode-btn:focus-visible, input[type="range"]:focus-visible, a:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring);
+    }
+    .btn-accent {
+      background: var(--accent); color: var(--accent-ink); border: 1px solid oklch(0.45 0.21 28);
+      font-weight: 500;
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.24), inset 0 -1px 0 oklch(0 0 0 / 0.22);
+    }
+    .btn-wire {
+      background: var(--bg); color: var(--ink); border: 1px solid var(--border-strong);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.8), 0 1px 0 var(--border);
+    }
+    .mode-btn {
+      background: var(--bg); color: var(--muted); border: 1px solid var(--border);
+    }
+    .mode-btn[aria-pressed="true"] {
+      background: var(--ink); color: var(--bg); border-color: var(--ink);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.16);
+    }
+    .btn:active:not(:disabled), .mode-btn:active:not(:disabled) {
+      transform: scale(0.965); transition-duration: 60ms;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-wire:hover, .mode-btn:hover:not([aria-pressed="true"]) { background: var(--surface); border-color: var(--ink); color: var(--ink); }
+      .btn-accent:hover { filter: brightness(1.06); }
+    }
+
+    /* Hero + Live Instrument Bench */
+    .bench {
+      display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .bench-copy {
+      padding: 64px 32px 56px; border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 36px; min-width: 0;
+    }
+    .coord {
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      color: var(--accent); margin: 0 0 22px; letter-spacing: 0.08em;
+    }
+    h1 {
+      margin: 0 0 22px;
+      font-size: clamp(2.85rem, 5.6vw, 4.75rem);
+      line-height: 0.94; letter-spacing: -0.048em; font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    .hero-sub { margin: 0 0 32px; max-width: 44ch; color: var(--muted); font-size: 1.0625rem; overflow-wrap: anywhere; }
+    .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .bench-foot {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-top: 1px solid var(--border); padding-top: 18px; gap: 16px;
+    }
+    .foot-k { font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; color: var(--muted); letter-spacing: 0.08em; }
+    .foot-v { font-size: 1.375rem; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+    /* Hardware Instrument Panel */
+    .instrument {
+      padding: 28px; background: var(--surface);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 20px; min-width: 0;
+    }
+    .inst-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
+    }
+    .inst-status { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 500; }
+    .led { width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }
+    .scope-bay {
+      background: var(--screen); border: 1px solid oklch(0.25 0.01 250); border-radius: 4px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: inset 0 2px 10px oklch(0 0 0 / 0.55);
+    }
+    .scope-meta {
+      display: flex; justify-content: space-between; gap: 12px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; color: oklch(0.74 0.01 95);
+      font-variant-numeric: tabular-nums;
+    }
+    #scope-canvas { display: block; width: 100%; height: 210px; }
+    .controls-rack {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+      padding-top: 4px;
+    }
+    .ctrl-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 2px;
+      padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .ctrl-top {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+    }
+    .ctrl-lbl { color: var(--muted); letter-spacing: 0.06em; }
+    .ctrl-val { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .fader {
+      position: relative; height: 44px; display: flex; align-items: center;
+      cursor: ew-resize; touch-action: none; user-select: none;
+    }
+    .fader:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring); border-radius: 2px; }
+    .fader-track {
+      position: relative; width: 100%; height: 6px;
+      background: var(--surface); border: 1px solid var(--border-strong); border-radius: 1px;
+    }
+    .fader-fill {
+      position: absolute; left: 0; top: 0; bottom: 0; width: 50%;
+      background: var(--accent);
+    }
+    .fader-thumb {
+      position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 14px; height: 26px; border-radius: 2px;
+      background: var(--ink); border: 1px solid oklch(0.08 0 0);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), 0 1px 2px oklch(0 0 0 / 0.25);
+      pointer-events: none;
+    }
+    .fader-thumb::after {
+      content: ""; position: absolute; left: 50%; top: 5px; bottom: 5px; width: 2px;
+      transform: translateX(-50%); background: var(--accent);
+    }
+    .fader-ticks {
+      display: flex; justify-content: space-between;
+      font-family: "JetBrains Mono", monospace; font-size: 0.625rem; color: var(--muted);
+    }
+    .mode-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .mode-group { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* Swiss Tabular Specification Ledger */
+    .ledger-band { border-bottom: 1px solid var(--border); }
+    .ledger-title-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      padding: 18px 24px; border-bottom: 1px solid var(--border); background: var(--surface);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted); letter-spacing: 0.08em;
+    }
+    .spec-row {
+      display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.3fr) 140px;
+      align-items: center; gap: 20px; padding: 20px 24px; border-bottom: 1px solid var(--border);
+    }
+    .spec-row:last-child { border-bottom: none; }
+    .spec-idx { font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .spec-param { font-weight: 600; font-size: 1.0625rem; letter-spacing: -0.015em; }
+    .spec-note { color: var(--muted); font-size: 0.9375rem; overflow-wrap: anywhere; }
+    .spec-meas { font-family: "JetBrains Mono", monospace; font-size: 0.875rem; font-variant-numeric: tabular-nums; text-align: right; font-weight: 500; }
+
+    footer {
+      padding: 22px 24px 34px;
+      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
+    }
+
+    @media (max-width: 900px) {
+      .bench { grid-template-columns: minmax(0, 1fr); }
+      .bench-copy { border-right: none; border-bottom: 1px solid var(--border); padding: 40px 20px; }
+      .instrument { padding: 20px; }
+      .spec-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 18px 20px; }
+      .spec-meas { text-align: left; }
+    }
+    @media (max-width: 560px) {
+      .controls-rack, .bench-foot { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="chassis">
+    <header>
+      <div class="brand-cell">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-name">HELVETIA / 04</span>
+        <span class="brand-code">ZÜRICH · REV D</span>
+      </div>
+      <div class="nav-cell">
+        <a href="#bench" class="btn btn-wire">INSTRUMENT</a>
+        <a href="#specs" class="btn btn-wire">SPEC_LEDGER</a>
+        <button type="button" class="btn btn-accent" id="impulse-btn">TRIGGER_IMPULSE</button>
+      </div>
+    </header>
+    <main>
+      <section id="bench" class="bench" aria-labelledby="swiss-h1">
+        <div class="bench-copy">
+          <div>
+            <p class="coord">47.3769° N, 8.5417° E · SECOND-ORDER DSP</p>
+            <h1 id="swiss-h1">Tactile synthesis ruled by physics, not presets.</h1>
+            <p class="hero-sub">Machined 6061-T6 aluminum chassis paired with a deterministic second-order filter core. Adjust damping and cutoff live on the bench.</p>
+            <div class="hero-actions">
+              <button type="button" class="btn btn-accent" id="hero-impulse-btn">FIRE STEP IMPULSE</button>
+              <a href="#specs" class="btn btn-wire">TOLERANCE TABLE</a>
+            </div>
+          </div>
+          <div class="bench-foot">
+            <div>
+              <div class="foot-k">CLOCK JITTER</div>
+              <div class="foot-v" data-counter="1">0.4 ms</div>
+            </div>
+            <div>
+              <div class="foot-k">DYNAMIC RANGE</div>
+              <div class="foot-v" data-counter="1">124 dB</div>
+            </div>
+            <div>
+              <div class="foot-k">TOLERANCE</div>
+              <div class="foot-v" data-counter="1">±0.02 mm</div>
+            </div>
+          </div>
+        </div>
+        <aside class="instrument" aria-label="Live step response oscilloscope">
+          <div class="inst-head">
+            <span class="inst-status"><span class="led" aria-hidden="true"></span>OSC_01 · LIVE FILTER RESPONSE</span>
+            <span id="readout-peak">OVERSHOOT: 16.3%</span>
+          </div>
+          <div class="scope-bay">
+            <div class="scope-meta">
+              <span>X: 0–40 ms</span>
+              <span id="scope-mode-lbl">MODE: STEP_RESPONSE</span>
+              <span>Y: ±1.4 V</span>
+            </div>
+            <canvas id="scope-canvas" aria-label="Interactive damped oscillation waveform"></canvas>
+          </div>
+          <div class="controls-rack">
+            <div class="ctrl-box">
+              <div class="ctrl-top">
+                <span class="ctrl-lbl" id="zeta-lbl">DAMPING (ζ)</span>
+                <span class="ctrl-val" id="zeta-val">0.50</span>
+              </div>
+              <div class="fader" id="zeta-fader" role="slider" tabindex="0" aria-labelledby="zeta-lbl" aria-valuemin="0.15" aria-valuemax="1.20" aria-valuenow="0.50">
+                <div class="fader-track"><div class="fader-fill" id="zeta-fill"></div><div class="fader-thumb" id="zeta-thumb"></div></div>
+              </div>
+              <div class="fader-ticks" aria-hidden="true"><span>0.15</span><span>0.65</span><span>1.20</span></div>
+            </div>
+            <div class="ctrl-box">
+              <div class="ctrl-top">
+                <span class="ctrl-lbl" id="freq-lbl">CUTOFF (HZ)</span>
+                <span class="ctrl-val" id="freq-val">420 Hz</span>
+              </div>
+              <div class="fader" id="freq-fader" role="slider" tabindex="0" aria-labelledby="freq-lbl" aria-valuemin="180" aria-valuemax="960" aria-valuenow="420">
+                <div class="fader-track"><div class="fader-fill" id="freq-fill"></div><div class="fader-thumb" id="freq-thumb"></div></div>
+              </div>
+              <div class="fader-ticks" aria-hidden="true"><span>180</span><span>570</span><span>960</span></div>
+            </div>
+          </div>
+          <div class="mode-row">
+            <div class="mode-group" role="group" aria-label="Waveform mode">
+              <button type="button" class="mode-btn" data-mode="step" aria-pressed="true">STEP</button>
+              <button type="button" class="mode-btn" data-mode="impulse" aria-pressed="false">IMPULSE</button>
+              <button type="button" class="mode-btn" data-mode="harmonic" aria-pressed="false">HARMONIC</button>
+            </div>
+            <div class="mode-group">
+              <button type="button" class="mode-btn" id="audio-toggle-btn" aria-pressed="false">AUDIO: OFF</button>
+              <button type="button" class="mode-btn" id="drone-toggle-btn" aria-pressed="false">DRONE: OFF</button>
+              <span class="brand-code" id="settling-lbl">SETTLE: 14.2 ms</span>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <section id="specs" class="ledger-band" aria-label="Engineering specifications">
+        <div class="ledger-title-row">
+          <span>01 / HARDWARE &amp; ACOUSTIC SPECIFICATION LEDGER</span>
+          <span>6061-T6 ANODIZED · 16-CH BALANCED</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-idx">01</span>
+          <span class="spec-param">Deterministic Clock</span>
+          <span class="spec-note">FPGA-locked word clock distribution across all 16 polyphonic voices.</span>
+          <span class="spec-meas">0.4 ms</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-idx">02</span>
+          <span class="spec-param">Differential Stage</span>
+          <span class="spec-note">Discrete resistor-ladder attenuation with zero digital zipper noise.</span>
+          <span class="spec-meas">124 dB</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-idx">03</span>
+          <span class="spec-param">Optical Encoders</span>
+          <span class="spec-note">256-detent magnetic shafts with zero mechanical contact wear.</span>
+          <span class="spec-meas">10M cycles</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-idx">04</span>
+          <span class="spec-param">Milled Enclosure</span>
+          <span class="spec-note">Bead-blasted aluminum monoblock with chamfered 1px panel seams.</span>
+          <span class="spec-meas">±0.02 mm</span>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>HELVETIA ACOUSTIC INSTRUMENTS · ZÜRICH</span>
+      <span>MODEL 04 · HARDWARE SPECIFICATION</span>
+    </footer>
+  </div>
+
+  <script>
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var canvas = document.getElementById('scope-canvas');
+    var ctx = canvas.getContext('2d');
+    var mode = 'step';
+    var zeta = 0.50;
+    var freq = 420;
+    var impulseEnergy = 0;
+    var phase = 0;
+
+    function updateMetrics() {
+      var overshoot = zeta < 1
+        ? Math.exp((-Math.PI * zeta) / Math.sqrt(1 - zeta * zeta)) * 100
+        : 0;
+      var settle = (4 / (zeta * (freq / 120))).toFixed(1);
+      document.getElementById('zeta-val').textContent = zeta.toFixed(2);
+      document.getElementById('freq-val').textContent = freq + ' Hz';
+      document.getElementById('readout-peak').textContent = 'OVERSHOOT: ' + overshoot.toFixed(1) + '%';
+      document.getElementById('settling-lbl').textContent = 'SETTLE: ' + settle + ' ms';
+    }
+
+    function resizeCanvas() {
+      var rect = canvas.getBoundingClientRect();
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var w = Math.max(260, Math.floor(rect.width));
+      var h = 210;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { w: w, h: h };
+    }
+
+    function drawScope() {
+      var rect = canvas.getBoundingClientRect();
+      var w = Math.max(260, Math.floor(rect.width));
+      var h = 210;
+      ctx.clearRect(0, 0, w, h);
+
+      /* Graticule grid */
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      for (var gx = 1; gx < 8; gx++) {
+        var xPos = (w / 8) * gx;
+        ctx.beginPath();
+        ctx.moveTo(xPos, 0);
+        ctx.lineTo(xPos, h);
+        ctx.stroke();
+      }
+      for (var gy = 1; gy < 4; gy++) {
+        var yPos = (h / 4) * gy;
+        ctx.beginPath();
+        ctx.moveTo(0, yPos);
+        ctx.lineTo(w, yPos);
+        ctx.stroke();
+      }
+
+      /* Target reference line */
+      var midY = h * 0.52;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      /* Signal curve */
+      var omega = (freq / 120) * 1.4;
+      ctx.strokeStyle = '#ef532d';
+      ctx.lineWidth = 2.25;
+      ctx.beginPath();
+
+      for (var px = 0; px <= w; px += 2) {
+        var t = (px / w) * 6.0;
+        var val = 0;
+        var kick = 1 + impulseEnergy * 0.55;
+        if (mode === 'step') {
+          if (t > 0.35) {
+            var dt = t - 0.35;
+            if (zeta < 1) {
+              var wd = omega * Math.sqrt(1 - zeta * zeta);
+              val = 1 - Math.exp(-zeta * omega * dt) * (Math.cos(wd * dt) + (zeta / Math.sqrt(1 - zeta * zeta)) * Math.sin(wd * dt));
+            } else {
+              val = 1 - Math.exp(-zeta * omega * dt);
+            }
+            val = (val - 0.5) * 1.35 * kick;
+          } else {
+            val = -0.675;
+          }
+        } else if (mode === 'impulse') {
+          val = Math.exp(-zeta * omega * t * 0.65) * Math.sin(omega * t * 2.2 + phase) * 0.85 * kick;
+        } else {
+          val = (Math.sin(omega * t * 1.5 + phase) * 0.55 + Math.sin(omega * t * 3.0 + phase * 1.4) * (0.28 / Math.max(0.4, zeta))) * 0.72 * kick;
+        }
+        var py = midY - val * (h * 0.34);
+        if (px === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    var audioCtx = null;
+    var audioEnabled = false;
+    var droneEnabled = false;
+    var droneNodes = null;
+
+    function ensureAudio() {
+      var AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) return null;
+      if (!audioCtx) audioCtx = new AudioCtor();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function updateDroneParams() {
+      if (!droneNodes || !audioCtx) return;
+      var now = audioCtx.currentTime;
+      droneNodes.filter.frequency.setTargetAtTime(Math.min(3200, freq * 1.8), now, 0.025);
+      droneNodes.filter.Q.setTargetAtTime(Math.min(12, Math.max(0.6, 1 / (2 * zeta))), now, 0.025);
+      droneNodes.osc.type = mode === 'harmonic' ? 'sawtooth' : (mode === 'impulse' ? 'triangle' : 'square');
+    }
+
+    function stopDrone() {
+      if (!droneNodes) return;
+      try {
+        droneNodes.gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.02);
+        droneNodes.osc.stop(audioCtx.currentTime + 0.08);
+      } catch (err) {
+        droneNodes.osc.disconnect();
+      }
+      droneNodes = null;
+    }
+
+    function startDrone() {
+      var ctxAudio = ensureAudio();
+      if (!ctxAudio) return;
+      stopDrone();
+      var osc = ctxAudio.createOscillator();
+      var filter = ctxAudio.createBiquadFilter();
+      var gain = ctxAudio.createGain();
+      osc.type = mode === 'harmonic' ? 'sawtooth' : (mode === 'impulse' ? 'triangle' : 'square');
+      osc.frequency.setValueAtTime(110, ctxAudio.currentTime);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(Math.min(3200, freq * 1.8), ctxAudio.currentTime);
+      filter.Q.setValueAtTime(Math.min(12, Math.max(0.6, 1 / (2 * zeta))), ctxAudio.currentTime);
+      gain.gain.setValueAtTime(0.0001, ctxAudio.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.065, ctxAudio.currentTime + 0.06);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start();
+      droneNodes = { osc: osc, filter: filter, gain: gain };
+    }
+
+    function playSynthPulse(kind) {
+      if (!audioEnabled) return;
+      var ctxAudio = ensureAudio();
+      if (!ctxAudio) return;
+
+      var now = ctxAudio.currentTime;
+      var osc = ctxAudio.createOscillator();
+      var filter = ctxAudio.createBiquadFilter();
+      var gain = ctxAudio.createGain();
+
+      osc.type = mode === 'harmonic' ? 'sawtooth' : (mode === 'impulse' ? 'triangle' : 'square');
+      var basePitch = kind === 'click' ? 110 : Math.max(85, freq * 0.35);
+      osc.frequency.setValueAtTime(basePitch, now);
+      if (kind !== 'click') {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(55, basePitch * 0.65), now + 0.22);
+      }
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(Math.min(3200, freq * 2.2), now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(140, freq * 0.6), now + 0.24);
+      filter.Q.setValueAtTime(Math.min(12, Math.max(0.6, 1 / (2 * zeta))), now);
+
+      var peakGain = kind === 'click' ? 0.05 : 0.14;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + (kind === 'click' ? 0.06 : 0.28));
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start(now);
+      osc.stop(now + (kind === 'click' ? 0.07 : 0.3));
+    }
+
+    function triggerImpulse() {
+      impulseEnergy = 1.0;
+      playSynthPulse('impulse');
+      if (reduceMotion) drawScope();
+    }
+
+    function bindFader(elId, fillId, thumbId, min, max, step, initial, onChange) {
+      var el = document.getElementById(elId);
+      var fill = document.getElementById(fillId);
+      var thumb = document.getElementById(thumbId);
+      var val = initial;
+
+      function renderPos(v) {
+        var pct = ((v - min) / (max - min)) * 100;
+        fill.style.width = pct.toFixed(2) + '%';
+        thumb.style.left = pct.toFixed(2) + '%';
+        el.setAttribute('aria-valuenow', String(v));
+      }
+      function commitVal(raw) {
+        var stepped = Math.round((Math.min(max, Math.max(min, raw)) - min) / step) * step + min;
+        val = parseFloat(stepped.toFixed(2));
+        renderPos(val);
+        onChange(val);
+      }
+      function setFromPointer(clientX) {
+        var rect = el.getBoundingClientRect();
+        var ratio = Math.min(1, Math.max(0, (clientX - rect.left) / (rect.width || 1)));
+        commitVal(min + ratio * (max - min));
+      }
+
+      el.addEventListener('pointerdown', function (e) {
+        el.setPointerCapture(e.pointerId);
+        setFromPointer(e.clientX);
+      });
+      el.addEventListener('pointermove', function (e) {
+        if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) {
+          setFromPointer(e.clientX);
+        }
+      });
+      el.addEventListener('pointerup', function () { playSynthPulse('click'); });
+      el.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); commitVal(val + step); }
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); commitVal(val - step); }
+      });
+      renderPos(initial);
+    }
+
+    bindFader('zeta-fader', 'zeta-fill', 'zeta-thumb', 0.15, 1.20, 0.05, 0.50, function (v) {
+      zeta = v;
+      updateMetrics();
+      updateDroneParams();
+      if (reduceMotion) drawScope();
+    });
+    bindFader('freq-fader', 'freq-fill', 'freq-thumb', 180, 960, 20, 420, function (v) {
+      freq = Math.round(v);
+      updateMetrics();
+      updateDroneParams();
+      if (reduceMotion) drawScope();
+    });
+
+    document.getElementById('audio-toggle-btn').addEventListener('click', function () {
+      audioEnabled = !audioEnabled;
+      this.setAttribute('aria-pressed', audioEnabled ? 'true' : 'false');
+      this.textContent = audioEnabled ? 'AUDIO: ON' : 'AUDIO: OFF';
+      if (audioEnabled) playSynthPulse('click');
+    });
+
+    document.getElementById('drone-toggle-btn').addEventListener('click', function () {
+      droneEnabled = !droneEnabled;
+      this.setAttribute('aria-pressed', droneEnabled ? 'true' : 'false');
+      this.textContent = droneEnabled ? 'DRONE: ON' : 'DRONE: OFF';
+      if (droneEnabled) {
+        if (!audioEnabled) {
+          audioEnabled = true;
+          var ab = document.getElementById('audio-toggle-btn');
+          ab.setAttribute('aria-pressed', 'true');
+          ab.textContent = 'AUDIO: ON';
+        }
+        startDrone();
+      } else {
+        stopDrone();
+      }
+    });
+
+    document.querySelectorAll('.mode-btn[data-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        mode = btn.getAttribute('data-mode');
+        document.querySelectorAll('.mode-btn[data-mode]').forEach(function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        document.getElementById('scope-mode-lbl').textContent = 'MODE: ' + mode.toUpperCase() + '_RESPONSE';
+        updateDroneParams();
+        playSynthPulse('impulse');
+        if (reduceMotion) drawScope();
+      });
+    });
+    document.getElementById('impulse-btn').addEventListener('click', triggerImpulse);
+    document.getElementById('hero-impulse-btn').addEventListener('click', triggerImpulse);
+
+    resizeCanvas();
+    updateMetrics();
+    drawScope();
+    window.addEventListener('resize', function () { resizeCanvas(); if (reduceMotion) drawScope(); });
+
+    if (!reduceMotion) {
+      (function loop() {
+        phase += 0.045;
+        impulseEnergy *= 0.94;
+        drawScope();
+        requestAnimationFrame(loop);
+      })();
+    }
+  </script>
+</body>
+</html>

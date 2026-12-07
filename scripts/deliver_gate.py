@@ -1483,7 +1483,7 @@ def _run_deliver_gate_inner(
             ):
                 if cand.is_file() and cand.suffix.lower() in {".html", ".htm"}:
                     rel_html = cand.relative_to(root).as_posix()
-                    if rel_html.startswith("examples/ui-slop-before/"):
+                    if rel_html.startswith("tests/fixtures/ui-slop-before/"):
                         continue
                     if not sec_gate_mod._is_excluded(cand.relative_to(root), excludes):
                         resolved_htmls.append(cand)

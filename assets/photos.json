@@ -1,0 +1,65 @@
+{
+  "license_policy": "CC0-1.0 verified Wikimedia Commons originals only",
+  "photos": [
+    {
+      "id": "workspace-laptop",
+      "category": "product-workspace",
+      "license": "CC0-1.0",
+      "author": "Norbert Levajsics",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Laptop_on_a_neat_desk_(Unsplash).jpg",
+      "image_url": "https://upload.wikimedia.org/wikipedia/commons/8/8b/Laptop_on_a_neat_desk_%28Unsplash%29.jpg",
+      "width": 5891,
+      "height": 3927,
+      "alt": "Minimalist MacBook and desktop monitor on a clean studio desk",
+      "recommended_presets": [
+        "Editorial Ivory",
+        "Swiss Technical Grid"
+      ]
+    },
+    {
+      "id": "editorial-desk-coffee",
+      "category": "editorial-still-life",
+      "license": "CC0-1.0",
+      "author": "Bench Accounting",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Office_supplies_and_coffee_(Unsplash_xxeAftHHq6E).jpg",
+      "image_url": "https://upload.wikimedia.org/wikipedia/commons/5/55/Office_supplies_and_coffee_%28Unsplash_xxeAftHHq6E%29.jpg",
+      "width": 3499,
+      "height": 2333,
+      "alt": "Pencil, eraser, paper clips, and black coffee on a warm minimalist desk",
+      "recommended_presets": [
+        "Editorial Ivory",
+        "Calm Longform Read"
+      ]
+    },
+    {
+      "id": "minimalist-tablet-desk",
+      "category": "creative-studio",
+      "license": "CC0-1.0",
+      "author": "Spnq",
+      "source_page": "https://commons.wikimedia.org/wiki/File:Minimalistic_workspace_with_tablet.jpg",
+      "image_url": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Minimalistic_workspace_with_tablet.jpg",
+      "width": 1644,
+      "height": 1125,
+      "alt": "Minimalist wooden desk with graphic tablet and compact keyboard",
+      "recommended_presets": [
+        "Editorial Ivory",
+        "Warm Paper Ops"
+      ]
+    },
+    {
+      "id": "modern-glass-architecture",
+      "category": "architecture",
+      "license": "CC0-1.0",
+      "author": "Fons Heijnsbroek",
+      "source_page": "https://commons.wikimedia.org/wiki/File:A_photo_2018_of_bus_station_roof_in_Amsterdam_city,_free_download;_view_on_the_arch_metal_and_glass_roof_of_the_bus_station;_Fons_Heijnsbroek,_modern_architecture_photography_of_The_Netherlands_in_high_resolution;_free_image_CC0.jpg",
+      "image_url": "https://upload.wikimedia.org/wikipedia/commons/5/51/A_photo_2018_of_bus_station_roof_in_Amsterdam_city%2C_free_download%3B_view_on_the_arch_metal_and_glass_roof_of_the_bus_station%3B_Fons_Heijnsbroek%2C_modern_architecture_photography_of_The_Netherlands_in_high_resolution%3B_free_image_CC0.jpg",
+      "width": 3000,
+      "height": 2000,
+      "alt": "Curved metal and glass modernist architecture roof in Amsterdam",
+      "recommended_presets": [
+        "Swiss Technical Grid",
+        "Gallery Monochrome"
+      ]
+    }
+  ]
+}

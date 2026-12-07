@@ -55,13 +55,13 @@ Common local commands:
 
 ```bash
 # Fast sweep (Tier 0 static gates + SQLite migration replay)
-python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier fast
+python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier fast
 
 # Full sweep (adds Tier 1 external engines; pass --allow-skipped-engines for PARTIAL_PASS when optional binaries are missing)
-python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
+python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier full
 
 # Playwright 4-viewport DOM probe (supports --interact / --urls / --save / --compare; reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
-python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
+python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --format json
 
 # Localhost incremental daemon (reuses mtime fingerprint cache after cold scan)
 python scripts/deliver_gate.py serve --port 18765

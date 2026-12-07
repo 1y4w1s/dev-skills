@@ -49,8 +49,8 @@ jobs:
           python scripts/doc_gate.py check . --profile adr --no-suppress
       - name: Verify UI gate clean on after example (zh-CN & en)
         run: |
-          python scripts/ui_gate.py check examples/ui-slop-after --lang zh-CN --strict-unknown --no-suppress
-          python scripts/ui_gate.py check examples/ui-slop-after --lang en --strict-unknown --no-suppress
+          python scripts/ui_gate.py check tests/fixtures/ui-slop-after --lang zh-CN --strict-unknown --no-suppress
+          python scripts/ui_gate.py check tests/fixtures/ui-slop-after --lang en --strict-unknown --no-suppress
       - name: Dogfood backend AST gate (zh-CN & en)
         run: |
           python scripts/be_gate.py check scripts --lang zh-CN --strict-unknown --no-suppress
@@ -84,7 +84,7 @@ jobs:
         run: |
           python evals/run_eval.py validate
           python scripts/native_lint.py check . --require-runtime
-          python scripts/deliver_gate.py check . --tier full --allow-skipped-engines --exclude examples/ui-slop-before --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
+          python scripts/deliver_gate.py check . --tier full --allow-skipped-engines --exclude tests/fixtures/ui-slop-before --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Negative-control gate checks (must FAIL on known-bad targets)
         shell: bash
         run: |
@@ -100,13 +100,13 @@ jobs:
           python scripts/eval_corpus.py --mode negatives
       - name: Verify unified SARIF 2.1.0 output across deliver_gate and individual gates
         run: |
-          python -c "import json, subprocess, sys; [None for cmd in ([sys.executable, 'scripts/deliver_gate.py', 'check', 'examples/ui-slop-after', '--tier', 'fast', '--allow-skipped-engines', '--format', 'sarif'], [sys.executable, 'scripts/sec_gate.py', 'check', 'examples/ui-slop-after', '--format', 'sarif'], [sys.executable, 'scripts/db_gate.py', 'check', 'examples/ui-slop-after', '--format', 'sarif']) for p in [subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')] for d in [json.loads(p.stdout)] if not (p.returncode in (0, 1) and d.get('version') == '2.1.0' and len(d.get('runs', [])) == 1) and (_ for _ in ()).throw(AssertionError((cmd, p.returncode, p.stderr)))]"
+          python -c "import json, subprocess, sys; [None for cmd in ([sys.executable, 'scripts/deliver_gate.py', 'check', 'tests/fixtures/ui-slop-after', '--tier', 'fast', '--allow-skipped-engines', '--format', 'sarif'], [sys.executable, 'scripts/sec_gate.py', 'check', 'tests/fixtures/ui-slop-after', '--format', 'sarif'], [sys.executable, 'scripts/db_gate.py', 'check', 'tests/fixtures/ui-slop-after', '--format', 'sarif']) for p in [subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')] for d in [json.loads(p.stdout)] if not (p.returncode in (0, 1) and d.get('version') == '2.1.0' and len(d.get('runs', [])) == 1) and (_ for _ in ()).throw(AssertionError((cmd, p.returncode, p.stderr)))]"
       - name: Verify live FastAPI /readyz ASGI fault probe (must catch false 200 and pass 503)
         run: |
           python -c "import sys; sys.path.insert(0, 'scripts'); from fastapi import Depends, FastAPI, HTTPException; import heavy_sandbox; get_db = lambda: 'ok'; bad = FastAPI(); bad.get('/readyz')(lambda: {'status': 'ok'}); r_bad = heavy_sandbox.run_readyz_asgi_fault_probe(bad, dep_overrides={get_db: lambda: (_ for _ in ()).throw(RuntimeError('down'))}); assert r_bad['status'] == 'FAIL', r_bad; good = FastAPI(); good.get('/readyz')(lambda _db=Depends(get_db): {'status': 'ok'}); r_good = heavy_sandbox.run_readyz_asgi_fault_probe(good, dep_overrides={get_db: lambda: (_ for _ in ()).throw(HTTPException(status_code=503))}); assert r_good['status'] == 'PASS', r_good"
       - name: Verify UI runtime probe explicit SKIPPED when browser absent
         run: |
-          python -c "import sys; sys.path.insert(0, 'scripts'); sys.modules['playwright'] = None; import ui_runtime_probe; d = ui_runtime_probe.probe_target('examples/ui-slop-after/index.html'); assert d['status'] == 'SKIPPED_MISSING_RUNTIME' and d['passed'] is None, d"
+          python -c "import sys; sys.path.insert(0, 'scripts'); sys.modules['playwright'] = None; import ui_runtime_probe; d = ui_runtime_probe.probe_target('tests/fixtures/ui-slop-after/index.html'); assert d['status'] == 'SKIPPED_MISSING_RUNTIME' and d['passed'] is None, d"
 
   browser-probe:
     runs-on: ubuntu-latest
@@ -123,12 +123,13 @@ jobs:
           python -m playwright install chromium --with-deps
       - name: Live Chromium DOM + axe-core probe self-test (must PASS)
         run: python scripts/ui_runtime_probe.py self-test
-      - name: Live Chromium DOM + axe-core probe on after example (must PASS)
+      - name: Live Chromium DOM + axe-core probe on after & Tier 3 showcases (must PASS)
         run: |
-          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'examples/ui-slop-after/index.html', '--require-runtime', '--interact', '--format', 'json'], capture_output=True, text=True, check=True); d = json.loads(p.stdout); assert d['status'] == 'PASS' and d['viewports'][0]['axe_engine'] == 'axe-core', d"
+          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'tests/fixtures/ui-slop-after/index.html', '--require-runtime', '--interact', '--format', 'json'], capture_output=True, text=True, check=True); d = json.loads(p.stdout); assert d['status'] == 'PASS' and d['viewports'][0]['axe_engine'] == 'axe-core', d"
+          python -c "import json, subprocess, sys; [None for t in ('examples/tier3-frontier-model/index.html', 'examples/tier3-swiss-grid/index.html', 'examples/tier3-linear-dark/index.html', 'examples/tier3-editorial-ivory/index.html') for p in [subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', t, '--require-runtime', '--interact', '--stress', '--format', 'json'], capture_output=True, text=True, check=True)] for d in [json.loads(p.stdout)] if not (d['status'] == 'PASS' and d['viewports'][0]['axe_engine'] == 'axe-core') and (_ for _ in ()).throw(AssertionError((t, d)))]"
       - name: Live Chromium DOM probe on before example (must FAIL)
         run: |
-          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'examples/ui-slop-before/index.html', '--require-runtime', '--format', 'json'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1, p.returncode; d = json.loads(p.stdout); assert d['status'] == 'FAIL' and d['passed'] is False, d"
+          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'scripts/ui_runtime_probe.py', 'tests/fixtures/ui-slop-before/index.html', '--require-runtime', '--format', 'json'], capture_output=True, text=True, encoding='utf-8', errors='replace'); assert p.returncode == 1, p.returncode; d = json.loads(p.stdout); assert d['status'] == 'FAIL' and d['passed'] is False, d"
 
   tier1-pro-engines:
     runs-on: ubuntu-latest

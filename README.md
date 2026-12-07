@@ -55,13 +55,13 @@ python scripts/install_skills.py --host claude   # 支持 claude | codex | curso
 
 ```bash
 # 快速检查（Tier 0 静态门禁 + SQLite 迁移回放）
-python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier fast
+python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier fast
 
 # 全量检查（追加 semgrep / squawk / actionlint 等外部引擎；缺引擎时加 --allow-skipped-engines 输出 PARTIAL_PASS）
-python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
+python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier full
 
 # Playwright 4 视口 DOM 探针（支持 --interact / --urls / --save / --compare；未安装时显式返回 SKIPPED_MISSING_RUNTIME）
-python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
+python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --format json
 
 # 本地增量守护进程（首次冷扫后复用 mtime 指纹缓存）
 python scripts/deliver_gate.py serve --port 18765

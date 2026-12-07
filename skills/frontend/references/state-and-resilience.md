@@ -19,6 +19,7 @@ Before marking any view done, test it against hostile data:
 - **Hover bridge**: hover-revealed menus must share parent hover scope with inner padding (no dead gap where moving the cursor closes the menu).
 - **Non-distorting SVG charts**: render axis labels and peak callouts as real HTML outside pure-vector `<svg preserveAspectRatio="none">` plots so typography never stretches across `1440px` and `820px`.
 - **Mobile-native viewport & input hygiene**: use `100dvh` (not `100vh`) for full-height shells, `padding-bottom: env(safe-area-inset-bottom)` on sticky bottom bars, and `font-size: max(16px, 1rem)` on `<input>`/`<select>`/`<textarea>` so mobile Safari never auto-zooms on focus.
+- **Loading width lock**: async submit buttons switching labels (e.g. `Generate` -> `Generating...`) must lock width or crossfade icons in-place so adjacent controls never shift.
 - **Scrollbar gutter hygiene**: avoid reserving a visible `scrollbar-gutter: stable` notch on full-bleed rows when the list does not overflow; use it only on scrolling containers where layout-shift prevention outweighs edge alignment.
 
 ## 3. Mandatory Frontend Review Output Format

@@ -666,10 +666,10 @@ class TestUiGate(unittest.TestCase):
             head_blob = "\n".join(lines[:6])
             self.assertIn("Load when", head_blob, f"{rel} missing Load when header")
 
-        before_dir = ROOT / "examples" / "ui-slop-before"
-        after_dir = ROOT / "examples" / "ui-slop-after"
-        self.assertTrue(before_dir.is_dir(), "examples/ui-slop-before must exist")
-        self.assertTrue(after_dir.is_dir(), "examples/ui-slop-after must exist")
+        before_dir = ROOT / "tests" / "fixtures" / "ui-slop-before"
+        after_dir = ROOT / "tests" / "fixtures" / "ui-slop-after"
+        self.assertTrue(before_dir.is_dir(), "tests/fixtures/ui-slop-before must exist")
+        self.assertTrue(after_dir.is_dir(), "tests/fixtures/ui-slop-after must exist")
 
         buf_before = io.StringIO()
         with redirect_stdout(buf_before):
@@ -1169,7 +1169,7 @@ class TestUiGate(unittest.TestCase):
             )
             self.assertEqual(list(ui_gate.check_path_report(jsx_det, lang="en").warnings), [])
         canary_rep = ui_gate.check_path_report(
-            ROOT / "examples" / "ui-slop-before", lang="en"
+            ROOT / "tests" / "fixtures" / "ui-slop-before", lang="en"
         )
         self.assertEqual(canary_rep.status, "FAIL")
         self.assertGreaterEqual(len(canary_rep.findings), 5)

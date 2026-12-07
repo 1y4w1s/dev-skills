@@ -21,7 +21,7 @@ Framework-agnostic contracts grounded in Kent C. Dodds (*The Testing Trophy*, *T
 
 ## 4. Negative-Control / Canary Discipline (Anti-False-Green)
 - **Full action-matrix negative paths**: cover failure, validation, or cancel paths for **every state-mutating user action** (query, create, update, delete)—never treat a single list-500 test as sufficient negative coverage.
-- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against known-bad canary fixtures (`examples/ui-slop-before` with `--no-suppress` or invalid form/API payloads) so every core validation and primary error path is proven to fail when broken.
+- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against known-bad canary fixtures (`tests/fixtures/ui-slop-before` with `--no-suppress` or invalid form/API payloads) so every core validation and primary error path is proven to fail when broken.
 - **Zero fake greens & HTTP runtime parity**: never treat `SKIPPED`, empty test bodies, swallowed `try/catch` assertions, or tautological checks as `PASS`. In repos with native Vitest/Playwright + live browser, prefer native suites + live browser checks; for standalone/API-calling HTML, run `scripts/ui_runtime_probe.py <served-http-url> --require-runtime` (never `file://`; use `--urls` for multi-route and `--save`/`--compare` for baseline diffing).
 
 ## 5. Anti-Dogma Guardrails

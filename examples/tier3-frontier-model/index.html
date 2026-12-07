@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestrel-R2 — Frontier Reasoning Model</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: oklch(0.078 0.006 252);
+      --surface: oklch(0.112 0.008 252);
+      --surface-hi: oklch(0.148 0.010 252);
+      --ink: oklch(0.97 0.003 252);
+      --muted: oklch(0.71 0.012 252);
+      --subtle: oklch(0.62 0.012 252);
+      --signal: oklch(0.76 0.145 205);
+      --signal-dim: oklch(0.76 0.145 205 / 0.14);
+      --porcelain: oklch(0.97 0.003 252);
+      --porcelain-ink: oklch(0.10 0.008 252);
+      --ring: oklch(0.84 0.12 205);
+      --ok: oklch(0.76 0.135 158);
+      --border: oklch(0.21 0.009 252);
+      --border-hi: oklch(0.34 0.014 252);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    html, body {
+      margin: 0; padding: 0; overflow-x: clip;
+      background: var(--bg); color: var(--ink);
+      font-family: "Inter", "Noto Sans SC", system-ui, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle tactile film grain over obsidian canvas */
+    .grain {
+      position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0.032;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+
+    header {
+      position: sticky; top: 0; z-index: 30;
+      background: oklch(0.078 0.006 252 / 0.78);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      max-width: 1240px; margin: 0 auto; padding: 12px 28px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      text-decoration: none; color: var(--ink);
+      min-height: 44px; padding-right: 8px;
+    }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 6px;
+      border: 1px solid var(--border-hi);
+      display: inline-flex; align-items: center; justify-content: center;
+      background: linear-gradient(180deg, oklch(0.24 0.03 215), oklch(0.11 0.01 250));
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.18);
+    }
+    .brand-name {
+      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-weight: 600; font-size: 0.9375rem; letter-spacing: -0.02em;
+    }
+    .brand-ver {
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem;
+      color: var(--subtle); letter-spacing: 0.06em;
+    }
+    nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    /* Unified tactile control physics */
+    .btn, .domain-tab, .suite-btn, .trace-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; min-width: 44px;
+      font-weight: 500; text-decoration: none; cursor: pointer;
+      transition:
+        transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+        background-color 150ms ease-out,
+        border-color 150ms ease-out,
+        color 150ms ease-out,
+        box-shadow 150ms ease-out;
+    }
+    .btn { padding: 0 20px; border-radius: 999px; font-size: 0.875rem; }
+    .btn:focus-visible, .domain-tab:focus-visible, .suite-btn:focus-visible,
+    .trace-btn:focus-visible, a:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring);
+    }
+    .btn-porcelain {
+      background: var(--porcelain); color: var(--porcelain-ink);
+      border: 1px solid oklch(1 0 0 / 0.9);
+      box-shadow: inset 0 1px 0 oklch(1 0 0), inset 0 -1px 0 oklch(0 0 0 / 0.14), 0 0 24px oklch(0.76 0.145 205 / 0.16);
+    }
+    .btn-wire {
+      background: oklch(0.11 0.008 252 / 0.65); color: var(--ink);
+      border: 1px solid var(--border-hi);
+      backdrop-filter: blur(8px);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.08);
+    }
+    .btn-ghost { background: transparent; color: var(--muted); border: 1px solid transparent; }
+    .btn:active:not(:disabled), .domain-tab:active:not(:disabled),
+    .suite-btn:active:not(:disabled), .trace-btn:active:not(:disabled) {
+      transform: scale(0.965); transition-duration: 60ms;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .btn-porcelain:hover { background: oklch(1 0 0); box-shadow: inset 0 1px 0 oklch(1 0 0), 0 0 32px oklch(0.76 0.145 205 / 0.28); }
+      .btn-wire:hover { background: var(--surface-hi); border-color: var(--ink); }
+      .btn-ghost:hover { color: var(--ink); background: var(--surface); }
+      .domain-tab:hover:not([aria-selected="true"]),
+      .suite-btn:hover:not([aria-pressed="true"]),
+      .trace-btn:hover { background: var(--surface-hi); color: var(--ink); border-color: var(--border-hi); }
+    }
+
+    /* Full-Viewport Cinematic Hero Stage */
+    .hero-stage {
+      position: relative; overflow: hidden;
+      min-height: calc(100svh - 69px);
+      display: flex; flex-direction: column; justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+    }
+    #field-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none;
+      mask-image: radial-gradient(85% 75% at 50% 44%, #000 35%, transparent 100%);
+    }
+    .hero-inner {
+      position: relative; z-index: 2;
+      max-width: 1240px; width: 100%; margin: 0 auto;
+      padding: 88px 28px 40px;
+      flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center;
+    }
+    .coord-pill {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 5px 14px; border-radius: 999px;
+      border: 1px solid var(--border-hi);
+      background: oklch(0.115 0.01 252 / 0.72);
+      backdrop-filter: blur(10px);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      letter-spacing: 0.08em; color: var(--muted); margin: 0 0 28px;
+    }
+    .live-dot {
+      width: 6px; height: 6px; border-radius: 999px;
+      background: var(--signal); box-shadow: 0 0 10px var(--signal);
+    }
+    h1 {
+      margin: 0 0 22px; max-width: 14ch;
+      font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-size: clamp(3rem, 6.8vw, 5.75rem);
+      line-height: 0.96; letter-spacing: -0.048em; font-weight: 600;
+      color: var(--ink);
+      background: linear-gradient(180deg, oklch(0.99 0.002 252) 25%, oklch(0.72 0.015 245) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      overflow-wrap: anywhere;
+    }
+    .hero-sub {
+      margin: 0 0 34px; max-width: 50ch; color: var(--muted);
+      font-size: clamp(1rem, 1.4vw, 1.125rem); overflow-wrap: anywhere;
+    }
+    .hero-cta { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+
+    .hero-dock {
+      position: relative; z-index: 2;
+      border-top: 1px solid var(--border);
+      background: oklch(0.085 0.006 252 / 0.72);
+      backdrop-filter: blur(12px);
+    }
+    .hero-dock-inner {
+      max-width: 1240px; margin: 0 auto; padding: 18px 28px;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; align-items: center;
+    }
+    .spec-k { font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; color: var(--subtle); letter-spacing: 0.08em; }
+    .spec-v { font-family: "JetBrains Mono", monospace; font-size: 1.0625rem; font-weight: 500; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .dock-cue {
+      justify-self: end; font-family: "JetBrains Mono", monospace;
+      font-size: 0.75rem; color: var(--signal); letter-spacing: 0.06em;
+    }
+
+    /* Architectural Frame Below Fold */
+    .frame {
+      max-width: 1240px; margin: 0 auto;
+      border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+    }
+    .sec-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      padding: 18px 28px; border-bottom: 1px solid var(--border); background: var(--surface);
+    }
+    .sec-id {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      letter-spacing: 0.09em; color: var(--muted);
+    }
+    .crosshair { color: var(--signal); font-weight: 500; }
+
+    /* Pointer Spotlight Surfaces */
+    .spotlight-surface {
+      position: relative;
+      --mx: 50%; --my: 50%;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .spotlight-surface::after {
+        content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+        transition: opacity 260ms ease-out;
+        background: radial-gradient(460px circle at var(--mx) var(--my), oklch(0.76 0.145 205 / 0.08), transparent 65%);
+      }
+      .spotlight-surface:hover::after { opacity: 1; }
+    }
+
+    /* Interactive Streaming Capability Theater */
+    .domain-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .domain-tab {
+      padding: 0 14px; border-radius: 6px;
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; letter-spacing: 0.03em;
+    }
+    .domain-tab[aria-selected="true"] {
+      background: var(--surface-hi); color: var(--ink); border-color: var(--border-hi);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.09);
+    }
+    .theater {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .theater-left {
+      padding: 28px; border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 24px; min-width: 0;
+    }
+    .theater-right {
+      padding: 28px; background: oklch(0.092 0.007 252);
+      display: flex; flex-direction: column; justify-content: space-between; gap: 20px; min-width: 0;
+    }
+    .panel-lbl {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem;
+      color: var(--subtle); letter-spacing: 0.09em; margin-bottom: 12px;
+    }
+    .prompt-box {
+      padding: 16px 18px; border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 0.9375rem; color: var(--ink); overflow-wrap: anywhere;
+    }
+    .trace-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+    .trace-step {
+      display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 12px; align-items: baseline;
+      padding: 10px 12px; border-radius: 6px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      transition: opacity 180ms ease-out, border-color 180ms ease-out, background-color 180ms ease-out;
+    }
+    .trace-step[data-active="true"] { border-color: var(--signal); background: var(--signal-dim); }
+    .trace-idx { color: var(--signal); font-variant-numeric: tabular-nums; }
+    .trace-txt { color: var(--ink); overflow-wrap: anywhere; }
+    .trace-lat { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .theater-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding-top: 12px; border-top: 1px solid var(--border);
+    }
+    .trace-btn {
+      min-width: 152px; padding: 0 14px; border-radius: 6px;
+      background: var(--surface); color: var(--ink); border: 1px solid var(--border-hi);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.07);
+    }
+    .output-code {
+      margin: 0; padding: 18px; border-radius: 8px; min-height: 158px;
+      background: var(--bg); border: 1px solid var(--border);
+      font-family: "JetBrains Mono", monospace; font-size: 0.8125rem;
+      line-height: 1.65; color: var(--ink); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .telemetry-strip {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+      padding-top: 14px; border-top: 1px solid var(--border);
+    }
+    .tele-k { font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; color: var(--subtle); letter-spacing: 0.08em; }
+    .tele-v { font-family: "JetBrains Mono", monospace; font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; margin-top: 2px; color: var(--ok); }
+
+    /* Pareto & Eval Ledger */
+    .bench-grid {
+      display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .pareto-pane { padding: 28px; border-right: 1px solid var(--border); min-width: 0; }
+    .pareto-pane h2, .ledger-pane h2 {
+      margin: 0 0 8px; font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+      font-size: 1.375rem; letter-spacing: -0.025em; font-weight: 600;
+    }
+    .pane-desc { margin: 0 0 20px; color: var(--muted); font-size: 0.9375rem; }
+    .chart-wrap {
+      padding: 16px; border-radius: 8px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .ledger-pane { padding: 28px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+    .ledger-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .suite-group { display: flex; gap: 6px; flex-wrap: wrap; }
+    .suite-btn {
+      padding: 0 12px; border-radius: 6px;
+      background: transparent; color: var(--muted); border: 1px solid var(--border);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+    }
+    .suite-btn[aria-pressed="true"] { background: var(--porcelain); color: var(--porcelain-ink); border-color: var(--porcelain); }
+    .eval-rows { display: flex; flex-direction: column; }
+    .eval-row {
+      display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 72px; gap: 16px; align-items: center;
+      padding: 14px 0; border-top: 1px solid var(--border);
+    }
+    .eval-name { font-weight: 500; font-size: 0.9375rem; }
+    .eval-meta { font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--subtle); }
+    .bar-track { height: 6px; border-radius: 999px; background: var(--surface-hi); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--signal); }
+    .w-swe { width: 68.4%; }
+    .w-aime { width: 86.7%; }
+    .w-bfcl { width: 81.2%; }
+    .w-gpqa { width: 74.9%; }
+    .eval-score { font-family: "JetBrains Mono", monospace; font-size: 0.875rem; font-variant-numeric: tabular-nums; text-align: right; }
+
+    /* Section 3: Adaptive Compute Pipeline */
+    .pipeline-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-bottom: 1px solid var(--border);
+    }
+    .pipe-cell {
+      padding: 28px; border-right: 1px solid var(--border); min-width: 0;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+      background: var(--bg);
+      transition: background-color 180ms ease-out;
+    }
+    .pipe-cell:last-child { border-right: none; }
+    .pipe-top { display: flex; justify-content: space-between; align-items: baseline; font-family: "JetBrains Mono", monospace; font-size: 0.75rem; }
+    .pipe-num { color: var(--signal); }
+    .pipe-ms { color: var(--subtle); font-variant-numeric: tabular-nums; }
+    .pipe-cell h3 { margin: 0 0 8px; font-family: "Plus Jakarta Sans", "Inter", sans-serif; font-size: 1.125rem; font-weight: 600; letter-spacing: -0.02em; }
+    .pipe-cell p { margin: 0; color: var(--muted); font-size: 0.9375rem; overflow-wrap: anywhere; }
+    .pipe-meta {
+      padding-top: 14px; border-top: 1px solid var(--border);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--subtle);
+    }
+
+    footer {
+      padding: 24px 28px 36px;
+      display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--subtle);
+    }
+
+    @media (max-width: 900px) {
+      .hero-dock-inner { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dock-cue { justify-self: start; }
+      .theater, .bench-grid, .pipeline-grid { grid-template-columns: minmax(0, 1fr); }
+      .theater-left, .pareto-pane, .pipe-cell { border-right: none; border-bottom: 1px solid var(--border); }
+      .pipe-cell:last-child { border-bottom: none; }
+      .hero-inner { padding: 56px 20px 36px; }
+      .sec-bar, .theater-left, .theater-right, .pareto-pane, .ledger-pane, .pipe-cell, footer, .hero-dock-inner { padding-left: 20px; padding-right: 20px; }
+    }
+    @media (max-width: 560px) {
+      .hero-dock-inner, .telemetry-strip { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .eval-row { grid-template-columns: minmax(0, 1fr) 64px; }
+      .bar-track { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <header>
+    <div class="header-inner">
+      <a href="#top" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1v14M1 8h14"/></svg>
+        </span>
+        <span class="brand-name">Kestrel-R2</span>
+        <span class="brand-ver">2.4</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="#theater" class="btn btn-ghost">Capabilities</a>
+        <a href="#benchmarks" class="btn btn-ghost">Benchmarks</a>
+        <a href="#theater" class="btn btn-porcelain">Run Evaluation</a>
+      </nav>
+    </div>
+  </header>
+
+  <section id="top" class="hero-stage" aria-labelledby="hero-h1">
+    <canvas id="field-canvas" aria-hidden="true"></canvas>
+    <div class="hero-inner">
+      <p class="coord-pill"><span class="live-dot" aria-hidden="true"></span>RELEASE 2.4 · ADAPTIVE TEST-TIME COMPUTE</p>
+      <h1 id="hero-h1">Intelligence that scales with compute, not guesswork.</h1>
+      <p class="hero-sub">Kestrel-R2 pairs compact, verifiable chain-of-thought traces with deterministic tool execution across 128k context windows.</p>
+      <div class="hero-cta">
+        <a href="#theater" class="btn btn-porcelain">Watch Live Reasoning</a>
+        <a href="#benchmarks" class="btn btn-wire">Explore Eval Frontier</a>
+      </div>
+    </div>
+    <div class="hero-dock">
+      <div class="hero-dock-inner">
+        <div>
+          <div class="spec-k">TTFT P50</div>
+          <div class="spec-v" data-counter="1">180 ms</div>
+        </div>
+        <div>
+          <div class="spec-k">DECODE SPEED</div>
+          <div class="spec-v" data-counter="1">142 tok/s</div>
+        </div>
+        <div>
+          <div class="spec-k">SWE-BENCH VERIFIED</div>
+          <div class="spec-v" data-counter="1">68.4%</div>
+        </div>
+        <div class="dock-cue">01 / LIVE THEATER BELOW</div>
+      </div>
+    </div>
+  </section>
+
+  <main class="frame">
+    <section id="theater" aria-label="Interactive capability theater">
+      <div class="sec-bar">
+        <div class="sec-id">
+          <span class="crosshair" aria-hidden="true">+</span>
+          <span>01 / CAPABILITY THEATER</span>
+        </div>
+        <div class="domain-tabs" role="tablist" aria-label="Reasoning domains">
+          <button type="button" class="domain-tab" role="tab" data-domain="coding" aria-selected="true">01 Coding</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="math" aria-selected="false">02 Math</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="agent" aria-selected="false">03 Agentic</button>
+        </div>
+      </div>
+      <div class="theater spotlight-surface">
+        <div class="theater-left">
+          <div>
+            <div class="panel-lbl">
+              <span>PROMPT &amp; REASONING TRACE</span>
+              <span id="trace-budget">384 THINKING TOKENS</span>
+            </div>
+            <div class="prompt-box" id="prompt-text"></div>
+            <div class="trace-list" id="trace-list"></div>
+          </div>
+          <div class="theater-foot">
+            <span class="eval-meta" id="trace-status">Trace verified against sandbox runtime</span>
+            <button type="button" class="trace-btn" id="replay-trace-btn">Replay Stream</button>
+          </div>
+        </div>
+        <div class="theater-right">
+          <div>
+            <div class="panel-lbl">
+              <span>VERIFIED OUTPUT STREAM</span>
+              <span id="artifact-kind">PATCH DIFF</span>
+            </div>
+            <pre class="output-code" id="output-code"></pre>
+          </div>
+          <div class="telemetry-strip">
+            <div>
+              <div class="tele-k">LATENCY</div>
+              <div class="tele-v" id="tele-lat" data-counter="1">1.42 s</div>
+            </div>
+            <div>
+              <div class="tele-k">THROUGHPUT</div>
+              <div class="tele-v" id="tele-tps" data-counter="1">148 tok/s</div>
+            </div>
+            <div>
+              <div class="tele-k">VERIFIER</div>
+              <div class="tele-v" id="tele-acc">PASS</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" aria-label="Benchmark performance">
+      <div class="sec-bar">
+        <div class="sec-id">
+          <span class="crosshair" aria-hidden="true">+</span>
+          <span>02 / PARETO FRONTIER &amp; EVAL LEDGER</span>
+        </div>
+        <span class="eval-meta">TEMP=0.0 · PASS@1 · ZERO-SHOT</span>
+      </div>
+      <div class="bench-grid">
+        <div class="pareto-pane spotlight-surface">
+          <h2>Compute-efficiency frontier</h2>
+          <p class="pane-desc">Higher reasoning accuracy at sub-2s median latency across standard 128k context workloads.</p>
+          <div class="chart-wrap">
+            <svg viewBox="0 0 420 220" width="100%" height="220" role="img" aria-label="Pareto frontier chart comparing accuracy versus latency">
+              <line x1="44" y1="24" x2="400" y2="24" stroke="#222733" stroke-dasharray="3 3"/>
+              <line x1="44" y1="80" x2="400" y2="80" stroke="#222733" stroke-dasharray="3 3"/>
+              <line x1="44" y1="136" x2="400" y2="136" stroke="#222733" stroke-dasharray="3 3"/>
+              <line x1="44" y1="186" x2="400" y2="186" stroke="#2e3545"/>
+              <line x1="44" y1="20" x2="44" y2="186" stroke="#2e3545"/>
+              <text x="10" y="28" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">85%</text>
+              <text x="10" y="84" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">70%</text>
+              <text x="10" y="140" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">55%</text>
+              <text x="44" y="204" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">0.4s</text>
+              <text x="196" y="204" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">1.5s</text>
+              <text x="364" y="204" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9.5">3.0s</text>
+              <path d="M88 128 Q 160 66, 260 44 T 366 36" fill="none" stroke="#4cc9f0" stroke-width="2"/>
+              <circle cx="88" cy="128" r="4.5" fill="#94a3b8"/>
+              <text x="98" y="132" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">Kestrel-R2-Mini</text>
+              <circle cx="196" cy="54" r="6" fill="#4cc9f0"/>
+              <circle cx="196" cy="54" r="11" fill="none" stroke="#4cc9f0" stroke-opacity="0.35"/>
+              <text x="210" y="51" fill="#f8fafc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600">Kestrel-R2 (68.4%)</text>
+              <circle cx="290" cy="86" r="4" fill="#64748b"/>
+              <text x="298" y="90" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9">Baseline-Pro</text>
+              <circle cx="348" cy="64" r="4" fill="#64748b"/>
+              <text x="292" y="56" fill="#8b95a7" font-family="JetBrains Mono, monospace" font-size="9">Heavy-70B</text>
+            </svg>
+          </div>
+        </div>
+        <div class="ledger-pane spotlight-surface">
+          <div class="ledger-head">
+            <div>
+              <h2>Evaluated suites</h2>
+              <p class="pane-desc">Filter verified single-attempt benchmarks across code, math, and tool use.</p>
+            </div>
+            <div class="suite-group" role="group" aria-label="Filter benchmark suite">
+              <button type="button" class="suite-btn" data-suite="all" aria-pressed="true">All</button>
+              <button type="button" class="suite-btn" data-suite="reasoning" aria-pressed="false">Reasoning</button>
+              <button type="button" class="suite-btn" data-suite="agentic" aria-pressed="false">Agentic</button>
+            </div>
+          </div>
+          <div class="eval-rows" id="eval-rows">
+            <div class="eval-row" data-suite="agentic">
+              <div>
+                <div class="eval-name">SWE-bench Verified</div>
+                <div class="eval-meta">500 real GitHub issues · Bash + Edit</div>
+              </div>
+              <div class="bar-track" aria-hidden="true"><div class="bar-fill w-swe"></div></div>
+              <div class="eval-score">68.4%</div>
+            </div>
+            <div class="eval-row" data-suite="reasoning">
+              <div>
+                <div class="eval-name">AIME 2025</div>
+                <div class="eval-meta">Competition math · 64k budget</div>
+              </div>
+              <div class="bar-track" aria-hidden="true"><div class="bar-fill w-aime"></div></div>
+              <div class="eval-score">86.7%</div>
+            </div>
+            <div class="eval-row" data-suite="agentic">
+              <div>
+                <div class="eval-name">BFCL v3 Multi-Turn</div>
+                <div class="eval-meta">Parallel schema &amp; state recovery</div>
+              </div>
+              <div class="bar-track" aria-hidden="true"><div class="bar-fill w-bfcl"></div></div>
+              <div class="eval-score">81.2%</div>
+            </div>
+            <div class="eval-row" data-suite="reasoning">
+              <div>
+                <div class="eval-name">GPQA Diamond</div>
+                <div class="eval-meta">Graduate-level STEM · Zero-shot</div>
+              </div>
+              <div class="bar-track" aria-hidden="true"><div class="bar-fill w-gpqa"></div></div>
+              <div class="eval-score">74.9%</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" aria-label="Adaptive compute pipeline">
+      <div class="sec-bar">
+        <div class="sec-id">
+          <span class="crosshair" aria-hidden="true">+</span>
+          <span>03 / ADAPTIVE COMPUTE PIPELINE</span>
+        </div>
+        <span class="eval-meta">MOE 16B ACTIVE · FP8 KV-CACHE</span>
+      </div>
+      <div class="pipeline-grid">
+        <article class="pipe-cell spotlight-surface">
+          <div>
+            <div class="pipe-top"><span class="pipe-num">STAGE 01</span><span class="pipe-ms">~18 ms</span></div>
+            <h3>Difficulty Router</h3>
+            <p>Scores prompt entropy on the first forward pass to allocate zero, medium, or deep reasoning budget.</p>
+          </div>
+          <div class="pipe-meta">budget_tokens ∈ [0, 64k]</div>
+        </article>
+        <article class="pipe-cell spotlight-surface">
+          <div>
+            <div class="pipe-top"><span class="pipe-num">STAGE 02</span><span class="pipe-ms">~142 tok/s</span></div>
+            <h3>Fenced Verifier Loop</h3>
+            <p>Speculative sandbox execution validates AST invariants and tool schemas mid-stream before emitting tokens.</p>
+          </div>
+          <div class="pipe-meta">rollback_on_mismatch = true</div>
+        </article>
+        <article class="pipe-cell spotlight-surface">
+          <div>
+            <div class="pipe-top"><span class="pipe-num">STAGE 03</span><span class="pipe-ms">~1.4 s median</span></div>
+            <h3>Deterministic Commit</h3>
+            <p>Outputs structured patches, proofs, or typed tool calls with reproducible seed and citation hashes.</p>
+          </div>
+          <div class="pipe-meta">temp = 0.0 · seed_locked</div>
+        </article>
+      </div>
+    </section>
+    <footer>
+      <span>KESTREL RESEARCH LAB · MODEL CARD 2.4</span>
+      <span>OPEN WEIGHTS · APACHE-2.0</span>
+    </footer>
+  </main>
+
+  <script>
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    /* 1. Living WebGL2 GLSL Domain-Warped Aurora Field (2D Canvas fallback) */
+    (function initField() {
+      var canvas = document.getElementById('field-canvas');
+      if (!canvas) return;
+      var w = 0;
+      var h = 0;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var ptr = { x: 0.5, y: 0.42, tx: 0.5, ty: 0.42 };
+      var scrollNorm = 0;
+      var t = 0;
+
+      var gl = canvas.getContext('webgl2', { alpha: true, antialias: false, powerPreference: 'low-power' })
+        || canvas.getContext('webgl', { alpha: true, antialias: false });
+
+      function resize() {
+        var rect = canvas.getBoundingClientRect();
+        w = Math.max(300, Math.floor(rect.width));
+        h = Math.max(300, Math.floor(rect.height));
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+      }
+
+      if (gl) {
+        var vsSrc = 'attribute vec2 a_pos; void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }';
+        var fsSrc = [
+          'precision highp float;',
+          'uniform vec2 u_res;',
+          'uniform vec2 u_mouse;',
+          'uniform float u_time;',
+          'uniform float u_scroll;',
+          'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }',
+          'float noise(vec2 p){',
+          '  vec2 i = floor(p); vec2 f = fract(p);',
+          '  vec2 u = f * f * (3.0 - 2.0 * f);',
+          '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);',
+          '}',
+          'float fbm(vec2 p){',
+          '  float v = 0.0; float a = 0.5;',
+          '  mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);',
+          '  for(int i = 0; i < 4; i++){ v += a * noise(p); p = rot * p * 2.02 + vec2(1.7, 9.2); a *= 0.5; }',
+          '  return v;',
+          '}',
+          'void main(){',
+          '  vec2 uv = gl_FragCoord.xy / u_res;',
+          '  float aspect = u_res.x / max(u_res.y, 1.0);',
+          '  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5) * (2.1 - u_scroll * 0.45);',
+          '  p.y -= u_scroll * 0.25;',
+          '  vec2 parallax = (u_mouse - 0.5) * vec2(0.14 * aspect, -0.10);',
+          '  p += parallax;',
+          '  vec2 q = vec2(fbm(p + vec2(0.0, u_time * 0.08)), fbm(p + vec2(5.2, 1.3 - u_time * 0.06)));',
+          '  float f = fbm(p + 2.4 * q + vec2(u_time * 0.05, -u_time * 0.04));',
+          '  float filament = smoothstep(0.46, 0.86, f);',
+          '  vec3 col = mix(vec3(0.028, 0.033, 0.052), vec3(0.06, 0.16, 0.25), smoothstep(0.25, 0.72, f));',
+          '  col += vec3(0.298, 0.788, 0.941) * (filament * 0.36);',
+          '  col += vec3(0.88, 0.94, 0.98) * pow(filament, 3.0) * 0.20;',
+          '  gl_FragColor = vec4(col, 1.0);',
+          '}'
+        ].join('\n');
+
+        function compile(type, src) {
+          var s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          return s;
+        }
+        var prog = gl.createProgram();
+        gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+        gl.linkProgram(prog);
+        gl.useProgram(prog);
+
+        var buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        var loc = gl.getAttribLocation(prog, 'a_pos');
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+        var uRes = gl.getUniformLocation(prog, 'u_res');
+        var uMouse = gl.getUniformLocation(prog, 'u_mouse');
+        var uTime = gl.getUniformLocation(prog, 'u_time');
+        var uScroll = gl.getUniformLocation(prog, 'u_scroll');
+        var heroInner = document.querySelector('.hero-inner');
+
+        function drawGL() {
+          ptr.x += (ptr.tx - ptr.x) * 0.08;
+          ptr.y += (ptr.ty - ptr.y) * 0.08;
+          gl.uniform2f(uRes, canvas.width, canvas.height);
+          gl.uniform2f(uMouse, ptr.x, ptr.y);
+          gl.uniform1f(uTime, t);
+          gl.uniform1f(uScroll, scrollNorm);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+
+        resize();
+        drawGL();
+        window.addEventListener('resize', function () { resize(); if (reduceMotion) drawGL(); });
+        if (!reduceMotion) {
+          var stage = document.getElementById('top');
+          stage.addEventListener('pointermove', function (e) {
+            var rect = stage.getBoundingClientRect();
+            ptr.tx = (e.clientX - rect.left) / (rect.width || 1);
+            ptr.ty = (e.clientY - rect.top) / (rect.height || 1);
+          });
+          window.addEventListener('scroll', function () {
+            var hStage = stage.offsetHeight || 700;
+            scrollNorm = Math.min(1, Math.max(0, window.scrollY / hStage));
+            if (heroInner) {
+              heroInner.style.transform = 'translate3d(0, ' + (scrollNorm * 42).toFixed(1) + 'px, 0)';
+              heroInner.style.opacity = String(Math.max(0.15, 1 - scrollNorm * 0.85));
+            }
+          }, { passive: true });
+          (function loop() {
+            t += 0.016;
+            drawGL();
+            requestAnimationFrame(loop);
+          })();
+        }
+        return;
+      }
+
+      var ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      function draw2D() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        var cols = 38;
+        var rows = 18;
+        var gx = w / cols;
+        var gy = h / rows;
+        var px = ptr.x * w;
+        var py = ptr.y * h;
+        for (var r = 1; r < rows; r++) {
+          for (var c = 1; c < cols; c++) {
+            var bx = c * gx;
+            var by = r * gy;
+            var wave = Math.sin(c * 0.28 + t * 1.1) * 7 + Math.cos(r * 0.45 - t * 0.8) * 5;
+            var dx = bx - px;
+            var dy = by + wave - py;
+            var dist = Math.sqrt(dx * dx + dy * dy);
+            var pull = dist < 240 ? (1 - dist / 240) : 0;
+            var x = bx + (dx / (dist || 1)) * pull * 10;
+            var y = by + wave + (dy / (dist || 1)) * pull * 10;
+            var alpha = 0.14 + pull * 0.52 + (Math.sin(c * 0.2 + r * 0.3 + t) + 1) * 0.05;
+            ctx.fillStyle = pull > 0.15
+              ? 'rgba(76, 201, 240, ' + alpha.toFixed(3) + ')'
+              : 'rgba(186, 204, 224, ' + (alpha * 0.65).toFixed(3) + ')';
+            ctx.beginPath();
+            ctx.arc(x, y, 1.15 + pull * 1.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      resize();
+      draw2D();
+      window.addEventListener('resize', function () { resize(); if (reduceMotion) draw2D(); });
+      if (!reduceMotion) {
+        var stage2 = document.getElementById('top');
+        stage2.addEventListener('pointermove', function (e) {
+          var rect = stage2.getBoundingClientRect();
+          ptr.x = (e.clientX - rect.left) / (rect.width || 1);
+          ptr.y = (e.clientY - rect.top) / (rect.height || 1);
+        });
+        (function loop2D() {
+          t += 0.016;
+          draw2D();
+          requestAnimationFrame(loop2D);
+        })();
+      }
+    })();
+
+    /* 2. Pointer-Tracking Spotlight Surfaces */
+    document.querySelectorAll('.spotlight-surface').forEach(function (el) {
+      el.addEventListener('pointermove', function (e) {
+        var rect = el.getBoundingClientRect();
+        el.style.setProperty('--mx', (e.clientX - rect.left) + 'px');
+        el.style.setProperty('--my', (e.clientY - rect.top) + 'px');
+      });
+    });
+
+    /* 3. Streaming Capability Theater */
+    var CASES = {
+      coding: {
+        budget: '384 THINKING TOKENS',
+        kind: 'PATCH DIFF',
+        prompt: 'Fix the race condition where concurrent lease renewals overwrite a newer fence epoch in LeaseStore.renew().',
+        steps: [
+          { txt: 'Inspect LeaseStore.renew() read-modify-write boundary', ms: '110ms' },
+          { txt: 'Notice SQLite UPDATE lacks WHERE epoch = ? guard', ms: '240ms' },
+          { txt: 'Emit atomic compare-and-swap + 1 unit regression test', ms: '420ms' }
+        ],
+        output: 'UPDATE leases\nSET ttl_ms = ?, expires_at = ?\nWHERE queue_id = ? AND epoch = ?;\n\n-- returns rows_affected == 0 on stale worker',
+        lat: '1.42 s',
+        tps: '148 tok/s',
+        acc: 'PASS'
+      },
+      math: {
+        budget: '640 THINKING TOKENS',
+        kind: 'SYMBOLIC PROOF',
+        prompt: 'Find all positive integers n such that 2^n + 3^n is divisible by 5^2.',
+        steps: [
+          { txt: 'Reduce 2^n + 3^n mod 5 -> n == 2 (mod 4)', ms: '95ms' },
+          { txt: 'Lift exponent via LTE modulo 25 with n = 4k + 2', ms: '310ms' },
+          { txt: 'Verify congruence k == 2 (mod 5) -> n == 10 (mod 20)', ms: '280ms' }
+        ],
+        output: 'Let n = 4k + 2. Since 2^2 + 3^2 = 13 (not 0 mod 25),\ncheck 2^(4k+2) + 3^(4k+2) = 4*16^k + 9*81^k (mod 25).\nExpanding 16 = 1 + 15 and 81 = 1 + 80:\n4(1 + 15k) + 9(1 + 5k) = 13 + 105k == 13 + 5k (mod 25)\n=> n = 10 + 20m for all m >= 0.',
+        lat: '1.86 s',
+        tps: '139 tok/s',
+        acc: 'VERIFIED'
+      },
+      agent: {
+        budget: '256 THINKING TOKENS',
+        kind: 'TOOL CALL PLAN',
+        prompt: 'Quarantine failing us-east shard-04, drain in-flight jobs, and post digest to #ops-alerts.',
+        steps: [
+          { txt: 'Call cluster.cordon(shard="us-east-04", drain=true)', ms: '85ms' },
+          { txt: 'Poll drain_remaining == 0 before marking offline', ms: '190ms' },
+          { txt: 'Dispatch structured summary with trace digest', ms: '160ms' }
+        ],
+        output: '{\n  "tool": "cluster.cordon",\n  "args": { "shard": "us-east-04", "drain_ttl_s": 30 },\n  "status": "DRAINED (14 jobs -> us-east-02)",\n  "notify": "#ops-alerts"\n}',
+        lat: '0.94 s',
+        tps: '156 tok/s',
+        acc: '3/3 OK'
+      }
+    };
+
+    var activeDomain = 'coding';
+    var streamTimers = [];
+
+    function clearStreams() {
+      while (streamTimers.length) {
+        clearTimeout(streamTimers.pop());
+      }
+    }
+
+    function renderDomain(domainKey, animateStream) {
+      clearStreams();
+      activeDomain = domainKey;
+      var item = CASES[domainKey];
+      document.getElementById('trace-budget').textContent = item.budget;
+      document.getElementById('artifact-kind').textContent = item.kind;
+      document.getElementById('prompt-text').textContent = item.prompt;
+      document.getElementById('tele-lat').textContent = item.lat;
+      document.getElementById('tele-tps').textContent = item.tps;
+      document.getElementById('tele-acc').textContent = item.acc;
+
+      var list = document.getElementById('trace-list');
+      list.innerHTML = '';
+      var stepEls = item.steps.map(function (step, i) {
+        var row = document.createElement('div');
+        row.className = 'trace-step';
+        row.setAttribute('data-active', !animateStream && i === item.steps.length - 1 ? 'true' : 'false');
+
+        var idx = document.createElement('span');
+        idx.className = 'trace-idx';
+        idx.textContent = '0' + (i + 1);
+
+        var txt = document.createElement('span');
+        txt.className = 'trace-txt';
+        txt.textContent = step.txt;
+
+        var lat = document.createElement('span');
+        lat.className = 'trace-lat';
+        lat.textContent = step.ms;
+
+        row.appendChild(idx);
+        row.appendChild(txt);
+        row.appendChild(lat);
+        list.appendChild(row);
+        return row;
+      });
+
+      var outEl = document.getElementById('output-code');
+      var replayBtn = document.getElementById('replay-trace-btn');
+      if (!animateStream || reduceMotion) {
+        outEl.textContent = item.output;
+        replayBtn.disabled = false;
+        replayBtn.textContent = 'Replay Stream';
+        return;
+      }
+
+      replayBtn.disabled = true;
+      replayBtn.textContent = 'Streaming...';
+      outEl.textContent = '';
+
+      stepEls.forEach(function (row, idx) {
+        streamTimers.push(setTimeout(function () {
+          stepEls.forEach(function (r, j) { r.setAttribute('data-active', j === idx ? 'true' : 'false'); });
+        }, idx * 170));
+      });
+
+      var tokens = item.output.split(/(\s+)/);
+      var tokIdx = 0;
+      function pushTokens() {
+        if (tokIdx >= tokens.length) {
+          replayBtn.disabled = false;
+          replayBtn.textContent = 'Replay Stream';
+          return;
+        }
+        var chunk = tokens.slice(tokIdx, tokIdx + 3).join('');
+        outEl.textContent += chunk;
+        tokIdx += 3;
+        streamTimers.push(setTimeout(pushTokens, 24));
+      }
+      streamTimers.push(setTimeout(pushTokens, 220));
+    }
+
+    var domainTabs = Array.prototype.slice.call(document.querySelectorAll('.domain-tab'));
+    domainTabs.forEach(function (tab, idx) {
+      tab.addEventListener('click', function () {
+        domainTabs.forEach(function (t) { t.setAttribute('aria-selected', t === tab ? 'true' : 'false'); });
+        renderDomain(tab.getAttribute('data-domain'), true);
+      });
+      tab.addEventListener('keydown', function (e) {
+        var next = null;
+        if (e.key === 'ArrowRight') next = domainTabs[(idx + 1) % domainTabs.length];
+        if (e.key === 'ArrowLeft') next = domainTabs[(idx - 1 + domainTabs.length) % domainTabs.length];
+        if (next) {
+          e.preventDefault();
+          next.focus();
+          next.click();
+        }
+      });
+    });
+
+    document.getElementById('replay-trace-btn').addEventListener('click', function () {
+      renderDomain(activeDomain, true);
+    });
+
+    document.querySelectorAll('.suite-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var suite = btn.getAttribute('data-suite');
+        document.querySelectorAll('.suite-btn').forEach(function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        document.querySelectorAll('#eval-rows .eval-row').forEach(function (row) {
+          row.style.display = (suite === 'all' || row.getAttribute('data-suite') === suite) ? '' : 'none';
+        });
+      });
+    });
+
+    renderDomain('coding', false);
+  </script>
+</body>
+</html>

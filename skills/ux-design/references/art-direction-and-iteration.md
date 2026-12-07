@@ -13,6 +13,8 @@ Negative guardrails (`anti-slop.md`) raise the floor from 40 to ~78, but cannot 
 ## 2. Composition Rhythm & Anti-Sameness
 - **Vary section cadence**: alternate asymmetric splits, full-bleed specimens, hairline index tables, and quiet typographic breaks instead of repeating uniform 3-column icon cards.
 - **Macro/micro spacing tension**: pair generous outer breathing room (`64–120px` section rhythm on `Persuade`/`Experience`) with tight internal grouping (`6–12px`) rather than uniform `24px` padding everywhere.
+- **Living atmosphere (Tier 3 flagship)**: on `Experience`/`Persuade` hero stages, avoid cramping the hero under a 3-dot fake macOS window; give the hero `100svh` breathing room with a living `<canvas>` wave field (frozen under `prefers-reduced-motion`), subtle SVG film grain, and pointer-tracking `.spotlight-surface`.
+- **Streaming proof over static blocks**: stream reasoning steps and output transitions live rather than snapping static text blocks on tab switch.
 - **Earn every container**: remove redundant card borders and boxes when alignment, typography scale, and whitespace already separate groups cleanly.
 
 ## 3. Mandatory Screenshot Critique Loop (78 -> 92+ Ceiling Raiser)
