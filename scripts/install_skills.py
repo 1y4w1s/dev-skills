@@ -121,7 +121,7 @@ def write_claude_hooks(
         cmd = "uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate hook"
     else:
         gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
-        cmd = f"python {gate_script.as_posix()} hook"
+        cmd = f'"{Path(sys.executable).as_posix()}" "{gate_script.as_posix()}" hook'
     settings_path = project_root / ".claude" / "settings.json"
     data: dict[str, Any] = {}
     if settings_path.is_file():
@@ -170,7 +170,7 @@ def _hook_command(deliver_gate_path: Path | None = None, *, portable: bool = Fal
     if portable:
         return "uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate hook"
     gate_script = (deliver_gate_path or (SCRIPTS_DIR / "deliver_gate.py")).resolve()
-    return f"python {gate_script.as_posix()} hook"
+    return f'"{Path(sys.executable).as_posix()}" "{gate_script.as_posix()}" hook'
 
 
 def write_host_hooks(

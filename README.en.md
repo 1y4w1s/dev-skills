@@ -27,7 +27,7 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 Or wire the composite GitHub Action into PRs (emits SARIF 2.1.0 annotations):
 
 ```yaml
-- uses: 1y4w1s/dev-skills@main
+- uses: 1y4w1s/dev-skills@0.6.1 # Pin to a 40-char commit SHA in production CI
   with:
     diff-base: origin/${{ github.base_ref }}
     profile: standard
@@ -92,7 +92,7 @@ A passing gate means static rules and probes found no violations—it does not r
 - **Active (11)**: **1. Product & PRD** · **2. UI/UX Design** · **3. System Architecture** · **4. Frontend** · **5. Backend** · **6. Database & Storage** · **7. AI/RAG** · **8. Security** · **9. QA & Testing** · **10. DevOps & Release** · **11. Docs & Knowledge Ops**
 - **Planned (0)**: None
 
-Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (104 declared rules (13 docs + 14 UI + 17 Python backend + 21 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 4 contract)) and optional Tier 1/2 probes.
+Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (105 declared rules (13 docs + 14 UI + 17 Python backend + 21 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 5 contract)) and optional Tier 1/2 probes.
 
 | Domain | Skill Path | Gate / Probe (Rules) |
 |---|---|---|
@@ -101,7 +101,7 @@ Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact
 | UI / UX Design | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | System Architecture | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
 | Frontend | `skills/frontend/` | `scripts/ui_gate.py` (14) · `scripts/ui_runtime_probe.py` |
-| Backend & Contracts | `skills/backend/` | `scripts/be_gate.py` (17) · `scripts/contract_gate.py` (4) |
+| Backend & Contracts | `skills/backend/` | `scripts/be_gate.py` (17) · `scripts/contract_gate.py` (5) |
 | Database & Storage | `skills/storage/` | `scripts/db_gate.py` (9) · `scripts/l3b_runner.py` (SQLite / `squawk`) |
 | AI / RAG | `skills/ai/` | `scripts/ai_gate.py` (8) |
 | Security & AppSec | `skills/security/` | `scripts/sec_gate.py` (21) · `semgrep` · `zizmor` |

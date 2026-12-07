@@ -19,9 +19,21 @@ inputs:
     required: false
     default: "standard"
   tier:
-    description: "Verification tier (fast or full)"
+    description: "Verification tier (fast, full, or heavy)"
     required: false
     default: "fast"
+  strict-semantic:
+    description: "Run all applicable semantic providers in blocking mode (true or false)"
+    required: false
+    default: "false"
+  no-suppress:
+    description: "Ignore inline gate-ignore and ignore_rules suppressions (true or false)"
+    required: false
+    default: "false"
+  no-baseline:
+    description: "Ignore baseline file and fail on all findings (true or false)"
+    required: false
+    default: "false"
   exclude:
     description: "Comma-separated relative path prefixes to exclude"
     required: false
@@ -68,6 +80,9 @@ runs:
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_ALLOW_SKIPPED_ENGINES: ${{ inputs.allow-skipped-engines }}
+        INPUT_STRICT_SEMANTIC: ${{ inputs.strict-semantic }}
+        INPUT_NO_SUPPRESS: ${{ inputs.no-suppress }}
+        INPUT_NO_BASELINE: ${{ inputs.no-baseline }}
       run: |
         PY_BIN="python3"
         if ! command -v "$PY_BIN" >/dev/null 2>&1; then
@@ -79,6 +94,15 @@ runs:
         fi
         if [ "$INPUT_ALLOW_SKIPPED_ENGINES" = "true" ]; then
           ARGS+=("--allow-skipped-engines")
+        fi
+        if [ "$INPUT_STRICT_SEMANTIC" = "true" ]; then
+          ARGS+=("--strict-semantic")
+        fi
+        if [ "$INPUT_NO_SUPPRESS" = "true" ]; then
+          ARGS+=("--no-suppress")
+        fi
+        if [ "$INPUT_NO_BASELINE" = "true" ]; then
+          ARGS+=("--no-baseline")
         fi
         if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           ARGS+=("--summary-out" "$GITHUB_STEP_SUMMARY")

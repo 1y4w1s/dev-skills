@@ -45,7 +45,7 @@ source_files:
 
 # 系统架构、自动路由与防幻觉边界总览
 
-> updated 2026-12-06 · v0.6.0
+> updated 2026-12-07 · v0.6.1
 
 ## 1. 项目一句话定位
 `dev-skills` 是一套按 11 个软件工程领域模块化演进的自动路由 Agent Skills 集合包与零依赖 Python 确定性质量门禁，遵循 [Skill 4 层微架构规范](skill-micro-architecture.md)，通过渐进加载、写审分离与分层验证防止 AI 幻觉、规则互搏与文档/UI 漂移。
@@ -88,7 +88,7 @@ source_files:
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse`/`SessionStart`/`UserPromptSubmit` Hook | 支持 `--exclude`、防死循环、只读工具自动放行、用户输入约束自动锁存与压缩后重注，以及事件驱动 `SCENARIO_HINT` 注入 |
 | `scripts/eval_corpus.py` | 外部开源仓并发评测与语料回归器（600+ 野生负样本、时间切片 CVE、双向蜕变测试、13 仓 `ThreadPoolExecutor`） | 支持 `--mode negatives/cve/metamorphic/external` |
 | `evals/` | 35 条盲测 A/B 任务集与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 3 个上漏斗工作流，零外网 API 依赖，随机盲测 `answer_key.json` 隔离对照组 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 104 条已声明静态门禁规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 4 条契约） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 105 条已声明静态门禁规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约

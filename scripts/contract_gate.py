@@ -14,6 +14,7 @@ import gate_common
 CONTRACT_RULE_IDS = (
     "CONTRACT_ENV_UNDECLARED",
     "CONTRACT_API_PATH_MISMATCH",
+    "CONTRACT_SCHEMA_FIELD_DRIFT",
     "CONTRACT_DECODE_ERROR",
     "CONTRACT_ARCH_BOUNDARY_VIOLATION",
 )
@@ -170,6 +171,114 @@ def _extract_import_targets(raw: str, ext: str) -> list[tuple[int, str]]:
     return targets
 
 
+def _load_openapi_schemas(root: Path) -> dict[str, dict[str, Any]]:
+    for name in ("openapi.json", "docs/openapi.json", "api/openapi.json"):
+        fp = root / name
+        if not fp.is_file():
+            continue
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        schemas = (data.get("components") or {}).get("schemas")
+        if isinstance(schemas, dict):
+            return {str(k): v for k, v in schemas.items() if isinstance(v, dict)}
+    return {}
+
+
+def _extract_ts_interfaces(raw: str) -> dict[str, tuple[int, dict[str, tuple[str, bool]]]]:
+    out: dict[str, tuple[int, dict[str, tuple[str, bool]]]] = {}
+    pat = re.compile(
+        r"\b(?:export\s+)?(?:interface\s+([A-Za-z_][A-Za-z0-9_]*)\s*"
+        r"|type\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)\{([^}]*)\}",
+        re.S,
+    )
+    for m in pat.finditer(raw):
+        name = m.group(1) or m.group(2) or ""
+        body = m.group(3) or ""
+        ln = 1 + raw[: m.start()].count("\n")
+        fields: dict[str, tuple[str, bool]] = {}
+        for fln in body.splitlines():
+            fm = re.match(
+                r"^\s*(?:readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)(\?)?\s*:\s*([^;,\n]+)",
+                fln.strip(),
+            )
+            if fm:
+                fields[fm.group(1)] = (fm.group(3).strip().lower(), bool(fm.group(2)))
+        if name and fields:
+            out[name] = (ln, fields)
+    return out
+
+
+_OAPI_TS_TYPE_MAP = {
+    "string": {"string"},
+    "integer": {"number", "bigint"},
+    "number": {"number", "bigint"},
+    "boolean": {"boolean"},
+    "array": {"array"},
+}
+
+
+def _check_openapi_ts_drift(
+    schemas: dict[str, dict[str, Any]],
+    ts_interfaces: dict[str, tuple[str, int, dict[str, tuple[str, bool]]]],
+    messages: dict[str, str],
+) -> list[Finding]:
+    out: list[Finding] = []
+    for sname, sdef in schemas.items():
+        if sname not in ts_interfaces:
+            continue
+        rel_str, ln, ts_fields = ts_interfaces[sname]
+        props = sdef.get("properties")
+        if not isinstance(props, dict):
+            continue
+        required = set(sdef.get("required") or [])
+        for pname, pdef in props.items():
+            if not isinstance(pdef, dict):
+                continue
+            if pname not in ts_fields:
+                if pname in required:
+                    out.append(
+                        Finding(
+                            "CONTRACT_SCHEMA_FIELD_DRIFT",
+                            "error",
+                            rel_str,
+                            ln,
+                            messages.get("CONTRACT_SCHEMA_FIELD_DRIFT", "Schema field drift"),
+                            f"{sname}.{pname} required in OpenAPI but missing in TS type",
+                        )
+                    )
+                continue
+            ts_type, is_opt = ts_fields[pname]
+            if pname in required and is_opt:
+                out.append(
+                    Finding(
+                        "CONTRACT_SCHEMA_FIELD_DRIFT",
+                        "error",
+                        rel_str,
+                        ln,
+                        messages.get("CONTRACT_SCHEMA_FIELD_DRIFT", "Schema field drift"),
+                        f"{sname}.{pname} required in OpenAPI but optional in TS type",
+                    )
+                )
+            o_type = str(pdef.get("type") or "").lower()
+            allowed = _OAPI_TS_TYPE_MAP.get(o_type)
+            if allowed and not any(tok in ts_type for tok in allowed):
+                if o_type == "array" and "[]" in ts_type:
+                    continue
+                out.append(
+                    Finding(
+                        "CONTRACT_SCHEMA_FIELD_DRIFT",
+                        "error",
+                        rel_str,
+                        ln,
+                        messages.get("CONTRACT_SCHEMA_FIELD_DRIFT", "Schema field drift"),
+                        f"{sname}.{pname} OpenAPI type {o_type!r} mismatches TS {ts_type!r}",
+                    )
+                )
+    return out
+
+
 def _load_declared_envs(root: Path) -> tuple[bool, set[str]]:
     env_files = [
         p
@@ -230,6 +339,8 @@ def check_path_report(
     has_env_manifest, declared_envs = (
         _load_declared_envs(target) if target.is_dir() else (False, set())
     )
+    openapi_schemas = _load_openapi_schemas(target) if target.is_dir() else {}
+    ts_interfaces: dict[str, tuple[str, int, dict[str, tuple[str, bool]]]] = {}
     arch_rules = _load_arch_forbid_rules(target) if target.is_dir() else []
     backend_routes: set[str] = set()
     fe_calls: list[tuple[str, int, str]] = []
@@ -300,6 +411,9 @@ def check_path_report(
             for m in FE_API_RE.finditer(raw):
                 ln = 1 + raw[: m.start()].count("\n")
                 fe_calls.append((rel_str, ln, m.group(1)))
+            if openapi_schemas and ext in {".ts", ".tsx"}:
+                for iname, (iln, ifields) in _extract_ts_interfaces(raw).items():
+                    ts_interfaces[iname] = (rel_str, iln, ifields)
 
         if arch_rules:
             matching_dsts = [dst for src, dst in arch_rules if _matches_prefix(rel_str, src)]
@@ -326,6 +440,9 @@ def check_path_report(
                                 )
                             )
                             break
+
+    if openapi_schemas and ts_interfaces:
+        findings.extend(_check_openapi_ts_drift(openapi_schemas, ts_interfaces, messages))
 
     if backend_routes and fe_calls:
         for rel_str, ln, raw_path in fe_calls:

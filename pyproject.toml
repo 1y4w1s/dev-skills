@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dev-skills"
-version = "0.6.1"
+version = "0.7.0"
 description = "Modular, auto-routed Agent Skills and zero-dependency deterministic quality gates (11-domain engineering roadmap)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -15,10 +15,11 @@ dependencies = []
 include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["scripts*", "rules*", "locales*"]
+include = ["scripts*", "rules*", "locales*", "skills*"]
 
 [tool.setuptools.package-data]
-"*" = ["*.yml", "*.yaml", "*.json"]
+"*" = ["*.yml", "*.yaml", "*.json", "*.md", "*.py", "*.sh", "*.txt"]
+"skills" = ["**/*"]
 
 [project.scripts]
 dev-skills-gate = "scripts.deliver_gate:main"

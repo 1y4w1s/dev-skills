@@ -123,6 +123,7 @@
     "DB_UNSAFE_RLS_OR_DROP_ALL": "含 PII/用户字段的表须启用 ROW LEVEL SECURITY 且禁止宽松 USING (true)，drop_all() 须在显式非生产库测试夹具中调用",
     "SEC_AGENT_CONFIG_LEAK": "禁止提交 .claude/settings.local.json 等容易夹带明文凭据的 Agent 本地审批缓存文件",
     "SEC_AGENT_WEAK_ALLOWLIST": "禁止仅靠黑名单兜底（not in DENY_LIST）、通配符白名单（'*'）或无分隔符/前导点的 .startswith()/.endswith() 边界校验；请使用显式最小白名单与规范边界匹配",
-    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "前端组件超过 250 行且混杂网络请求、状态 Hook 与 JSX 渲染，建议拆出独立 Hook 或子组件"
+    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "前端组件超过 250 行且混杂网络请求、状态 Hook 与 JSX 渲染，建议拆出独立 Hook 或子组件",
+    "CONTRACT_SCHEMA_FIELD_DRIFT": "OpenAPI Schema 必填字段或基础类型与前端 TypeScript 类型定义不一致"
   }
 }

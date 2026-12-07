@@ -235,6 +235,48 @@ class TestSemanticProviders(unittest.TestCase):
                 rep["findings"],
             )
 
+    def test_go_constant_query_variable_no_false_positive(self) -> None:
+        if not shutil.which("go"):
+            self.skipTest("go binary unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "go.mod").write_text("module ex.com/safe\n\ngo 1.21\n", encoding="utf-8")
+            (root / "safe.go").write_text(
+                'package main\nimport "database/sql"\n'
+                'func safeQ(db *sql.DB) {\n'
+                '\tq := "SELECT id FROM users"\n'
+                '\t_, _ = db.Query(q)\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            rep = semantic_providers.run_go_types_provider(root)
+            self.assertEqual(rep["status"], "PASS", rep)
+            self.assertEqual(rep["findings"], [], rep["findings"])
+
+    def test_py_fastapi_depends_and_async_with_taint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "deps.py").write_text(
+                "def extract_q(user_id: str) -> str:\n"
+                "    return user_id\n",
+                encoding="utf-8",
+            )
+            (root / "routes.py").write_text(
+                "from deps import extract_q\n"
+                "def run_sql(cur, val: str):\n"
+                '    return cur.execute(f"SELECT * FROM u WHERE id = {val}")\n'
+                "@app.get('/u')\n"
+                "async def get_u(cur, q: str = Depends(extract_q)):\n"
+                "    return run_sql(cur, q)\n",
+                encoding="utf-8",
+            )
+            rep = semantic_providers.run_py_semantic_provider(root)
+            self.assertEqual(rep["status"], "FAIL", rep)
+            self.assertTrue(
+                any(f["rule_id"] == "SEC_APP_INJECTION_SQL_OR_CMD" for f in rep["findings"]),
+                rep["findings"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

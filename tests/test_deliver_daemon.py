@@ -141,6 +141,48 @@ class TestDeliverDaemon(unittest.TestCase):
             finally:
                 daemon.stop()
 
+    def test_daemon_requires_token_enforces_root_and_cache_key_parity(self) -> None:
+        import http.client
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other_tmp:
+            root = Path(tmp)
+            other = Path(other_tmp)
+            (root / "ok.py").write_text("def f(x: int) -> int:\n    return x\n", encoding="utf-8")
+            daemon = deliver_daemon.DeliverDaemon(port=0, root=root)
+            port = daemon.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                conn.request("POST", "/check", body=b"{}", headers={"Content-Length": "2"})
+                r_unauth = conn.getresponse()
+                r_unauth.read()
+                conn.close()
+                self.assertEqual(r_unauth.status, 401)
+
+                conn2 = http.client.HTTPConnection("127.0.0.1", port, timeout=2.0)
+                body = json.dumps({"root": str(other)}).encode("utf-8")
+                conn2.request(
+                    "POST",
+                    "/check",
+                    body=body,
+                    headers={"Content-Length": str(len(body)), "X-Dev-Skills-Token": daemon._token},
+                )
+                r_oob = conn2.getresponse()
+                r_oob.read()
+                conn2.close()
+                self.assertEqual(r_oob.status, 403)
+
+                r_fast = deliver_daemon.query_daemon(
+                    port, {"root": str(root), "lang": "en", "tier": "fast"}
+                )
+                self.assertFalse(r_fast["cache_hit"])
+                r_full = deliver_daemon.query_daemon(
+                    port, {"root": str(root), "lang": "en", "tier": "full", "no_suppress": True}
+                )
+                self.assertFalse(r_full["cache_hit"])
+            finally:
+                daemon.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

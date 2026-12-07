@@ -48,6 +48,24 @@ def clopper_pearson_upper_95(n: int, k: int, alpha: float = 0.05) -> float:
     return hi
 
 
+def clopper_pearson_lower_95(n: int, k: int, alpha: float = 0.05) -> float:
+    if n <= 0 or k <= 0:
+        return 0.0
+    if k >= n:
+        return alpha ** (1.0 / n)
+    lo, hi = 0.0, 1.0
+    for _ in range(64):
+        mid = (lo + hi) * 0.5
+        tail = 0.0
+        for i in range(k, n + 1):
+            tail += math.comb(n, i) * (mid**i) * ((1.0 - mid) ** (n - i))
+        if tail > alpha:
+            hi = mid
+        else:
+            lo = mid
+    return lo
+
+
 def _build_wild_negative_file(idx: int) -> tuple[str, str, str]:
     kind = idx % 10
     if kind == 0:
@@ -447,6 +465,13 @@ def _evaluate_single_external_repo(
 ) -> dict[str, Any]:
     repo_spec = str(entry.get("repo") or "")
     commit = str(entry.get("commit") or "")
+    if commit != "HEAD" and not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        return {
+            "repo": repo_spec,
+            "commit": commit,
+            "status": "PIN_ERROR",
+            "detail": f"unpinned commit '{commit}' (expected 7-40 hex SHA)",
+        }
     url = (
         repo_spec
         if repo_spec.startswith(("http://", "https://", "file://", "/", "\\"))
@@ -597,15 +622,28 @@ def run_ground_truth_eval(manifest_path: Path | None = None) -> dict[str, Any]:
         for item in cases:
             cid = str(item["case_id"])
             cdir = root / cid
-            fp_path = cdir / str(item["rel_path"])
-            fp_path.parent.mkdir(parents=True, exist_ok=True)
-            fp_path.write_text(str(item["content"]), encoding="utf-8")
+            files_map = dict(item.get("files") or {})
+            if files_map:
+                for rel, src in files_map.items():
+                    fp_path = cdir / str(rel)
+                    fp_path.parent.mkdir(parents=True, exist_ok=True)
+                    fp_path.write_text(str(src), encoding="utf-8")
+            else:
+                fp_path = cdir / str(item["rel_path"])
+                fp_path.parent.mkdir(parents=True, exist_ok=True)
+                fp_path.write_text(str(item["content"]), encoding="utf-8")
             got = set(_run_gate_for_dir(str(item["gate"]), cdir))
             expected_tp = bool(item.get("expected_tp"))
             expected_rules = set(item.get("expected_rule_ids") or [])
             if expected_tp:
-                if expected_rules & got:
+                if expected_rules.issubset(got) and bool(expected_rules):
                     tp += 1
+                    extra = got - expected_rules
+                    if extra:
+                        fp += len(extra)
+                        details.append(
+                            {"case_id": cid, "outcome": "EXTRA_FP", "extra": sorted(extra)}
+                        )
                 else:
                     fn += 1
                     details.append({"case_id": cid, "outcome": "FN", "got": sorted(got)})
@@ -627,6 +665,14 @@ def run_ground_truth_eval(manifest_path: Path | None = None) -> dict[str, Any]:
         "precision": precision,
         "recall": recall,
         "f1": f1,
+        "precision_ci_95": [
+            round(clopper_pearson_lower_95(tp + fp, tp), 4),
+            round(clopper_pearson_upper_95(tp + fp, tp), 4),
+        ],
+        "recall_ci_95": [
+            round(clopper_pearson_lower_95(tp + fn, tp), 4),
+            round(clopper_pearson_upper_95(tp + fn, tp), 4),
+        ],
         "passes_precision_floor": precision >= 0.90 and fn == 0,
         "mismatches": details,
     }

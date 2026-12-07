@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import os
 import re
 import shutil
@@ -566,71 +567,77 @@ def run_readyz_asgi_fault_probe(
                 overrides[k] = v
 
 
-def _discover_asgi_app(repo_root: Path) -> tuple[Any | None, list[str], list[str]]:
-    import importlib.util
+_PUBLIC_ALLOWLIST_DEFAULT = frozenset(
+    {"/health", "/healthz", "/livez", "/readyz", "/docs", "/redoc", "/openapi.json"}
+)
 
+_ISOLATED_ASGI_WORKER = r"""
+import importlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+app_spec = sys.argv[2]
+fe_paths = json.loads(sys.argv[3])
+scripts_dir = sys.argv[4]
+
+sys.path.insert(0, str(repo_root))
+if scripts_dir not in sys.path:
+    sys.path.insert(0, scripts_dir)
+
+import heavy_sandbox
+
+mod_name, _, attr_name = app_spec.partition(":")
+attr_name = attr_name or "app"
+mod = importlib.import_module(mod_name)
+asgi_app = getattr(mod, attr_name)
+
+bola_paths = []
+has_readyz = False
+for route in getattr(asgi_app, "routes", []):
+    rpath = str(getattr(route, "path", "") or "")
+    methods = set(getattr(route, "methods", None) or ())
+    if rpath == "/readyz" and "GET" in methods:
+        has_readyz = True
+    if (
+        "GET" in methods
+        and "{" in rpath
+        and rpath not in heavy_sandbox._PUBLIC_ALLOWLIST_DEFAULT
+        and not rpath.startswith(("/docs", "/redoc", "/openapi"))
+    ):
+        bola_paths.append(re.sub(r"\{[^}]+\}", "1", rpath))
+
+out = {"probes": {}, "failures": []}
+if has_readyz:
+    rdy_asgi = heavy_sandbox.run_readyz_asgi_fault_probe(asgi_app)
+    out["probes"]["readyz_asgi"] = rdy_asgi
+    if rdy_asgi.get("status") == "FAIL":
+        out["failures"].append(str(rdy_asgi.get("detail") or "readyz_asgi failed"))
+
+if bola_paths:
+    bola_rep = heavy_sandbox.run_bola_asgi_probe(asgi_app, target_paths=bola_paths[:10])
+    out["probes"]["bola_asgi"] = bola_rep
+    if bola_rep.get("status") == "FAIL":
+        out["failures"].extend(bola_rep.get("failures", []))
+
+if fe_paths:
+    contract_rep = heavy_sandbox.run_openapi_contract_probe(asgi_app, fe_paths[:20])
+    out["probes"]["openapi_contract"] = contract_rep
+    if contract_rep.get("status") == "FAIL":
+        out["failures"].extend(contract_rep.get("failures", []))
+
+print(json.dumps(out, ensure_ascii=False))
+"""
+
+
+def _collect_frontend_api_paths(repo_root: Path) -> list[str]:
     skip_dirs = {
         ".git", ".venv", "venv", "node_modules", "__pycache__",
         "tests", "test", "examples", "fixtures",
     }
-    asgi_app: Any | None = None
-    for dirpath, dirnames, filenames in os.walk(repo_root, topdown=True):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for fname in filenames:
-            if not fname.endswith(".py") or fname.startswith("test_"):
-                continue
-            fp = Path(dirpath) / fname
-            try:
-                txt = fp.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if "FastAPI(" not in txt:
-                continue
-            spec = importlib.util.spec_from_file_location(f"_devskills_asgi_{fp.stem}", fp)
-            if spec is None or spec.loader is None:
-                continue
-            mod = importlib.util.module_from_spec(spec)
-            added_paths = [str(repo_root), str(fp.parent)]
-            for p in reversed(added_paths):
-                if p not in sys.path:
-                    sys.path.insert(0, p)
-            try:
-                spec.loader.exec_module(mod)
-                for attr_name in dir(mod):
-                    obj = getattr(mod, attr_name, None)
-                    if (
-                        obj is not None
-                        and not isinstance(obj, type)
-                        and hasattr(obj, "openapi")
-                        and hasattr(obj, "routes")
-                    ):
-                        asgi_app = obj
-                        break
-            except Exception:
-                asgi_app = None
-            finally:
-                for p in added_paths:
-                    if p in sys.path:
-                        sys.path.remove(p)
-            if asgi_app is not None:
-                break
-        if asgi_app is not None:
-            break
-
-    if asgi_app is None:
-        return None, [], []
-
-    bola_paths: list[str] = []
-    for route in getattr(asgi_app, "routes", []):
-        rpath = str(getattr(route, "path", "") or "")
-        methods = set(getattr(route, "methods", None) or ())
-        if (
-            "GET" in methods
-            and "{" in rpath
-            and not rpath.startswith(("/docs", "/redoc", "/openapi"))
-        ):
-            bola_paths.append(re.sub(r"\{[^}]+\}", "1", rpath))
-
     fe_paths: list[str] = []
     fe_re = re.compile(r"""(?:fetch|axios\.\w+)\s*\(\s*[\x27\x22`](/api/[^?\s\x27\x22`]+)""")
     for dirpath, dirnames, filenames in os.walk(repo_root, topdown=True):
@@ -646,7 +653,63 @@ def _discover_asgi_app(repo_root: Path) -> tuple[Any | None, list[str], list[str
                 p = m.group(1)
                 if p not in fe_paths:
                     fe_paths.append(p)
-    return asgi_app, bola_paths[:10], fe_paths[:20]
+    return fe_paths[:20]
+
+
+def _sanitized_probe_env() -> dict[str, str]:
+    keep = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE")
+    env = {k: v for k, v in os.environ.items() if k in keep}
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _run_asgi_probes_isolated(
+    repo_root: Path,
+    asgi_app_spec: str,
+    *,
+    timeout_sec: int = 60,
+) -> dict[str, Any]:
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*$", asgi_app_spec):
+        return {
+            "probes": {},
+            "failures": [f"ASGI_SPEC_INVALID: expected module:attr, got {asgi_app_spec!r}"],
+        }
+    fe_paths = _collect_frontend_api_paths(repo_root)
+    scripts_dir = str(Path(__file__).resolve().parent)
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _ISOLATED_ASGI_WORKER,
+                str(repo_root),
+                asgi_app_spec,
+                json.dumps(fe_paths),
+                scripts_dir,
+            ],
+            cwd=str(repo_root),
+            env=_sanitized_probe_env(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"probes": {}, "failures": [f"ASGI_PROBE_TIMEOUT after {timeout_sec}s"]}
+    except OSError as exc:
+        return {"probes": {}, "failures": [f"ASGI_PROBE_ERROR: {exc}"]}
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[:240]
+        return {"probes": {}, "failures": [f"ASGI_PROBE_FAILED: {err}"]}
+    try:
+        data = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        return {"probes": {}, "failures": [f"ASGI_PROBE_BAD_JSON: {exc}"]}
+    return data if isinstance(data, dict) else {"probes": {}, "failures": []}
 
 
 def run_heavy_sandbox(
@@ -655,6 +718,7 @@ def run_heavy_sandbox(
     *,
     require_runtime: bool = False,
     max_mutants: int = 6,
+    asgi_app_spec: str | None = None,
 ) -> dict[str, Any]:
     root = repo_root.resolve()
     ch_paths = [Path(x) for x in (changed_files or [])]
@@ -672,18 +736,10 @@ def run_heavy_sandbox(
     if rdy["status"] == "FAIL":
         failures.extend(rdy.get("details", []) or ["readyz probe failed"])
 
-    asgi_app, bola_paths, fe_paths = _discover_asgi_app(root)
-    if asgi_app is not None:
-        if bola_paths:
-            bola_rep = run_bola_asgi_probe(asgi_app, target_paths=bola_paths)
-            probes["bola_asgi"] = bola_rep
-            if bola_rep["status"] == "FAIL":
-                failures.extend(bola_rep.get("failures", []))
-        if fe_paths:
-            contract_rep = run_openapi_contract_probe(asgi_app, fe_paths)
-            probes["openapi_contract"] = contract_rep
-            if contract_rep["status"] == "FAIL":
-                failures.extend(contract_rep.get("failures", []))
+    if asgi_app_spec:
+        iso = _run_asgi_probes_isolated(root, asgi_app_spec)
+        probes.update(iso.get("probes") or {})
+        failures.extend(iso.get("failures") or [])
 
     ran_any = any(p["status"] in {"PASS", "FAIL"} for p in probes.values())
     if not failures and not ran_any:
@@ -706,6 +762,8 @@ def run_bola_asgi_probe(
     *,
     target_paths: list[str],
     low_priv_headers: dict[str, str] | None = None,
+    auth_headers: dict[str, str] | None = None,
+    public_paths: set[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     try:
         from fastapi.testclient import TestClient
@@ -715,15 +773,24 @@ def run_bola_asgi_probe(
             "checked": 0,
             "failures": [],
         }
+    allow = _PUBLIC_ALLOWLIST_DEFAULT | set(public_paths)
     client = TestClient(asgi_app, raise_server_exceptions=False)
     failures: list[str] = []
+    checked = 0
     for path in target_paths:
+        if path in allow:
+            continue
+        checked += 1
         resp = client.get(path, headers=low_priv_headers or {})
+        if resp.status_code == 404 and auth_headers:
+            auth_resp = client.get(path, headers=auth_headers)
+            if auth_resp.status_code == 404:
+                continue
         if resp.status_code not in {401, 403}:
             failures.append(f"BOLA_AUTHZ_BYPASS: {path} returned HTTP {resp.status_code}")
     return {
         "status": "FAIL" if failures else "PASS",
-        "checked": len(target_paths),
+        "checked": checked,
         "failures": failures,
     }
 

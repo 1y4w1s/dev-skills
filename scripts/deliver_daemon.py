@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -18,6 +19,19 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import deliver_gate  # noqa: E402
 import gate_common  # noqa: E402
+
+MAX_BODY_BYTES = 1_048_576
+MAX_CACHE_ENTRIES = 64
+_LOCAL_TOKENS: dict[int, str] = {}
+
+
+def _daemon_code_version() -> str:
+    h = hashlib.sha256()
+    for name in ("deliver_daemon.py", "deliver_gate.py"):
+        fp = SCRIPTS_DIR / name
+        if fp.is_file():
+            h.update(fp.read_bytes())
+    return h.hexdigest()[:16]
 
 
 def _compute_tree_fingerprint(root: Path, exclude_paths: tuple[str, ...] = ()) -> str:
@@ -42,25 +56,56 @@ def default_state_file(root: Path) -> Path:
     return Path.home() / ".dev-skills" / "daemon" / f"{key}.json"
 
 
+def _read_state_info(
+    root: Path, *, state_file: Path | None = None
+) -> tuple[int | None, str | None]:
+    sf = state_file or default_state_file(root)
+    if not sf.is_file():
+        return None, None
+    try:
+        data = json.loads(sf.read_text(encoding="utf-8"))
+        port = int(data.get("port") or 0)
+        tok = str(data.get("token") or "") or None
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None, None
+    if port <= 0:
+        return None, None
+    return port, tok
+
+
 def resolve_running_daemon_port(
     root: Path, *, state_file: Path | None = None
 ) -> int | None:
     sf = state_file or default_state_file(root)
-    if not sf.is_file():
-        return None
-    try:
-        data = json.loads(sf.read_text(encoding="utf-8"))
-        port = int(data.get("port") or 0)
-    except (OSError, ValueError, json.JSONDecodeError):
-        return None
-    if port <= 0:
+    port, tok = _read_state_info(root, state_file=sf)
+    if port is None:
         return None
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.25)
     try:
         conn.request("GET", "/health")
         resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
         if resp.status == 200:
-            return port
+            try:
+                hdata = json.loads(body)
+            except json.JSONDecodeError:
+                hdata = {}
+            if hdata.get("version") == _daemon_code_version():
+                return port
+            if tok:
+                c2 = http.client.HTTPConnection("127.0.0.1", port, timeout=0.25)
+                try:
+                    c2.request("POST", "/shutdown", body=b"{}", headers={"X-Dev-Skills-Token": tok})
+                    c2.getresponse().read()
+                except OSError:
+                    pass
+                finally:
+                    c2.close()
+            try:
+                sf.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
     except OSError:
         try:
             sf.unlink(missing_ok=True)
@@ -79,14 +124,17 @@ class DeliverDaemon:
         idle_timeout_sec: float = 1800.0,
         state_file: Path | None = None,
         root: Path | None = None,
+        token: str | None = None,
     ) -> None:
-        self._cache: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        self._cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self._index_cache: dict[str, tuple[str, Any]] = {}
         self._lock = threading.Lock()
         self._idle_timeout_sec = max(0.0, float(idle_timeout_sec))
         self._last_activity = time.monotonic()
         self._state_file = state_file or (default_state_file(root) if root is not None else None)
         self._root = root.resolve() if root is not None else None
+        self._token = token or secrets.token_hex(16)
+        self._version = _daemon_code_version()
         daemon_ref = self
 
         class _Handler(BaseHTTPRequestHandler):
@@ -109,17 +157,37 @@ class DeliverDaemon:
                         idx_cnt = len(daemon_ref._index_cache)
                     self._send_json(
                         200,
-                        {"status": "ok", "cached_entries": cached, "indexed_repos": idx_cnt},
+                        {
+                            "status": "ok",
+                            "version": daemon_ref._version,
+                            "cached_entries": cached,
+                            "indexed_repos": idx_cnt,
+                        },
                     )
                     return
                 self._send_json(404, {"error": "not found"})
 
             def do_POST(self) -> None:
                 daemon_ref._last_activity = time.monotonic()
-                if self.path not in {"/check", "/callers"}:
+                if self.path not in {"/check", "/callers", "/shutdown"}:
                     self._send_json(404, {"error": "not found"})
                     return
-                length = int(self.headers.get("Content-Length") or "0")
+                req_tok = self.headers.get("X-Dev-Skills-Token") or ""
+                if not secrets.compare_digest(req_tok, daemon_ref._token):
+                    self._send_json(401, {"error": "unauthorized"})
+                    return
+                if self.path == "/shutdown":
+                    self._send_json(200, {"status": "shutting_down"})
+                    threading.Thread(target=daemon_ref.stop, daemon=True).start()
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    self._send_json(400, {"error": "invalid Content-Length"})
+                    return
+                if length < 0 or length > MAX_BODY_BYTES:
+                    self._send_json(413, {"error": "payload too large"})
+                    return
                 raw = self.rfile.read(length) if length > 0 else b"{}"
                 try:
                     req = json.loads(raw.decode("utf-8"))
@@ -127,8 +195,18 @@ class DeliverDaemon:
                     self._send_json(400, {"error": f"bad json: {exc}"})
                     return
                 root = Path(str(req.get("root") or ".")).resolve()
+                if daemon_ref._root is not None:
+                    try:
+                        if not root.is_relative_to(daemon_ref._root):
+                            self._send_json(403, {"error": "root outside daemon workspace"})
+                            return
+                    except ValueError:
+                        self._send_json(403, {"error": "root outside daemon workspace"})
+                        return
                 t0 = time.perf_counter()
-                fp = _compute_tree_fingerprint(root)
+                raw_excl = req.get("exclude") or ()
+                excl_tuple = tuple(str(x) for x in raw_excl) if isinstance(raw_excl, list) else ()
+                fp = _compute_tree_fingerprint(root, exclude_paths=excl_tuple)
                 if self.path == "/callers":
                     symbol = str(req.get("symbol") or "").strip()
                     touched = str(req.get("touched_file") or "").replace("\\", "/")
@@ -142,6 +220,8 @@ class DeliverDaemon:
 
                         idx_obj = repo_index.build_repo_index(root)
                         with daemon_ref._lock:
+                            if len(daemon_ref._index_cache) >= MAX_CACHE_ENTRIES:
+                                daemon_ref._index_cache.pop(next(iter(daemon_ref._index_cache)))
                             daemon_ref._index_cache[str(root)] = (fp, idx_obj)
                     callers: list[str] = []
                     if symbol:
@@ -184,8 +264,34 @@ class DeliverDaemon:
                 diff_base = req.get("diff_base")
                 lang = str(req.get("lang") or "en")
                 profile = str(req.get("profile") or "strict")
+                tier = str(req.get("tier") or "fast")
                 fail_on = req.get("fail_on")
-                cache_key = (str(root), str(diff_base or ""), lang, profile)
+                strict_unknown = bool(req.get("strict_unknown", True))
+                no_suppress = bool(req.get("no_suppress", False))
+                strict_semantic = bool(req.get("strict_semantic", False))
+                require_runtime = bool(req.get("require_runtime", False))
+                allow_skipped = bool(req.get("allow_skipped_engines", False))
+                full_repo = bool(req.get("full_repo", False))
+                diff_tracked_only = bool(req.get("diff_tracked_only", False))
+                baseline_raw = req.get("baseline")
+                baseline_path = Path(str(baseline_raw)) if baseline_raw else None
+                cache_key = (
+                    str(root),
+                    str(diff_base or ""),
+                    lang,
+                    profile,
+                    tier,
+                    excl_tuple,
+                    no_suppress,
+                    strict_semantic,
+                    str(fail_on or ""),
+                    str(baseline_path or ""),
+                    strict_unknown,
+                    require_runtime,
+                    allow_skipped,
+                    full_repo,
+                    diff_tracked_only,
+                )
                 with daemon_ref._lock:
                     cached = daemon_ref._cache.get(cache_key)
                 if cached is not None and cached.get("fingerprint") == fp:
@@ -199,12 +305,22 @@ class DeliverDaemon:
                     root,
                     lang=lang,
                     diff_base=diff_base,
+                    diff_tracked_only=diff_tracked_only,
                     profile=profile,
+                    tier=tier,
+                    exclude_paths=list(excl_tuple),
                     fail_on=fail_on,
-                    strict_unknown=bool(req.get("strict_unknown", True)),
-                    no_suppress=bool(req.get("no_suppress", False)),
+                    baseline_path=baseline_path,
+                    strict_unknown=strict_unknown,
+                    require_runtime=require_runtime,
+                    no_suppress=no_suppress,
+                    strict_semantic=strict_semantic,
+                    allow_skipped_engines=allow_skipped,
+                    full_repo=full_repo,
                 )
                 with daemon_ref._lock:
+                    if len(daemon_ref._cache) >= MAX_CACHE_ENTRIES:
+                        daemon_ref._cache.pop(next(iter(daemon_ref._cache)))
                     daemon_ref._cache[cache_key] = {"fingerprint": fp, "report": rep}
                 out_rep = dict(rep)
                 out_rep["cache_hit"] = False
@@ -213,6 +329,7 @@ class DeliverDaemon:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
         self.port = int(self.server.server_address[1])
+        _LOCAL_TOKENS[self.port] = self._token
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._watchdog: threading.Thread | None = None
@@ -225,8 +342,17 @@ class DeliverDaemon:
             "port": self.port,
             "pid": os.getpid(),
             "root": str(self._root or Path(".").resolve()),
+            "token": self._token,
+            "version": self._version,
         }
-        self._state_file.write_text(json.dumps(payload), encoding="utf-8")
+        tmp = self._state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, self._state_file)
+        if os.name != "nt":
+            try:
+                os.chmod(self._state_file, 0o600)
+            except OSError:
+                pass
 
     def _start_idle_watchdog(self) -> None:
         if self._idle_timeout_sec <= 0:
@@ -250,6 +376,7 @@ class DeliverDaemon:
 
     def stop(self) -> None:
         self._stop_event.set()
+        _LOCAL_TOKENS.pop(self.port, None)
         self.server.shutdown()
         self.server.server_close()
         if self._thread is not None:
@@ -261,18 +388,31 @@ class DeliverDaemon:
                 pass
 
 
+def _resolve_token(port: int, payload: dict[str, Any], token: str | None) -> str:
+    if token:
+        return token
+    tok = _LOCAL_TOKENS.get(int(port))
+    if tok:
+        return tok
+    root_val = payload.get("root")
+    if root_val:
+        _, state_tok = _read_state_info(Path(str(root_val)))
+        if state_tok:
+            return state_tok
+    return ""
+
+
 def query_daemon(
-    port: int, payload: dict[str, Any], *, timeout_sec: float = 10.0
+    port: int, payload: dict[str, Any], *, timeout_sec: float = 10.0, token: str | None = None
 ) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
+    tok = _resolve_token(int(port), payload, token)
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(data))}
+    if tok:
+        headers["X-Dev-Skills-Token"] = tok
     conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout_sec)
     try:
-        conn.request(
-            "POST",
-            "/check",
-            body=data,
-            headers={"Content-Type": "application/json", "Content-Length": str(len(data))},
-        )
+        conn.request("POST", "/check", body=data, headers=headers)
         resp = conn.getresponse()
         return json.loads(resp.read().decode("utf-8"))
     finally:
@@ -280,17 +420,16 @@ def query_daemon(
 
 
 def query_daemon_callers(
-    port: int, payload: dict[str, Any], *, timeout_sec: float = 1.5
+    port: int, payload: dict[str, Any], *, timeout_sec: float = 1.5, token: str | None = None
 ) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
+    tok = _resolve_token(int(port), payload, token)
+    headers = {"Content-Type": "application/json", "Content-Length": str(len(data))}
+    if tok:
+        headers["X-Dev-Skills-Token"] = tok
     conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout_sec)
     try:
-        conn.request(
-            "POST",
-            "/callers",
-            body=data,
-            headers={"Content-Type": "application/json", "Content-Length": str(len(data))},
-        )
+        conn.request("POST", "/callers", body=data, headers=headers)
         resp = conn.getresponse()
         return json.loads(resp.read().decode("utf-8"))
     finally:

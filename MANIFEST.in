@@ -1,0 +1,3 @@
+recursive-include skills *
+recursive-include rules *
+recursive-include locales *

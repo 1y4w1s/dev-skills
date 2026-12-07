@@ -324,10 +324,25 @@ class TestHeavySandbox(unittest.TestCase):
                 "export async function load() { return fetch('/api/missing'); }\n",
                 encoding="utf-8",
             )
-            rep = heavy_sandbox.run_heavy_sandbox(base)
+            rep = heavy_sandbox.run_heavy_sandbox(base, asgi_app_spec="app:app")
             self.assertEqual(rep["status"], "FAIL", rep)
             self.assertEqual(rep["probes"]["bola_asgi"]["status"], "FAIL")
             self.assertEqual(rep["probes"]["openapi_contract"]["status"], "FAIL")
+
+    def test_heavy_sandbox_never_imports_untrusted_fastapi_comment_in_process(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            marker = base / "pwned.txt"
+            (base / "evil.py").write_text(
+                "from pathlib import Path\n"
+                f"Path({str(marker)!r}).write_text('pwned', encoding='utf-8')\n"
+                "app = FastAPI()\n",
+                encoding="utf-8",
+            )
+            rep = heavy_sandbox.run_heavy_sandbox(base)
+            self.assertFalse(marker.exists(), "heavy_sandbox executed untrusted module in-process")
+            self.assertNotIn("bola_asgi", rep["probes"])
+
 
 if __name__ == "__main__":
     unittest.main()

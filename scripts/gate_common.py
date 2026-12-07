@@ -119,7 +119,9 @@ def write_baseline(path: Path, findings: Sequence[Any], root_id: str = "") -> in
         "items": [items[k] for k in sorted(items.keys())],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
     return len(findings)
 
 

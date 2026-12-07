@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-07
+
+### Added
+- **Schema-level contract drift (CONTRACT_SCHEMA_FIELD_DRIFT)**: Added OpenAPI component schema vs. TypeScript interface/type field-level drift detection in scripts/contract_gate.py with locale entries in locales/en.json and locales/zh-CN.json.
+- **Hardened CLI & Action controls**: Added --no-baseline and --asgi-app flags to scripts/deliver_gate.py, heavy/strict-semantic/no-suppress/no-baseline inputs to action.yml, and SECURITY.md disclosure policy.
+- **Post-fix test verification & rollback**: Added verify_tests / test_cmd rollback support in scripts/verified_autofix.py.
+- **CI truthfulness & packaging**: Added MANIFEST.in + skills/__init__.py so skills/ ships in wheels, and added macos-latest, actionlint + zero-skip l3b_runner, blocking eval_corpus, and package-and-action (pip wheel + uses: ./) to .github/workflows/ci.yml.
+
+### Changed
+- **Semantic provider wiring & evaluation rigor**: Switched scripts/deliver_gate.py and run_semantic_providers to run_all_semantic_providers, updated run_ts_semantic_provider engine metadata to ts_heuristic_4hop, upgraded scripts/eval_corpus.py to strict issubset matching with extra-FP counting, 95% Clopper-Pearson intervals, and PIN_ERROR on unpinned external commits, and pinned all 13 external_repos in evals/corpus_manifest.json to real 40-char GitHub commit SHAs.
+- **SARIF 2.1.0 & atomic persistence**: Added helpUri, properties.security-severity, and partialFingerprints to SARIF output in scripts/deliver_gate.py, and atomic .tmp + os.replace writes in scripts/gate_common.py and scripts/deliver_daemon.py.
+
+### Fixed
+- **Trust boundaries & anti-tamper**: Replaced in-process exec_module ASGI auto-discovery in scripts/heavy_sandbox.py with explicit --asgi-app isolated subprocess execution; added public_paths and 404 handling to run_bola_asgi_probe; added gate-ignore to diff anti-cheat, --no-suppress enforcement on ignore_rules, and expanded hook tamper protection in scripts/deliver_gate.py; quoted sys.executable and script paths in scripts/install_skills.py.
+- **Daemon security & semantic precision**: Added X-Dev-Skills-Token auth, 1 MiB body limit, workspace root boundary check, /health version restart, bounded cache, and full CLI/cache-key parity in scripts/deliver_daemon.py; eliminated Go constant SQL variable false positives (collectGoConstVars) and added Python Depends/with/async with/self.* taint tracking in scripts/semantic_providers.py.
+
 ## [0.6.1] - 2026-12-07
 
 ### Added

@@ -62,6 +62,24 @@ class TestVerifiedAutofix(unittest.TestCase):
             self.assertEqual(py_f.read_text(encoding="utf-8"), orig_py)
             self.assertEqual(sql_tx.read_text(encoding="utf-8"), orig_tx)
 
+    def test_rolls_back_when_post_fix_test_cmd_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            py_f = root / "client.py"
+            orig_py = (
+                "import requests\n"
+                "def fetch_ok(url: str) -> int:\n"
+                "    return requests.get(url).status_code\n"
+            )
+            py_f.write_text(orig_py, encoding="utf-8")
+            res = verified_autofix.apply_verified_fixes(
+                root, test_cmd=[sys.executable, "-c", "raise SystemExit(1)"]
+            )
+            self.assertFalse(res["test_verified"])
+            self.assertEqual(res["fixed_count"], 0)
+            self.assertEqual(py_f.read_text(encoding="utf-8"), orig_py)
+            self.assertTrue(res["rolled_back"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -51,6 +52,65 @@ type finding struct {
 	Detail   string      `json:"detail"`
 	TypeInfo string      `json:"type_info"`
 	Trace    []traceStep `json:"trace,omitempty"`
+}
+
+func collectGoConstVars(f *ast.File) map[string]bool {
+	consts := make(map[string]bool)
+	tainted := make(map[string]bool)
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			if vs, ok2 := spec.(*ast.ValueSpec); ok2 {
+				for _, nm := range vs.Names {
+					consts[nm.Name] = true
+				}
+			}
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		asg, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, rhs := range asg.Rhs {
+			if i >= len(asg.Lhs) {
+				continue
+			}
+			id, ok2 := asg.Lhs[i].(*ast.Ident)
+			if !ok2 {
+				continue
+			}
+			if isConstOrLitGoExpr(rhs, consts) && !tainted[id.Name] && asg.Tok == token.DEFINE {
+				consts[id.Name] = true
+			} else {
+				delete(consts, id.Name)
+				tainted[id.Name] = true
+			}
+		}
+		return true
+	})
+	return consts
+}
+
+func isConstOrLitGoExpr(expr ast.Expr, constVars map[string]bool) bool {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		return true
+	case *ast.Ident:
+		return constVars[e.Name]
+	case *ast.ParenExpr:
+		return isConstOrLitGoExpr(e.X, constVars)
+	case *ast.BinaryExpr:
+		if e.Op == token.ADD {
+			return isConstOrLitGoExpr(e.X, constVars) && isConstOrLitGoExpr(e.Y, constVars)
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func exprUsesTainted(expr ast.Expr, tainted map[string][]traceStep) (string, bool) {
@@ -171,6 +231,7 @@ func main() {
 	_, _ = cfg.Check("target", fset, files, info)
 	var out []finding
 	for _, f := range files {
+		constVars := collectGoConstVars(f)
 		ast.Inspect(f, func(n ast.Node) bool {
 			if cl, ok := n.(*ast.CompositeLit); ok {
 				if tv, exists := info.Types[cl]; exists && tv.Type != nil {
@@ -216,7 +277,7 @@ func main() {
 									qIdx = 1
 								}
 								if len(call.Args) > qIdx {
-									if _, isLit := call.Args[qIdx].(*ast.BasicLit); !isLit {
+									if !isConstOrLitGoExpr(call.Args[qIdx], constVars) {
 										pos := fset.Position(call.Pos())
 										rel, rerr := filepath.Rel(root, pos.Filename)
 										if rerr != nil {
@@ -449,7 +510,7 @@ func main() {
 	}
 	idxByLoc := make(map[string]int)
 	for i, f := range out {
-		idxByLoc[f.File+":"+string(rune(f.Line))] = i
+		idxByLoc[f.File+":"+strconv.Itoa(f.Line)] = i
 	}
 	for _, entries := range fnMap {
 		for _, ent := range entries {
@@ -691,44 +752,7 @@ def run_semantic_providers(
     *,
     strict_semantic: bool = False,
 ) -> dict[str, Any]:
-    if os.environ.get("DEV_SKILLS_NO_SEMANTIC") == "1":
-        return {
-            "status": "SKIPPED_DISABLED",
-            "providers": {},
-            "findings": [],
-            "failures": [],
-            "partial_engines": [],
-        }
-    policy = resolve_provider_policy("go_types", repo_cfg, strict_semantic=strict_semantic)
-    if policy == "skip":
-        return {
-            "status": "SKIPPED",
-            "providers": {},
-            "findings": [],
-            "failures": [],
-            "partial_engines": [],
-        }
-    res = run_go_types_provider(root)
-    st = str(res.get("status") or "ERROR")
-    failures: list[str] = []
-    partial_engines: list[str] = []
-    findings: list[dict[str, Any]] = list(res.get("findings") or [])
-    if st in {"MISSING_RUNTIME", "ERROR"}:
-        if policy == "block":
-            failures.append(f"semantic:go_types: {st} ({res.get('detail', '')})")
-        elif policy == "partial":
-            partial_engines.append(f"semantic:go_types:{st}")
-    elif findings:
-        failures.append(f"semantic:go_types: {len(findings)} finding(s)")
-    return {
-        "status": "FAIL" if failures else ("PARTIAL_PASS" if partial_engines else "PASS"),
-        "providers": {
-            "go_types": {"status": st, "policy": policy, "detail": res.get("detail", "")}
-        },
-        "findings": findings,
-        "failures": failures,
-        "partial_engines": partial_engines,
-    }
+    return run_all_semantic_providers(root, repo_cfg, strict_semantic=strict_semantic)
 
 
 _TSC_LINE_RE = re.compile(r"^(.+?)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.+)$")
@@ -1080,7 +1104,7 @@ def run_ts_semantic_provider(
         findings = list(tsc_rep.get("findings") or []) + findings
     return {
         "provider": "ts_semantic",
-        "engine": "ts_interproc",
+        "engine": "ts_heuristic_4hop",
         "status": "FAIL" if findings else "PASS",
         "findings": findings,
         "scanned_files": len(js_ts_files),
@@ -1174,6 +1198,12 @@ def _node_is_tainted(node: ast.AST, tainted_vars: set[str], src_text: str) -> bo
     for sub in ast.walk(node):
         if isinstance(sub, ast.Name) and sub.id in tainted_vars:
             return True
+        if (
+            isinstance(sub, ast.Attribute)
+            and isinstance(sub.value, ast.Name)
+            and f"{sub.value.id}.{sub.attr}" in tainted_vars
+        ):
+            return True
     seg = ast.get_source_segment(src_text, node) or ""
     return bool(_TAINT_SOURCE_RE.search(seg))
 
@@ -1200,7 +1230,7 @@ def _scan_py_interprocedural_taint(
             for dec in fn.decorator_list:
                 d_txt = ast.get_source_segment(text, dec) or ""
                 if re.search(r"\b(?:app|router)\.(?:get|post|put|patch|delete)\b", d_txt):
-                    for arg in fn.args.args:
+                    for arg in list(fn.args.args) + list(fn.args.kwonlyargs):
                         if arg.arg not in {"self", "cls", "db", "cur", "conn", "session"}:
                             local_taint[arg.arg] = [
                                 {
@@ -1211,20 +1241,87 @@ def _scan_py_interprocedural_taint(
                                     "detail": f"route handler parameter '{arg.arg}'",
                                 }
                             ]
+                    for default in list(fn.args.defaults) + list(fn.args.kw_defaults):
+                        if isinstance(default, ast.Call):
+                            dep_nm = (
+                                default.func.id
+                                if isinstance(default.func, ast.Name)
+                                else (
+                                    default.func.attr
+                                    if isinstance(default.func, ast.Attribute)
+                                    else ""
+                                )
+                            )
+                            if dep_nm == "Depends" and default.args:
+                                fn_arg = default.args[0]
+                                dep_target = (
+                                    fn_arg.id
+                                    if isinstance(fn_arg, ast.Name)
+                                    else (
+                                        fn_arg.attr
+                                        if isinstance(fn_arg, ast.Attribute)
+                                        else ""
+                                    )
+                                )
+                                for d_rel, d_fn, _d_txt in fn_defs.get(dep_target, []):
+                                    d_key = (d_rel, d_fn.name, d_fn.lineno)
+                                    bucket = tainted_params.setdefault(d_key, {})
+                                    skip_args = {"self", "cls", "db", "cur", "conn", "session"}
+                                    for d_arg in d_fn.args.args:
+                                        if d_arg.arg not in skip_args:
+                                            dep_msg = f"FastAPI Depends({dep_target}) param"
+                                            bucket.setdefault(
+                                                d_arg.arg,
+                                                [
+                                                    {
+                                                        "role": "source",
+                                                        "file": rel,
+                                                        "line": fn.lineno,
+                                                        "symbol": d_arg.arg,
+                                                        "detail": dep_msg,
+                                                    }
+                                                ],
+                                            )
             for stmt in ast.walk(fn):
                 if isinstance(stmt, ast.Assign):
                     if _node_is_tainted(stmt.value, set(local_taint), text):
                         for tgt in stmt.targets:
-                            if isinstance(tgt, ast.Name):
+                            t_sym = (
+                                tgt.id
+                                if isinstance(tgt, ast.Name)
+                                else (
+                                    f"{tgt.value.id}.{tgt.attr}"
+                                    if isinstance(tgt, ast.Attribute)
+                                    and isinstance(tgt.value, ast.Name)
+                                    else ""
+                                )
+                            )
+                            if t_sym:
                                 local_taint.setdefault(
-                                    tgt.id,
+                                    t_sym,
                                     [
                                         {
                                             "role": "source",
                                             "file": rel,
                                             "line": stmt.lineno,
-                                            "symbol": tgt.id,
+                                            "symbol": t_sym,
                                             "detail": "tainted assignment",
+                                        }
+                                    ],
+                                )
+                elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                    for item in stmt.items:
+                        if _node_is_tainted(item.context_expr, set(local_taint), text):
+                            if isinstance(item.optional_vars, ast.Name):
+                                local_taint.setdefault(
+                                    item.optional_vars.id,
+                                    [
+                                        {
+                                            "role": "source",
+                                            "file": rel,
+                                            "line": stmt.lineno,
+                                            "symbol": item.optional_vars.id,
+                                            "detail": "tainted with-as binding",
                                         }
                                     ],
                                 )

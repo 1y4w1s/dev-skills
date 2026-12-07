@@ -76,6 +76,15 @@ class TestEvalCorpus(unittest.TestCase):
         self.assertGreaterEqual(rep["precision"], 0.90)
         self.assertEqual(rep["fn"], 0)
 
+    def test_external_corpus_rejects_unpinned_commit(self) -> None:
+        res = eval_corpus._evaluate_single_external_repo(
+            {"repo": "pallets/click", "commit": "pinned-v05"},
+            git_bin="git",
+            timed_runs=1,
+            clone_timeout_sec=5,
+        )
+        self.assertEqual(res["status"], "PIN_ERROR", res)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -98,5 +98,39 @@ class TestContractGate(unittest.TestCase):
                 ["CONTRACT_ARCH_BOUNDARY_VIOLATION"] * 2,
             )
 
+    def test_openapi_ts_schema_field_drift_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "openapi.json").write_text(
+                json.dumps(
+                    {
+                        "components": {
+                            "schemas": {
+                                "Order": {
+                                    "required": ["id", "total"],
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "total": {"type": "number"},
+                                    },
+                                }
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (base / "types.ts").write_text(
+                "export interface Order {\n  id: number;\n}\n",
+                encoding="utf-8",
+            )
+            rep = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "FAIL")
+            self.assertTrue(
+                all(f.rule_id == "CONTRACT_SCHEMA_FIELD_DRIFT" for f in rep.findings),
+                rep.findings,
+            )
+            self.assertEqual(len(rep.findings), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -134,6 +135,8 @@ def apply_verified_fixes(
     *,
     exclude_paths: list[str] | tuple[str, ...] = (),
     dry_run: bool = False,
+    verify_tests: bool = False,
+    test_cmd: list[str] | tuple[str, ...] = (),
 ) -> dict[str, Any]:
     target = target.resolve()
     files = [target] if target.is_file() else gate_common.walk_files_pruned(
@@ -144,6 +147,7 @@ def apply_verified_fixes(
     )
     fixed: list[str] = []
     rolled_back: list[dict[str, str]] = []
+    backups: dict[Path, tuple[str, str]] = {}
 
     for fp in files:
         if target.is_dir():
@@ -173,12 +177,30 @@ def apply_verified_fixes(
                 fp.write_text(old_text, encoding="utf-8")
             if ok:
                 fixed.append(rel)
+                if not dry_run:
+                    backups[fp] = (rel, old_text)
             else:
                 rolled_back.append({"file": rel, "reason": reason})
+
+    test_verified: bool | None = None
+    if (verify_tests or test_cmd) and not dry_run and fixed:
+        cmd = list(test_cmd) if test_cmd else [sys.executable, "-m", "pytest", "-q"]
+        cwd = str(target if target.is_dir() else target.parent)
+        try:
+            proc = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=120, check=False)
+            test_verified = proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            test_verified = False
+        if not test_verified:
+            for bfp, (brel, btext) in backups.items():
+                bfp.write_text(btext, encoding="utf-8")
+                rolled_back.append({"file": brel, "reason": "post-fix test check failed"})
+            fixed = []
 
     return {
         "fixed_files": fixed,
         "fixed_count": len(fixed),
         "rolled_back": rolled_back,
         "dry_run": dry_run,
+        "test_verified": test_verified,
     }

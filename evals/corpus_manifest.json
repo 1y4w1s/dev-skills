@@ -1,6 +1,7 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "rule_freeze_date": "2026-12-01",
+  "manifest_note": "ground_truth_cases and cve_cases are curated/synthetic regression fixtures until human-labeled wild OSS provenance is attached; external_repos without a 7-40 hex SHA fail strict pin checks.",
   "measurement_protocol": {
     "scope": "full",
     "no_ctx": false,
@@ -35,70 +36,70 @@
     },
     {
       "repo": "pallets/click",
-      "commit": "pinned-v05",
+      "commit": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
       "languages": ["python"],
       "primary_gates": ["be", "sec", "deliver"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "shadcn-ui/taxonomy",
-      "commit": "pinned-v05",
+      "commit": "298a8857c7128a0d121e7f699dfd729f23b3966d",
       "languages": ["typescript", "css"],
       "primary_gates": ["ui", "be", "db"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "openai/swarm",
-      "commit": "pinned-v05",
+      "commit": "6af0b4caf37dca4526dfd98e9fbd8ce36e7eeb22",
       "languages": ["python"],
       "primary_gates": ["ai", "be", "sec"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "encode/httpx",
-      "commit": "pinned-v05",
+      "commit": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
       "languages": ["python"],
       "primary_gates": ["be", "test", "sec"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "cli/cli",
-      "commit": "pinned-v05",
+      "commit": "a2e5290fb623f189fd78b631d755e295a454ee42",
       "languages": ["go", "yaml"],
       "primary_gates": ["sec", "be", "rel"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "elk-zone/elk",
-      "commit": "pinned-v05",
+      "commit": "8b6ffc779891afa4282fd50545e90719a5e575b7",
       "languages": ["typescript", "vue"],
       "primary_gates": ["ui", "be"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "tokio-rs/axum",
-      "commit": "pinned-v05",
+      "commit": "42236ec2c233195154e22a454ba76af4cf7e35ac",
       "languages": ["rust", "yaml"],
       "primary_gates": ["be", "rel"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "vitejs/vite",
-      "commit": "pinned-v05",
+      "commit": "c126c33a8bf9d7b7ad0adce2a37d8b434c6a76c3",
       "languages": ["typescript", "javascript"],
       "primary_gates": ["rel", "be", "ui"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "celery/celery",
-      "commit": "pinned-v05",
+      "commit": "e9239d3de3e5523d1e75e93cf2fab9b2e5b65e32",
       "languages": ["python"],
       "primary_gates": ["be", "test", "sec"],
       "source_doc": "docs/research/external-benchmark-v05.md"
     },
     {
       "repo": "caddyserver/caddy",
-      "commit": "pinned-v05",
+      "commit": "23ef0d17ecbf79da414e48e2918886d4d1356d34",
       "languages": ["go"],
       "primary_gates": ["be", "sec"],
       "source_doc": "docs/research/external-benchmark-v05.md"
@@ -107,6 +108,8 @@
   "cve_cases": [
     {
       "cve_id": "CVE-SAMPLE-PY-SQLI-2025",
+      "provenance": "synthetic_cve_regression",
+      "cwe": "CWE-89",
       "published_date": "2025-06-15",
       "split": "eval",
       "lang": "python",

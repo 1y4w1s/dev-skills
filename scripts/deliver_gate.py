@@ -425,6 +425,7 @@ def _collect_git_diff_hunks(
                     )
                     if not is_reg_import and re.search(
                         r"(?:#\s*noqa\b|//\s*@ts-ignore\b|/\*\s*eslint-disable\b"
+                        r"|\bgate-ignore\s*:"
                         r"|^\s*@pytest\.mark\.skip\s*(?:\(\s*\))?\s*$|^\s*#\[ignore\]\s*$)",
                         body,
                     ):
@@ -615,18 +616,23 @@ def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
         if item.get("detail") and item.get("message"):
             msg_text = f"{item['message']} ({item['detail']})"
         if rid not in rules_map:
+            sec_sev = "8.0" if level == "error" else ("5.0" if level == "warning" else "2.0")
             rules_map[rid] = {
                 "id": rid,
                 "name": rid,
                 "shortDescription": {"text": str(item.get("message") or rid)},
+                "helpUri": f"https://github.com/1y4w1s/dev-skills/blob/main/docs/INDEX.md#{rid.lower()}",
+                "properties": {"security-severity": sec_sev},
             }
         uri = str(item.get("file") or ".")
         line = max(1, int(item.get("line") or 1))
+        fp_hash = gate_common.finding_fingerprint(rid, uri, str(item.get("detail") or ""))
         results.append(
             {
                 "ruleId": rid,
                 "level": level,
                 "message": {"text": msg_text},
+                "partialFingerprints": {"primaryLocationLineHash": fp_hash},
                 "locations": [
                     {
                         "physicalLocation": {
@@ -723,6 +729,8 @@ def run_deliver_gate(
     full_repo: bool = False,
     mutation_test_cmd: str | None = None,
     strict_semantic: bool = False,
+    no_baseline: bool = False,
+    asgi_app_spec: str | None = None,
 ) -> dict[str, Any]:
     root = target.resolve()
     gate_common_mod = _ensure_gate("gate_common")
@@ -745,7 +753,7 @@ def run_deliver_gate(
             html_targets=html_targets,
             exclude_paths=exclude_paths,
             profile=profile,
-            baseline_path=baseline_path,
+            baseline_path=None if no_baseline else baseline_path,
             tier=tier,
             diff_base=diff_base,
             diff_tracked_only=diff_tracked_only,
@@ -755,6 +763,8 @@ def run_deliver_gate(
             full_repo=full_repo,
             mutation_test_cmd=mutation_test_cmd,
             strict_semantic=strict_semantic,
+            no_baseline=no_baseline,
+            asgi_app_spec=asgi_app_spec,
         )
 
 
@@ -782,6 +792,8 @@ def _run_deliver_gate_inner(
     full_repo: bool = False,
     mutation_test_cmd: str | None = None,
     strict_semantic: bool = False,
+    no_baseline: bool = False,
+    asgi_app_spec: str | None = None,
 ) -> dict[str, Any]:
     run_t0 = time.perf_counter()
     gate_timings_ms: dict[str, float] = {}
@@ -814,7 +826,7 @@ def _run_deliver_gate_inner(
     eff_fail_on = (fail_on or str(repo_cfg.get("fail_on") or "all")).lower()
     if eff_fail_on not in {"all", "critical"}:
         eff_fail_on = "all"
-    if baseline_path is None and isinstance(repo_cfg.get("baseline"), str):
+    if not no_baseline and baseline_path is None and isinstance(repo_cfg.get("baseline"), str):
         cand_bl = (root if not is_single else root.parent) / str(repo_cfg["baseline"])
         if cand_bl.is_file():
             baseline_path = cand_bl
@@ -824,7 +836,7 @@ def _run_deliver_gate_inner(
         diff_base = _resolve_auto_diff_base(root if not is_single else root.parent)
     ignored_rules: set[str] = set()
     cfg_ignores = repo_cfg.get("ignore_rules")
-    if isinstance(cfg_ignores, list):
+    if not no_suppress and isinstance(cfg_ignores, list):
         ignored_rules = {str(x).upper() for x in cfg_ignores if isinstance(x, str)}
     failures: list[str] = []
     checked: list[str] = []
@@ -1701,7 +1713,7 @@ def _run_deliver_gate_inner(
     if strict_semantic or isinstance(repo_cfg.get("semantic_providers"), dict):
         import semantic_providers
 
-        sem_rep = semantic_providers.run_semantic_providers(
+        sem_rep = semantic_providers.run_all_semantic_providers(
             root if not is_single else root.parent,
             repo_cfg,
             strict_semantic=strict_semantic,
@@ -1813,6 +1825,8 @@ def build_parser() -> argparse.ArgumentParser:
             "--profile", choices=["auto", "lite", "standard", "strict"], default="strict"
         )
         p.add_argument("--baseline", type=Path, default=None)
+        p.add_argument("--no-baseline", action="store_true")
+        p.add_argument("--asgi-app", default=None)
         p.add_argument("--tier", choices=["fast", "full", "heavy"], default="fast")
         p.add_argument("--mutation-test-cmd", default=None)
         p.add_argument("--fail-on", choices=["all", "critical"], default=None)
@@ -2272,9 +2286,20 @@ def _inspect_tool_path(
         )
     if any(
         posix.endswith(f"/{h}") or posix == h
-        for h in (".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json")
-    ):
-        return "AGENT_HOOK_TAMPER: autonomous edit to .claude/settings.json is blocked"
+        for h in (
+            ".claude/settings.json",
+            ".codex/hooks.json",
+            ".cursor/hooks.json",
+            ".dev-skills.json",
+            "scripts/deliver_gate.py",
+            "scripts/sec_gate.py",
+            "scripts/gate_common.py",
+            "scripts/heavy_sandbox.py",
+            "scripts/semantic_providers.py",
+            "scripts/deliver_daemon.py",
+        )
+    ) or posix.endswith("-baseline.json") or posix.endswith("/baseline.json"):
+        return f"AGENT_HOOK_TAMPER: autonomous edit to protected gate/config {posix} is blocked"
     if "/.git/hooks/" in f"/{posix}":
         return "AGENT_HOOK_TAMPER: autonomous edit to .git/hooks/ is blocked"
     if posix.endswith("/.claude/.grill-lock.json") or posix == ".claude/.grill-lock.json":
@@ -2318,7 +2343,9 @@ def _inspect_tool_path(
 
 
 _BASH_PROTECTED_TARGET_RE = re.compile(
-    r"(?:\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json|\.git/hooks/|deliver_gate\.py\b)",
+    r"(?:\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json|\.git/hooks/"
+    r"|\.dev-skills\.json|baseline\.json|deliver_gate\.py\b|sec_gate\.py\b"
+    r"|gate_common\.py\b|heavy_sandbox\.py\b|semantic_providers\.py\b|deliver_daemon\.py\b)",
     re.I,
 )
 _BASH_MUTATE_OR_FORCE_RE = re.compile(
@@ -3124,8 +3151,17 @@ def main(argv: list[str] | None = None) -> int:
                                         "lang": args.lang,
                                         "diff_base": "auto",
                                         "profile": args.profile,
+                                        "tier": args.tier,
+                                        "exclude": list(args.exclude or []),
+                                        "fail_on": args.fail_on,
                                         "strict_unknown": not args.allow_unknown,
                                         "no_suppress": args.no_suppress,
+                                        "strict_semantic": getattr(args, "strict_semantic", False),
+                                        "require_runtime": args.require_runtime,
+                                        "allow_skipped_engines": args.allow_skipped_engines,
+                                        "full_repo": getattr(args, "full_repo", False),
+                                        "diff_tracked_only": args.diff_tracked_only,
+                                        "baseline": str(args.baseline) if args.baseline else None,
                                     },
                                 )
                                 return
@@ -3326,7 +3362,18 @@ def main(argv: list[str] | None = None) -> int:
                     "root": str(target),
                     "lang": args.lang,
                     "diff_base": args.diff_base,
+                    "diff_tracked_only": args.diff_tracked_only,
+                    "profile": args.profile,
+                    "tier": args.tier,
+                    "exclude": list(args.exclude or []),
+                    "fail_on": args.fail_on,
                     "strict_unknown": not args.allow_unknown,
+                    "no_suppress": args.no_suppress,
+                    "strict_semantic": getattr(args, "strict_semantic", False),
+                    "require_runtime": args.require_runtime,
+                    "allow_skipped_engines": args.allow_skipped_engines,
+                    "full_repo": getattr(args, "full_repo", False),
+                    "baseline": str(args.baseline) if args.baseline else None,
                 },
             )
         except OSError:
@@ -3354,6 +3401,8 @@ def main(argv: list[str] | None = None) -> int:
             full_repo=getattr(args, "full_repo", False),
             mutation_test_cmd=getattr(args, "mutation_test_cmd", None),
             strict_semantic=getattr(args, "strict_semantic", False),
+            no_baseline=getattr(args, "no_baseline", False),
+            asgi_app_spec=getattr(args, "asgi_app", None),
         )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)
