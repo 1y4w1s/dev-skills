@@ -18,3 +18,4 @@
 - **Tactile press & hover gating**: button `:active` subtle `transform: scale(0.97)` (`100–160ms`); wrap hover-only states in `@media (hover: hover) and (pointer: fine)` to prevent sticky hover on touch devices.
 - **Tooltips & drag gestures**: after the first tooltip opens, adjacent tooltips open at `0ms` instant; during drag, mutate `element.style.transform` directly (never parent CSS variables), use pointer capture, boundary damping, and velocity dismissal (`|distance| / elapsedTime > 0.11`).
 - **Reduced motion**: under `@media (prefers-reduced-motion: reduce)`, disable spatial translation/scale and fall back to instant or short (`<= 200ms`) color/opacity crossfades.
+- **Tap highlight**: set `-webkit-tap-highlight-color: transparent` on touch controls only when a clear `:focus-visible` ring and `:active` scale feedback are present.

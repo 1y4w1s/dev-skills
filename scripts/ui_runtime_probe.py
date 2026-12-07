@@ -472,6 +472,58 @@ def _attach_error_listeners(
     page.on("pageerror", _on_pageerror)
 
 
+_CLS_OBSERVER_INIT_JS = """() => {
+  try {
+    window.__devSkillsCls = 0;
+    if (typeof PerformanceObserver === 'undefined') return;
+    const obs = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!entry.hadRecentInput && typeof entry.value === 'number') {
+          window.__devSkillsCls += entry.value;
+        }
+      }
+    });
+    obs.observe({ type: 'layout-shift', buffered: true });
+    window.__devSkillsClsObs = obs;
+  } catch (e) {}
+}"""
+
+_CLS_READ_JS = """() => {
+  try {
+    if (window.__devSkillsClsObs && typeof window.__devSkillsClsObs.takeRecords === 'function') {
+      for (const entry of window.__devSkillsClsObs.takeRecords()) {
+        if (!entry.hadRecentInput && typeof entry.value === 'number') {
+          window.__devSkillsCls += entry.value;
+        }
+      }
+      window.__devSkillsClsObs.disconnect();
+    }
+    return Number((window.__devSkillsCls || 0).toFixed(4));
+  } catch (e) {
+    return 0;
+  }
+}"""
+
+_DIRTY_STRESS_JS = """() => {
+  const dirtyText = '超长中文标题边界压测_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_https://example.test/unbroken/segment/overflow';
+  const targets = Array.from(
+    document.querySelectorAll('h1, h2, h3, td, th, button, a, p')
+  ).slice(0, 12);
+  const backups = [];
+  for (const el of targets) {
+    if (!el || el.closest('svg, script, style')) continue;
+    if (el.children.length > 0) continue;
+    backups.push([el, el.textContent]);
+    el.textContent = el.tagName === 'TD' ? '999,999,999' : dirtyText;
+  }
+  const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+  for (const [el, prev] of backups) {
+    el.textContent = prev;
+  }
+  return Math.round(overflow);
+}"""
+
+
 def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
     if not hasattr(page, "locator") or not hasattr(page, "keyboard"):
         return []
@@ -623,6 +675,7 @@ def probe_target(
     require_runtime: bool = False,
     interact: bool = False,
     compact_waivers: list[str] | None = None,
+    stress: bool = False,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     eff_waivers = compact_waivers if compact_waivers is not None else _load_compact_waivers(target)
@@ -685,11 +738,36 @@ def probe_target(
                             "compactWaiverSelectors": eff_waivers,
                         },
                     )
-                    interaction_issues = (
-                        _run_safe_interaction_probe(page)
-                        if interact and vp["name"] == "desktop_1440x900"
-                        else []
-                    )
+                    interaction_issues: list[Any] = []
+                    cls_score = 0.0
+                    if interact and vp["name"] == "desktop_1440x900":
+                        if hasattr(page, "evaluate"):
+                            try:
+                                page.evaluate(_CLS_OBSERVER_INIT_JS)
+                            except Exception:  # noqa: BLE001
+                                pass
+                        interaction_issues = list(_run_safe_interaction_probe(page))
+                        if hasattr(page, "evaluate"):
+                            try:
+                                raw_cls = page.evaluate(_CLS_READ_JS)
+                                cls_score = float(raw_cls or 0.0)
+                            except Exception:  # noqa: BLE001
+                                cls_score = 0.0
+                        if cls_score > 0.1:
+                            interaction_issues.append(
+                                {
+                                    "kind": "cls_exceeded",
+                                    "cls_score": cls_score,
+                                    "detail": f"post-interaction CLS={cls_score:.3f} (>0.10)",
+                                }
+                            )
+                    stress_overflow_px = 0
+                    if stress and vp["name"] in ("desktop_1440x900", "mobile_375x844"):
+                        if hasattr(page, "evaluate"):
+                            try:
+                                stress_overflow_px = int(page.evaluate(_DIRTY_STRESS_JS) or 0)
+                            except Exception:  # noqa: BLE001
+                                stress_overflow_px = 0
                     axe_violations: list[dict[str, Any]] = []
                     axe_engine = "unavailable"
                     if (
@@ -738,6 +816,7 @@ def probe_target(
                     or bool(dom_metrics.get("duplicate_ids"))
                     or bool(reduced_violations)
                     or bool(interaction_issues)
+                    or stress_overflow_px > 0
                     or bool(axe_violations)
                 )
                 if vp_failed:
@@ -749,6 +828,8 @@ def probe_target(
                         "console_errors": console_errors,
                         "page_errors": page_errors,
                         "interaction_issues": interaction_issues,
+                        "cls_score": cls_score,
+                        "stress_overflow_px": stress_overflow_px,
                         "axe_engine": axe_engine,
                         "axe_violations": axe_violations,
                         **dom_metrics,
@@ -806,7 +887,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--interact",
         action="store_true",
-        help="Enable bounded opt-in click/keyboard probing on desktop viewport (non-GET blocked).",
+        help="Enable bounded opt-in click/keyboard probing + CLS check on desktop viewport.",
+    )
+    parser.add_argument(
+        "--stress",
+        action="store_true",
+        help="Inject worst-case CJK/unbroken-URL dirty strings to test layout overflow resilience.",
     )
     parser.add_argument(
         "--save",
@@ -937,6 +1023,7 @@ def main(
                 playwright_loader=playwright_loader,
                 require_runtime=args.require_runtime,
                 interact=args.interact,
+                stress=args.stress,
             )
             for t in targets
         ]

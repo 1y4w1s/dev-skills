@@ -405,5 +405,46 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertEqual(regs[0]["metric"], "duplicate_ids")
 
 
+    def test_cls_and_stress_overflow_fail_when_exceeded(self) -> None:
+        class _StressPage:
+            def __init__(self) -> None:
+                self.url = 'about:blank'
+            def on(self, *_a) -> None: pass
+            def goto(self, u, **_k) -> None: self.url = u
+            def evaluate(self, js, arg=None):
+                if '__devSkillsClsObs' in str(js) and 'takeRecords' in str(js):
+                    return 0.24
+                if 'dirtyText' in str(js):
+                    return 48
+                return CLEAN_METRICS
+        class _StressBrowser:
+            def new_context(self, **_k):
+                return type(
+                    'Ctx', (), {'new_page': lambda _s: _StressPage(), 'close': lambda _s: None}
+                )()
+            def close(self) -> None: pass
+        class _StressPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _StressBrowser())
+                        return type('P', (), {'chromium': type('Ch', (), {'launch': lnch})})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / 'i.html'
+            html.write_text('<!doctype html><html><body></body></html>', encoding='utf-8')
+            rep = ui_runtime_probe.probe_target(
+                str(html),
+                playwright_loader=lambda: _StressPW(),
+                interact=True,
+                stress=True,
+            )
+            self.assertEqual(rep['status'], 'FAIL')
+            desk = next(v for v in rep['viewports'] if v['viewport'] == 'desktop_1440x900')
+            self.assertGreater(desk['cls_score'], 0.1)
+            self.assertEqual(desk['stress_overflow_px'], 48)
+
+
 if __name__ == "__main__":
     unittest.main()
