@@ -15,6 +15,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import deliver_gate  # noqa: E402
+import gate_common  # noqa: E402
 import ui_gate  # noqa: E402
 
 _DIRTY_SAMPLES = [
@@ -131,6 +132,26 @@ class TestPropertyInvariants(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.assertEqual(list(ui_gate.check_path_report(p_tsx, lang="en").warnings), [])
+
+    def test_property_sarif_output_invariants(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            for fname, content in _DIRTY_SAMPLES:
+                (repo / fname).write_text(content, encoding='utf-8')
+            rep = deliver_gate.run_deliver_gate(repo, profile='lite')
+            sarif = gate_common.findings_to_sarif(
+                rep['findings'], tool_name='dev-skills', status=rep['status']
+            )
+            self.assertEqual(sarif['version'], '2.1.0')
+            run = sarif['runs'][0]
+            results = run['results']
+            rule_ids = {r['id'] for r in run['tool']['driver']['rules']}
+            self.assertEqual(len(results), len(rep['findings']))
+            for res in results:
+                self.assertIn(res['ruleId'], rule_ids)
+                loc = res['locations'][0]['physicalLocation']
+                self.assertGreaterEqual(loc['region']['startLine'], 1)
+                self.assertTrue(loc['artifactLocation']['uri'])
 
 
 if __name__ == "__main__":

@@ -4059,7 +4059,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk = sub.add_parser("check", help="Scan a file or directory for security anti-patterns.")
     chk.add_argument("target", type=Path, nargs="?", default=Path("."))
     chk.add_argument("--lang", choices=["zh-CN", "en"], default="zh-CN")
-    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     chk.add_argument("--strict-unknown", action="store_true")
     chk.add_argument("--no-suppress", action="store_true")
     chk.add_argument("--exclude", action="append", default=[])
@@ -4135,6 +4135,11 @@ def main(argv: list[str] | None = None) -> int:
                 "warnings": [asdict(w) for w in rep.warnings],
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.format == "sarif":
+            sarif = gate_common.findings_to_sarif(
+                findings, tool_name="dev-skills-sec", status=status
+            )
+            print(json.dumps(sarif, ensure_ascii=False, indent=2))
         else:
             print(
                 f"[{status}] sec_gate ({rep.scanned_files} file(s), "

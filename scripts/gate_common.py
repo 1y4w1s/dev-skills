@@ -537,6 +537,106 @@ def load_locale(script_file: str | Path, lang: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in msgs.items()} if isinstance(msgs, dict) else {}
 
 
+def findings_to_sarif(
+    findings: Sequence[Any],
+    *,
+    tool_name: str = "dev-skills",
+    status: str = "UNKNOWN",
+    skipped_engines: Sequence[str] = (),
+) -> dict[str, Any]:
+    rules_map: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+    sev_map = {
+        "ERROR": "error",
+        "HIGH": "error",
+        "CRITICAL": "error",
+        "WARNING": "warning",
+        "MEDIUM": "warning",
+        "INFO": "note",
+        "LOW": "note",
+    }
+    for item in findings:
+        rid = str(
+            (item.get("rule_id") if isinstance(item, dict) else getattr(item, "rule_id", None))
+            or "DEV_SKILLS_GATE"
+        )
+        sev = str(
+            (item.get("severity") if isinstance(item, dict) else getattr(item, "severity", None))
+            or "ERROR"
+        ).upper()
+        level = sev_map.get(sev, "warning")
+        msg = item.get("message") if isinstance(item, dict) else getattr(item, "message", None)
+        detail = item.get("detail") if isinstance(item, dict) else getattr(item, "detail", None)
+        msg_text = str(msg or detail or rid)
+        if detail and msg:
+            msg_text = f"{msg} ({detail})"
+        if rid not in rules_map:
+            sec_sev = "8.0" if level == "error" else ("5.0" if level == "warning" else "2.0")
+            rules_map[rid] = {
+                "id": rid,
+                "name": rid,
+                "shortDescription": {"text": str(msg or rid)},
+                "helpUri": f"https://github.com/1y4w1s/dev-skills/blob/main/docs/INDEX.md#{rid.lower()}",
+                "properties": {"security-severity": sec_sev},
+            }
+        uri = str(
+            (item.get("file") if isinstance(item, dict) else getattr(item, "file", None)) or "."
+        )
+        raw_line = item.get("line") if isinstance(item, dict) else getattr(item, "line", None)
+        line = max(1, int(raw_line or 1))
+        fp_hash = finding_fingerprint(rid, uri, str(detail or ""))
+        results.append(
+            {
+                "ruleId": rid,
+                "level": level,
+                "message": {"text": msg_text},
+                "partialFingerprints": {"primaryLocationLineHash": fp_hash},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": uri, "uriBaseId": "%SRCROOT%"},
+                            "region": {"startLine": line},
+                        }
+                    }
+                ],
+            }
+        )
+    skipped = [str(e) for e in skipped_engines if e]
+    invocations: list[dict[str, Any]] = [
+        {
+            "executionSuccessful": True,
+            "properties": {"status": status, "skippedEngines": skipped},
+        }
+    ]
+    if skipped:
+        invocations[0]["toolConfigurationNotifications"] = [
+            {
+                "descriptor": {"id": "L3B_ENGINE_SKIPPED"},
+                "level": "warning",
+                "message": {
+                    "text": "PARTIAL_PASS: skipped missing runtime engine(s): " + ", ".join(skipped)
+                },
+            }
+        ]
+    return {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": tool_name,
+                        "informationUri": "https://github.com/1y4w1s/dev-skills",
+                        "rules": [rules_map[k] for k in sorted(rules_map)],
+                    }
+                },
+                "invocations": invocations,
+                "results": results,
+            }
+        ],
+    }
+
+
 def build_standard_gate_parser(
     prog: str,
     description: str,
@@ -550,7 +650,7 @@ def build_standard_gate_parser(
     chk.add_argument("target", nargs="?", default=".", help="File or directory to scan.")
     chk.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
     chk.add_argument("--strict-unknown", action="store_true", help="Exit 1 on UNKNOWN.")
-    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     chk.add_argument("--exclude", action="append", default=[], help="Relative prefix to exclude.")
     chk.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
     chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON path.")
@@ -619,6 +719,13 @@ def run_standard_gate_main(
         payload["warnings"] = [asdict(w) for w in report.warnings]
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif args.format == "sarif":
+        sarif = findings_to_sarif(
+            report.findings,
+            tool_name=f"dev-skills-{gate_label}",
+            status=report.status,
+        )
+        print(json.dumps(sarif, ensure_ascii=False, indent=2))
     elif report.status == "PASS":
         print(f"[PASS] {gate_label} gate clean ({args.lang}, {report.scanned_files} file(s))")
     else:

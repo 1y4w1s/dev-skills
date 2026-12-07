@@ -597,92 +597,12 @@ def _finding_to_dict(gate_name: str, f: Any, root: Path) -> dict[str, Any]:
 
 
 def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
-    rules_map: dict[str, dict[str, Any]] = {}
-    results: list[dict[str, Any]] = []
-    sev_map = {
-        "ERROR": "error",
-        "HIGH": "error",
-        "CRITICAL": "error",
-        "WARNING": "warning",
-        "MEDIUM": "warning",
-        "INFO": "note",
-        "LOW": "note",
-    }
-    for item in rep.get("findings", []):
-        rid = str(item.get("rule_id") or "DEV_SKILLS_GATE")
-        sev = str(item.get("severity") or "ERROR").upper()
-        level = sev_map.get(sev, "warning")
-        msg_text = str(item.get("message") or item.get("detail") or rid)
-        if item.get("detail") and item.get("message"):
-            msg_text = f"{item['message']} ({item['detail']})"
-        if rid not in rules_map:
-            sec_sev = "8.0" if level == "error" else ("5.0" if level == "warning" else "2.0")
-            rules_map[rid] = {
-                "id": rid,
-                "name": rid,
-                "shortDescription": {"text": str(item.get("message") or rid)},
-                "helpUri": f"https://github.com/1y4w1s/dev-skills/blob/main/docs/INDEX.md#{rid.lower()}",
-                "properties": {"security-severity": sec_sev},
-            }
-        uri = str(item.get("file") or ".")
-        line = max(1, int(item.get("line") or 1))
-        fp_hash = gate_common.finding_fingerprint(rid, uri, str(item.get("detail") or ""))
-        results.append(
-            {
-                "ruleId": rid,
-                "level": level,
-                "message": {"text": msg_text},
-                "partialFingerprints": {"primaryLocationLineHash": fp_hash},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": uri, "uriBaseId": "%SRCROOT%"},
-                            "region": {"startLine": line},
-                        }
-                    }
-                ],
-            }
-        )
-    skipped_engines = [str(e) for e in rep.get("skipped_engines", []) if e]
-    invocations: list[dict[str, Any]] = [
-        {
-            "executionSuccessful": True,
-            "properties": {
-                "status": rep.get("status", "UNKNOWN"),
-                "skippedEngines": skipped_engines,
-            },
-        }
-    ]
-    if skipped_engines:
-        invocations[0]["toolConfigurationNotifications"] = [
-            {
-                "descriptor": {"id": "L3B_ENGINE_SKIPPED"},
-                "level": "warning",
-                "message": {
-                    "text": (
-                        "PARTIAL_PASS: skipped missing runtime engine(s): "
-                        + ", ".join(skipped_engines)
-                    )
-                },
-            }
-        ]
-    return {
-        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "dev-skills",
-                        "informationUri": "https://github.com/1y4w1s/dev-skills",
-                        "rules": [rules_map[k] for k in sorted(rules_map)],
-                    }
-                },
-                "invocations": invocations,
-                "results": results,
-            }
-        ],
-    }
+    return gate_common.findings_to_sarif(
+        rep.get("findings", []),
+        tool_name="dev-skills",
+        status=str(rep.get("status", "UNKNOWN")),
+        skipped_engines=list(rep.get("skipped_engines") or []),
+    )
 
 
 def _auto_discover_handoff(

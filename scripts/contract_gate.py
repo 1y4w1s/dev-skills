@@ -507,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
     chk = sub.add_parser("check")
     chk.add_argument("target", type=Path)
     chk.add_argument("--lang", default="zh-CN")
-    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     chk.add_argument("--no-suppress", action="store_true")
     args = p.parse_args(argv)
     if args.command == "self-test":
@@ -515,6 +515,11 @@ def main(argv: list[str] | None = None) -> int:
     rep = check_path_report(args.target, lang=args.lang, no_suppress=args.no_suppress)
     if args.format == "json":
         print(json.dumps(asdict(rep), ensure_ascii=False, indent=2))
+    elif args.format == "sarif":
+        sarif = gate_common.findings_to_sarif(
+            rep.findings, tool_name="dev-skills-contract", status=rep.status
+        )
+        print(json.dumps(sarif, ensure_ascii=False, indent=2))
     elif rep.status == "PASS":
         print(f"[PASS] contract_gate clean ({rep.scanned_files} file(s))")
     else:

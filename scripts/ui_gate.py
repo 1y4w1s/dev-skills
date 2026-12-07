@@ -2372,7 +2372,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check_p.add_argument(
         "--format",
-        choices=["text", "json"],
+        choices=["text", "json", "sarif"],
         default="text",
         help="Output format.",
     )
@@ -2483,6 +2483,11 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif args.format == "sarif":
+        sarif = gate_common.findings_to_sarif(
+            report.findings, tool_name="dev-skills-ui", status=report.status
+        )
+        print(json.dumps(sarif, ensure_ascii=False, indent=2))
     else:
         for w in report.warnings:
             print(f"[DOCTRINE] {w.rule_id} {w.file}:{w.line} - {w.message} ({w.detail})")

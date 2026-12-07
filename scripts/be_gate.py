@@ -3022,7 +3022,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit non-zero when status is UNKNOWN.",
     )
-    chk.add_argument("--format", choices=["text", "json"], default="text", help="Output format.")
+    chk.add_argument(
+        "--format", choices=["text", "json", "sarif"], default="text", help="Output format."
+    )
     chk.add_argument(
         "--exclude",
         action="append",
@@ -3111,6 +3113,11 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.format == "json":
             print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.format == "sarif":
+            sarif = gate_common.findings_to_sarif(
+                report.findings, tool_name="dev-skills-be", status=report.status
+            )
+            print(json.dumps(sarif, ensure_ascii=False, indent=2))
         else:
             if report.status == "PASS":
                 print(f"[PASS] backend gate clean ({args.lang}, {report.scanned_files} file(s))")
