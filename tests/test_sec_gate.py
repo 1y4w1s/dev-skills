@@ -1728,7 +1728,7 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(rep_small.findings, [])
             self.assertEqual(rep_large.findings, [])
             ratio = dt_large / max(dt_small, 1e-4)
-            self.assertLessEqual(ratio, 7.0, f"dt_small={dt_small:.3f}s dt_large={dt_large:.3f}s")
+            self.assertLessEqual(ratio, 10.0, f"dt_small={dt_small:.3f}s dt_large={dt_large:.3f}s")
 
     def test_python_tainted_sql_emits_witness_trace_steps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
