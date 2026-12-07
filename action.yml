@@ -124,7 +124,7 @@ runs:
         RC=$?
         set -e
         export RC
-        "$PY_BIN" -c 'import os, pathlib; p=os.environ.get("GITHUB_OUTPUT"); p and pathlib.Path(p).open("a", encoding="utf-8").write(f"sarif_file={os.environ[\"INPUT_SARIF_FILE\"]}\npassed={\"true\" if os.environ[\"RC\"]==\"0\" else \"false\"}\n")'
+        "$PY_BIN" -c 'import os, pathlib; p=os.environ.get("GITHUB_OUTPUT"); p and pathlib.Path(p).open("a", encoding="utf-8").write("sarif_file=" + os.environ["INPUT_SARIF_FILE"] + "\npassed=" + ("true" if os.environ["RC"] == "0" else "false") + "\n")'
         if [ "$RC" -ne 0 ] && [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
           exit "$RC"
         fi

@@ -169,7 +169,7 @@ jobs:
           /tmp/clean_venv/bin/dev-skills-install --dry-run --skip-audit
           /tmp/clean_venv/bin/dev-skills-gate check . --tier fast --no-suppress --no-baseline --exclude examples --exclude tests --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Self-test composite GitHub Action
-        uses: ./
+        uses: ./ # zizmor: ignore[self-repository] actionlint v1.7.7 lacks $/ syntax
         with:
           target: "."
           tier: "full"

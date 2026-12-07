@@ -1387,7 +1387,7 @@ class TestDeliverGate(unittest.TestCase):
             )
             self.assertEqual(deliver_gate._unquote_git_path(r'"\400.py"'), r"\400.py")
 
-    @unittest.skipIf(os.name == "nt", "POSIX raw non-UTF-8 bytes")
+    @unittest.skipIf(os.name == "nt" or sys.platform == "darwin", "Linux POSIX raw non-UTF-8 bytes")
     def test_diff_mode_posix_non_utf8_bytes(self) -> None:
         import subprocess
 
