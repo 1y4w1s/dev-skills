@@ -281,6 +281,7 @@ _DOCTOR_STOPWORDS = {
 
 def _collect_script_cli_flags(source_root: Path) -> dict[str, set[str]]:
     flag_map: dict[str, set[str]] = {}
+    std_gate_users: list[tuple[str, str]] = []
     for folder in ("scripts", "evals"):
         d = source_root / folder
         if not d.is_dir():
@@ -289,7 +290,10 @@ def _collect_script_cli_flags(source_root: Path) -> dict[str, set[str]]:
             rel = f"{folder}/{py.name}"
             flags: set[str] = {"--help", "--version"}
             try:
-                tree = ast.parse(py.read_text(encoding="utf-8-sig"))
+                src = py.read_text(encoding="utf-8-sig")
+                if "build_standard_gate_parser" in src and py.name != "gate_common.py":
+                    std_gate_users.append((rel, py.name))
+                tree = ast.parse(src)
                 for node in ast.walk(tree):
                     if (
                         isinstance(node, ast.Call)
@@ -304,6 +308,10 @@ def _collect_script_cli_flags(source_root: Path) -> dict[str, set[str]]:
                 pass
             flag_map[rel] = flags
             flag_map[py.name] = flags
+    common_flags = flag_map.get("scripts/gate_common.py", set())
+    for rel, name in std_gate_users:
+        flag_map[rel].update(common_flags)
+        flag_map[name].update(common_flags)
     return flag_map
 
 

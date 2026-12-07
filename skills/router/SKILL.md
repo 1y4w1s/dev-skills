@@ -23,6 +23,7 @@ description: Master automatic router for dev-skills. Classifies engineering task
 | `systematic-debugging` | bug, crash, regression, flaky, traceback | `skills/systematic-debugging/SKILL.md` |
 | `change-impact` | brownfield refactor, shared helper, API/schema callers | `skills/change-impact/SKILL.md` |
 | `legacy-refactor` | spaghetti code, god module, high coupling, strangler | `skills/legacy-refactor/SKILL.md` |
+| `rigor-audit` | 100x perf, delete half, property test, invariant/counterexample | `skills/rigor-audit/SKILL.md` |
 
 ## Domain Routing Table (11 Active Domains)
 | # | Domain | Status | Trigger Signals | Skill Entry |
@@ -49,10 +50,10 @@ description: Master automatic router for dev-skills. Classifies engineering task
 | Bidirectional drift audit (`Docs <-> Code`) | `skills/docs-audit/SKILL.md` |
 
 ## Cross-Domain Clusters
-When a task spans >2 domains (full-stack slice, AI/RAG, hotfix, security, desktop IPC, arch split), keep 1–2 full skills per phase and load `skills/router/references/cross-domain-clusters.md` for phase handoffs + inline guardrails.
+When spanning >2 domains (full-stack, AI/RAG, hotfix, security, desktop IPC, arch split), keep 1–2 skills per phase and load `skills/router/references/cross-domain-clusters.md`.
 
 ## Operating Guardrails (Precedence & Scale)
-1. **Precedence**: `User explicit decision + Project rules > Skill templates`. Never invent unrequested RBAC/multi-tenant/capacity/owners to fill template sections; mark non-blocking unknowns `[UNKNOWN]`.
-2. **Scale-Matched Entry**: Q&A, localized edit, or already-decided spec bypasses discovery/PRD/arch and `docs-orchestrator`+`reviewer` splits.
+1. **Precedence**: `User explicit decision + Project rules > Skill templates`. Never invent unrequested RBAC/multi-tenant/capacity/owners; mark non-blocking unknowns `[UNKNOWN]`.
+2. **Scale-Matched Entry**: Q&A, localized edit, or decided spec bypasses discovery/PRD/arch and `docs-orchestrator`+`reviewer` splits.
 3. **Opt-In Docs**: Never force `INDEX.md`, `failures.md`, or `doc_gate` blocking on repos without `docs/INDEX.md`.
 4. **Honest Claims**: Report `Verified (command/runtime)` vs `Implemented` vs `Unverified`; `gate PASS != fact/E2E verified`.
