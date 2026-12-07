@@ -1707,7 +1707,7 @@ class TestSecGate(unittest.TestCase):
             small_dir.mkdir()
             large_dir.mkdir()
             (small_dir / "sanitizers.py").write_text(_make_module(200), encoding="utf-8")
-            (large_dir / "sanitizers.py").write_text(_make_module(400), encoding="utf-8")
+            (large_dir / "sanitizers.py").write_text(_make_module(800), encoding="utf-8")
 
             sec_gate.check_path_report(small_dir, lang="en")
             sec_gate.check_path_report(large_dir, lang="en")
@@ -1728,7 +1728,7 @@ class TestSecGate(unittest.TestCase):
             self.assertEqual(rep_small.findings, [])
             self.assertEqual(rep_large.findings, [])
             ratio = dt_large / max(dt_small, 1e-4)
-            self.assertLessEqual(ratio, 2.6, f"dt_small={dt_small:.3f}s dt_large={dt_large:.3f}s")
+            self.assertLessEqual(ratio, 7.0, f"dt_small={dt_small:.3f}s dt_large={dt_large:.3f}s")
 
     def test_python_tainted_sql_emits_witness_trace_steps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
