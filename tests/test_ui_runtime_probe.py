@@ -446,5 +446,42 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertEqual(desk['stress_overflow_px'], 48)
 
 
+    def test_screenshot_capture_writes_viewport_png_paths(self) -> None:
+        class _ShotPage:
+            def __init__(self) -> None:
+                self.url = 'about:blank'
+            def on(self, *_a) -> None: pass
+            def goto(self, u, **_k) -> None: self.url = u
+            def evaluate(self, _js, _arg=None): return CLEAN_METRICS
+            def screenshot(self, *, path: str, full_page: bool = False) -> None:
+                Path(path).write_bytes(b'PNG_STUB')
+        class _ShotBrowser:
+            def new_context(self, **_k):
+                return type(
+                    'Ctx', (), {'new_page': lambda _s: _ShotPage(), 'close': lambda _s: None}
+                )()
+            def close(self) -> None: pass
+        class _ShotPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _ShotBrowser())
+                        return type('P', (), {'chromium': type('Ch', (), {'launch': lnch})})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / 'i.html'
+            shot_dir = Path(tmp) / 'shots'
+            html.write_text('<!doctype html><html><body></body></html>', encoding='utf-8')
+            rep = ui_runtime_probe.probe_target(
+                str(html),
+                playwright_loader=lambda: _ShotPW(),
+                screenshot_dir=shot_dir,
+            )
+            self.assertEqual(rep['status'], 'PASS')
+            self.assertTrue((shot_dir / 'desktop_1440x900.png').is_file())
+            self.assertTrue((shot_dir / 'mobile_375x812.png').is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -676,6 +676,7 @@ def probe_target(
     interact: bool = False,
     compact_waivers: list[str] | None = None,
     stress: bool = False,
+    screenshot_dir: Path | None = None,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     eff_waivers = compact_waivers if compact_waivers is not None else _load_compact_waivers(target)
@@ -742,17 +743,12 @@ def probe_target(
                     cls_score = 0.0
                     if interact and vp["name"] == "desktop_1440x900":
                         if hasattr(page, "evaluate"):
-                            try:
-                                page.evaluate(_CLS_OBSERVER_INIT_JS)
-                            except Exception:  # noqa: BLE001
-                                pass
+                            page.evaluate(_CLS_OBSERVER_INIT_JS)
                         interaction_issues = list(_run_safe_interaction_probe(page))
                         if hasattr(page, "evaluate"):
-                            try:
-                                raw_cls = page.evaluate(_CLS_READ_JS)
-                                cls_score = float(raw_cls or 0.0)
-                            except Exception:  # noqa: BLE001
-                                cls_score = 0.0
+                            raw_cls = page.evaluate(_CLS_READ_JS)
+                            if isinstance(raw_cls, (int, float)) and not isinstance(raw_cls, bool):
+                                cls_score = float(raw_cls)
                         if cls_score > 0.1:
                             interaction_issues.append(
                                 {
@@ -762,12 +758,23 @@ def probe_target(
                                 }
                             )
                     stress_overflow_px = 0
-                    if stress and vp["name"] in ("desktop_1440x900", "mobile_375x844"):
+                    if stress and vp["name"] in ("desktop_1440x900", "mobile_375x812"):
                         if hasattr(page, "evaluate"):
-                            try:
-                                stress_overflow_px = int(page.evaluate(_DIRTY_STRESS_JS) or 0)
-                            except Exception:  # noqa: BLE001
-                                stress_overflow_px = 0
+                            raw_stress = page.evaluate(_DIRTY_STRESS_JS)
+                            if isinstance(raw_stress, (int, float)) and not isinstance(
+                                raw_stress, bool
+                            ):
+                                stress_overflow_px = int(raw_stress)
+                    shot_path: str | None = None
+                    if (
+                        screenshot_dir is not None
+                        and vp["name"] in ("desktop_1440x900", "mobile_375x812")
+                        and hasattr(page, "screenshot")
+                    ):
+                        screenshot_dir.mkdir(parents=True, exist_ok=True)
+                        dest = screenshot_dir / f"{vp['name']}.png"
+                        page.screenshot(path=str(dest), full_page=False)
+                        shot_path = str(dest)
                     axe_violations: list[dict[str, Any]] = []
                     axe_engine = "unavailable"
                     if (
@@ -830,6 +837,7 @@ def probe_target(
                         "interaction_issues": interaction_issues,
                         "cls_score": cls_score,
                         "stress_overflow_px": stress_overflow_px,
+                        "screenshot": shot_path,
                         "axe_engine": axe_engine,
                         "axe_violations": axe_violations,
                         **dom_metrics,
@@ -893,6 +901,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--stress",
         action="store_true",
         help="Inject worst-case CJK/unbroken-URL dirty strings to test layout overflow resilience.",
+    )
+    parser.add_argument(
+        "--screenshot",
+        type=Path,
+        default=None,
+        help="Directory to save desktop_1440x900.png and mobile_375x812.png viewport screenshots.",
     )
     parser.add_argument(
         "--save",
@@ -1024,6 +1038,7 @@ def main(
                 require_runtime=args.require_runtime,
                 interact=args.interact,
                 stress=args.stress,
+                screenshot_dir=args.screenshot,
             )
             for t in targets
         ]

@@ -22,4 +22,4 @@ Negative guardrails (`anti-slop.md`) raise the floor from 40 to ~78, but cannot 
 
 ## 4. Hero-First Cold Gate (Tier 3 Only)
 - For **Tier 3** (`Persuade` / `Experience` greenfield or full redesign), do **not** generate all 6-8 sections blindly in one pass.
-- Build `:root` tokens + the Hero section (`1280x800` + `375px`) first, run `ui_runtime_probe.py --require-runtime` (plus screenshot inspection when available), fix hierarchy/contrast/whitespace defects, and only then expand the remaining sections.
+- Build `:root` tokens + the Hero section (`1280x800` + `375px`) first, run `ui_runtime_probe.py <html_file> --require-runtime --screenshot <tmp_dir>` and inspect `desktop_1440x900.png` + `mobile_375x812.png`, fix hierarchy/contrast/whitespace defects, and only then expand the remaining sections.
