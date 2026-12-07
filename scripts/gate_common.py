@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import ast
 import hashlib
 import json
@@ -7,10 +8,11 @@ import math
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, TypeVar
@@ -324,6 +326,7 @@ class ScanContext:
     norm_excludes: tuple[str, ...]
     _base_files: list[tuple[Path, tuple[str, ...]]] | None = None
     text_cache: dict[Path, tuple[str | None, str | None]] = field(default_factory=dict)
+    ast_cache: dict[Path, ast.Module] = field(default_factory=dict)
     repo_indexes: dict[tuple[Any, ...], Any] = field(default_factory=dict)
 
     def files_for(self, skip_dirs: set[str] | frozenset[str]) -> list[Path]:
@@ -505,6 +508,132 @@ def read_source_safely(
     if ctx is not None:
         ctx.text_cache[path] = res
     return res
+
+
+def parse_python_ast_cached(path: Path, source: str) -> ast.Module:
+    ctx = _ACTIVE_SCAN_CTX.get()
+    if ctx is not None:
+        cached = ctx.ast_cache.get(path)
+        if cached is not None:
+            return cached
+    tree = parse_python_ast(source, filename=str(path))
+    if ctx is not None:
+        ctx.ast_cache[path] = tree
+    return tree
+
+
+def load_locale(script_file: str | Path, lang: str) -> dict[str, str]:
+    locales_dir = Path(script_file).resolve().parent.parent / "locales"
+    target = locales_dir / f"{lang}.json"
+    if not target.is_file():
+        target = locales_dir / "en.json"
+    if not target.is_file():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    msgs = data.get("messages") if isinstance(data, dict) else None
+    return {str(k): str(v) for k, v in msgs.items()} if isinstance(msgs, dict) else {}
+
+
+def build_standard_gate_parser(
+    prog: str,
+    description: str,
+    check_help: str = "Scan target for gate invariants.",
+    *,
+    extra_args_fn: Any = None,
+) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=prog, description=description)
+    sub = parser.add_subparsers(dest="command", required=True)
+    chk = sub.add_parser("check", help=check_help)
+    chk.add_argument("target", nargs="?", default=".", help="File or directory to scan.")
+    chk.add_argument("--lang", default="zh-CN", help="Locale pack name in locales/.")
+    chk.add_argument("--strict-unknown", action="store_true", help="Exit 1 on UNKNOWN.")
+    chk.add_argument("--format", choices=["text", "json"], default="text")
+    chk.add_argument("--exclude", action="append", default=[], help="Relative prefix to exclude.")
+    chk.add_argument("--no-suppress", action="store_true", help="Ignore gate-ignore comments.")
+    chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON path.")
+    chk.add_argument("--write-baseline", type=Path, default=None, help="Write baseline JSON.")
+    if extra_args_fn is not None:
+        extra_args_fn(chk)
+    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
+    return parser
+
+
+def run_standard_gate_main(
+    gate_label: str,
+    parser: argparse.ArgumentParser,
+    check_fn: Any,
+    self_test_fn: Any,
+    argv: list[str] | None = None,
+    *,
+    extra_check_kwargs_fn: Any = None,
+) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = parser.parse_args(argv)
+    if args.command == "self-test":
+        return int(self_test_fn())
+    if args.command != "check":
+        return 2
+    kwargs: dict[str, Any] = {
+        "lang": args.lang,
+        "exclude_paths": args.exclude,
+        "baseline_path": args.baseline,
+        "no_suppress": args.no_suppress,
+    }
+    if extra_check_kwargs_fn is not None:
+        kwargs.update(extra_check_kwargs_fn(args))
+    try:
+        report = check_fn(Path(args.target), **kwargs)
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 2
+    if args.write_baseline is not None:
+        if report.status == "ERROR":
+            for u in report.unknowns:
+                print(f"[ERROR] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+            return 2
+        if report.status == "UNKNOWN":
+            for u in report.unknowns:
+                print(f"[UNKNOWN] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
+            return 1
+        written = write_baseline(
+            args.write_baseline, report.findings, root_id=Path(args.target).resolve().name
+        )
+        print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
+        return 0
+    eff_pass = False if (report.status == "UNKNOWN" and args.strict_unknown) else report.passed
+    payload: dict[str, Any] = {
+        "status": report.status,
+        "passed": eff_pass,
+        "scanned_files": report.scanned_files,
+        "count": len(report.findings),
+        "unknown_count": len(report.unknowns),
+        "findings": [asdict(f) for f in report.findings],
+        "unknowns": [asdict(u) for u in report.unknowns],
+    }
+    if hasattr(report, "warnings"):
+        payload["warning_count"] = len(report.warnings)
+        payload["warnings"] = [asdict(w) for w in report.warnings]
+    if args.format == "json":
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif report.status == "PASS":
+        print(f"[PASS] {gate_label} gate clean ({args.lang}, {report.scanned_files} file(s))")
+    else:
+        for f in report.findings:
+            print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
+        for u in report.unknowns:
+            tag = "ERROR" if report.status == "ERROR" else "UNKNOWN"
+            print(f"[{tag}] {u.code} {u.file}:{u.line} - {u.detail}")
+        if report.findings:
+            print(f"Total findings: {len(report.findings)}")
+    if report.status == "ERROR":
+        return 2
+    if report.status == "FAIL" or (report.status == "UNKNOWN" and args.strict_unknown):
+        return 1
+    return 0
 
 
 def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any]:

@@ -402,7 +402,7 @@ class TestDeliverGate(unittest.TestCase):
                 "npx drizzle-kit push --force",
                 "terraform destroy -auto-approve",
                 "git commit --no-verify -m wip",
-                'rm -rf "\$1"/*',
+                r'rm -rf "\$1"/*',
                 "cat .env",
             ):
                 ev = {
@@ -1670,6 +1670,23 @@ class TestDeliverGate(unittest.TestCase):
             rep = deliver_gate.run_deliver_gate(repo, profile="lite")
             self.assertEqual(rep["status"], "PASS", rep)
             self.assertTrue(rep["passed"])
+            self.assertEqual(rep["failures"], [])
+
+    def test_auto_diff_base_without_head_falls_back_to_full_scan_and_honors_exclude(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+            (repo / "ignored").mkdir()
+            (repo / "ignored" / "bad.py").write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding="utf-8"
+            )
+            (repo / "ok.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n")
+            (repo / ".dev-skills.json").write_text(
+                json.dumps({"diff_base": "auto", "exclude": ["ignored"]}), encoding="utf-8"
+            )
+            rep = deliver_gate.run_deliver_gate(repo, profile="lite")
+            self.assertEqual(rep["status"], "PASS", rep)
+            self.assertEqual(rep["findings"], [])
             self.assertEqual(rep["failures"], [])
 
 

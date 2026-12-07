@@ -1818,9 +1818,15 @@ _SANITIZE_GUARD_RE = re.compile(
 _DANGEROUS_HTML_RE = re.compile(
     r"(?:dangerouslySetInnerHTML\b|\bv-html\b|\.innerHTML\s*=)"
 )
+_STATIC_INNER_HTML_RE = re.compile(
+    r"""\.innerHTML\s*=\s*(?:(['"])(?:\\.|(?!\1).)*\1|``)\s*(?=;|</script>|$)"""
+)
 _TW_ESCAPED_LITERAL_RE = re.compile(r"""(['"`])[^'"`\n]*\\\\_\\\\_[^'"`\n]*\1""")
 _NONDET_JSX_RE = re.compile(
-    r"\{[^}\n]*(?:\bDate\.now\s*\(|\bnew\s+Date\s*\(|\bMath\.random\s*\(|\bcrypto\.randomUUID\s*\()[^}\n]*\}"
+    r"\{[^}\n]*(?:\bDate\.now\s*\(|\bnew\s+Date\s*\(\s*\)|\bMath\.random\s*\(|\bcrypto\.randomUUID\s*\()[^}\n]*\}"
+)
+_OBJECT_LITERAL_NONDET_RE = re.compile(
+    r"\{[^}?\n]*\b\w+\s*:\s*[^}\n]*(?:\bDate\.now\s*\(|\bnew\s+Date\s*\(\s*\)|\bMath\.random\s*\(|\bcrypto\.randomUUID\s*\()[^}\n]*\}"
 )
 _STR_LITERAL_RE = re.compile(r"""(['"])([^'"\n]{3,200})\1""")
 _TW_LIKELY_TOKEN_RE = re.compile(
@@ -1846,7 +1852,14 @@ def _check_script_ui_lines(
             continue
         prev_line = lines[idx - 2] if idx >= 2 else ""
         if _DANGEROUS_HTML_RE.search(line):
-            if not (
+            inner_matches = list(re.finditer(r"\.innerHTML\s*=", line))
+            is_static_inner_html = bool(
+                inner_matches
+                and "dangerouslySetInnerHTML" not in line
+                and "v-html" not in line
+                and all(_STATIC_INNER_HTML_RE.match(line, m.start()) for m in inner_matches)
+            )
+            if not is_static_inner_html and not (
                 _SANITIZE_GUARD_RE.search(line) or _SANITIZE_GUARD_RE.search(prev_line)
             ):
                 findings.append(
@@ -1876,7 +1889,7 @@ def _check_script_ui_lines(
                     stripped[:80],
                 )
             )
-        if is_jsx and _NONDET_JSX_RE.search(line):
+        if is_jsx and _NONDET_JSX_RE.search(line) and not _OBJECT_LITERAL_NONDET_RE.search(line):
             findings.append(
                 UiFinding(
                     "UI_NONDETERMINISTIC_RENDER",

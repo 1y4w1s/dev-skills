@@ -1,6 +1,6 @@
 ---
 doc_type: plan
-status: active
+status: accepted
 lang: zh-CN
 source_files:
   - scripts/repo_index.py

@@ -474,7 +474,7 @@ def _build_python_repo_index(
         if text is None:
             continue
         try:
-            tree = gate_common.parse_python_ast(text, p.name)
+            tree = gate_common.parse_python_ast_cached(p, text)
         except SyntaxError:
             continue
         mod_dotted = ""
@@ -534,7 +534,7 @@ def _index_py_worker(
     if text is None:
         return {}, {}, []
     try:
-        tree = gate_common.parse_python_ast(text, p.name)
+        tree = gate_common.parse_python_ast_cached(p, text)
     except SyntaxError:
         return {}, {}, []
     aliases = _collect_import_aliases(tree)
@@ -3667,9 +3667,10 @@ def check_path_report(
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
+    mp_min = 1200 if os.name == "nt" else 200
     use_mp = (
         not is_single
-        and len(py_candidates) >= 200
+        and len(py_candidates) >= mp_min
         and os.environ.get("DEV_SKILLS_NO_MP") != "1"
     )
     mp_done = False

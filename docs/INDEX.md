@@ -20,7 +20,7 @@
 - [v0.4 生产环境与 Harness 痛点防护强化计划](plans/done/v0.4-production-hardening.md) — Bash 破坏性命令拦截、Slopsquatting 校验、隐形后门审计、Doom-Loop 熔断与生产门禁。
 - [v0.3 超一线强化路线图与待办清单](plans/done/v0.3-tier1-roadmap.md) — Hook 状态机、规则消融减法、多语言深度与 Skill 安全审计待办。
 - [v1 统一交付卡口 PRD](plans/v1-deliver-gate-prd.md) — `deliver_gate.py` 的 CAP-01/02 能力与 Hook 契约。
-- [v2 四层轻重分流门禁架构演进计划](plans/v2-tiered-engine.md) — Tier 0–3 架构重构路线（`repo_index.py`、符号漂移与 `--fix`、重型沙盒闭环）。
+- [v2 四层轻重分流门禁架构演进计划](plans/done/v2-tiered-engine.md) — Tier 0–3 架构重构路线（`repo_index.py`、符号漂移与 `--fix`、重型沙盒闭环）。
 - [ADR-001：零第三方依赖标准库门禁](decisions/001-zero-dep-gates.md) — 核心门禁采用零依赖 Python 标准库实现的技术决策。
 - [ADR-002：共享扫描上下文与可选语义 Provider 策略边界](decisions/002-semantic-providers-and-scan-context.md) — `ScanContext` 进程内共享、回滚开关与可选语义前端降级策略。
 - [research/ablation-30-ledger.md](research/ablation-30-ledger.md) — 32 用例跨语言消融基准账本（Recall 1.0 / FPR 0.0）

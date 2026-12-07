@@ -9,7 +9,7 @@ source_files:
 
 # v1 统一交付卡口（deliver_gate）PRD
 
-> updated 2026-12-04 · v0.3.0
+> updated 2026-12-07 · v0.8.0
 
 ## 1. 目标与边界
 
@@ -23,6 +23,9 @@ source_files:
 
 - **CAP-01**：统一 CLI 校验（`deliver_gate.py check`），按条件编排 `doc_gate`、`ui_gate`、`be_gate`、`sec_gate`，并在显式传参时联动 `handoff_gate` 与 `ui_runtime_probe`，支持 `--exclude` 排除刻意保留的负向夹具。
 - **CAP-02**：宿主 Hook 协议（`deliver_gate.py hook`），解析 `Stop` / `PreToolUse` / `SessionStart` / `UserPromptSubmit` 标准输入 JSON，防死循环（`stop_hook_active`）、自动放行只读工具（`Read`/`Glob`/`Grep` 等），并自动锁存用户约束、压缩后重注及按情景注入 `SCENARIO_HINT`。
+- **CAP-03**：增量 Diff 与跨层契约（`--diff-base`、`--profile auto/lite/standard/strict`、`--fail-on critical`、`contract_gate`、`--baseline` / `--no-baseline`、`--format sarif`）。
+- **CAP-04**：本地增量守护进程（`deliver_gate.py serve` / `--daemon-port`），复用 `ScanContext` 与 `RepoIndex` 缓存。
+- **CAP-05**：分层运行时与外部引擎聚合（`--tier fast/full`、`l3b_runner`、`--require-runtime`、`--allow-skipped-engines`）。
 
 ## 3. 负向约束与门禁契约
 

@@ -5,7 +5,7 @@ import ast
 import json
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -707,23 +707,11 @@ def check_path_report(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="rel_gate", description="Zero-dependency static gate for DevOps & Release invariants."
+    return gate_common.build_standard_gate_parser(
+        "rel_gate",
+        "Zero-dependency static gate for DevOps & Release invariants.",
+        "Scan Docker/Compose/K8s/GHA/CHANGELOG/probes for release invariants.",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
-    chk = sub.add_parser(
-        "check", help="Scan Docker/Compose/K8s/GHA/CHANGELOG/probes for release invariants."
-    )
-    chk.add_argument("target", nargs="?", default=".")
-    chk.add_argument("--lang", default="zh-CN")
-    chk.add_argument("--strict-unknown", action="store_true")
-    chk.add_argument("--format", choices=["text", "json"], default="text")
-    chk.add_argument("--exclude", action="append", default=[])
-    chk.add_argument("--no-suppress", action="store_true")
-    chk.add_argument("--baseline", type=Path, default=None)
-    chk.add_argument("--write-baseline", type=Path, default=None)
-    sub.add_parser("self-test", help="Run embedded negative/positive self-tests.")
-    return parser
 
 
 def run_self_test(lang: str = "zh-CN") -> int:
@@ -756,66 +744,9 @@ def run_self_test(lang: str = "zh-CN") -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    args = build_parser().parse_args(argv)
-    if args.command == "self-test":
-        return run_self_test()
-    if args.command == "check":
-        try:
-            report = check_path_report(
-                Path(args.target),
-                lang=args.lang,
-                exclude_paths=args.exclude,
-                baseline_path=args.baseline,
-                no_suppress=args.no_suppress,
-            )
-        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
-            print(f"[ERROR] {exc}", file=sys.stderr)
-            return 2
-        if args.write_baseline is not None:
-            if report.status == "ERROR":
-                for u in report.unknowns:
-                    print(f"[ERROR] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
-                return 2
-            if report.status == "UNKNOWN":
-                for u in report.unknowns:
-                    print(f"[UNKNOWN] {u.code} {u.file}:{u.line} - {u.detail}", file=sys.stderr)
-                return 1
-            written = gate_common.write_baseline(
-                args.write_baseline, report.findings, root_id=Path(args.target).resolve().name
-            )
-            print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
-            return 0
-        eff_pass = False if (report.status == "UNKNOWN" and args.strict_unknown) else report.passed
-        payload = {
-            "status": report.status,
-            "passed": eff_pass,
-            "scanned_files": report.scanned_files,
-            "count": len(report.findings),
-            "unknown_count": len(report.unknowns),
-            "findings": [asdict(f) for f in report.findings],
-            "unknowns": [asdict(u) for u in report.unknowns],
-        }
-        if args.format == "json":
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
-        else:
-            if report.status == "PASS":
-                print(f"[PASS] rel gate clean ({args.lang}, {report.scanned_files} file(s))")
-            else:
-                for f in report.findings:
-                    print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
-                for u in report.unknowns:
-                    tag = "ERROR" if report.status == "ERROR" else "UNKNOWN"
-                    print(f"[{tag}] {u.code} {u.file}:{u.line} - {u.detail}")
-                if report.findings:
-                    print(f"Total findings: {len(report.findings)}")
-        if report.status == "ERROR":
-            return 2
-        if report.status == "FAIL" or (report.status == "UNKNOWN" and args.strict_unknown):
-            return 1
-        return 0
-    return 2
+    return gate_common.run_standard_gate_main(
+        "rel", build_parser(), check_path_report, run_self_test, argv
+    )
 
 
 if __name__ == "__main__":

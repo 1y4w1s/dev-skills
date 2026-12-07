@@ -750,7 +750,7 @@ def _scan_python_file(
     if source is None:
         return [], [read_unk] if read_unk is not None else []
     try:
-        tree = gate_common.parse_python_ast(source, filename=rel_str)
+        tree = gate_common.parse_python_ast_cached(path, source)
     except SyntaxError as exc:
         unknowns.append(UnknownItem("BE_PARSE_ERROR", rel_str, 1, str(exc)[:120]))
         return findings, unknowns
@@ -2924,8 +2924,11 @@ def check_path_report(
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
+    mp_min = 1200 if os.name == "nt" else 200
     use_mp = (
-        not target.is_file() and len(py_files) >= 200 and os.environ.get("DEV_SKILLS_NO_MP") != "1"
+        not target.is_file()
+        and len(py_files) >= mp_min
+        and os.environ.get("DEV_SKILLS_NO_MP") != "1"
     )
     mp_done = False
     if use_mp:

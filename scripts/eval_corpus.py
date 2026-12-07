@@ -23,6 +23,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import be_gate  # noqa: E402
 import deliver_gate  # noqa: E402
 import sec_gate  # noqa: E402
+import ui_gate  # noqa: E402
 
 DEFAULT_MANIFEST_PATH = ROOT_DIR / "evals" / "corpus_manifest.json"
 _GHA_PINNED_SHA = "11bd71901bbe5b1630ceea73d27597364c9af683"
@@ -225,6 +226,9 @@ def _run_gate_for_dir(gate_name: str, target: Path) -> list[str]:
     if gate_name == "be":
         rep = be_gate.check_path_report(target, lang="en")
         return [f.rule_id for f in rep.findings]
+    if gate_name == "ui":
+        rep = ui_gate.check_path_report(target, lang="en")
+        return [f.rule_id for f in rep.findings] + [w.rule_id for w in rep.warnings]
     raise ValueError(f"Unsupported gate in eval_corpus: {gate_name}")
 
 

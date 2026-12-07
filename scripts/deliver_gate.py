@@ -218,7 +218,7 @@ def _resolve_auto_diff_base(root: Path) -> str | None:
         )
         if res.returncode == 0:
             return ref
-    return "HEAD"
+    return None
 
 
 def _resolve_profile(profile: str, root: Path, excludes: tuple[str, ...]) -> str:
@@ -1123,7 +1123,7 @@ def _run_deliver_gate_inner(
         ui_rep = ui_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
@@ -1196,7 +1196,7 @@ def _run_deliver_gate_inner(
         be_rep = be_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
             pre_index=pre_idx,
@@ -1276,7 +1276,7 @@ def _run_deliver_gate_inner(
         sec_rep = sec_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             profile=sec_profile,
             no_suppress=no_suppress,
             baseline_path=baseline_path,
@@ -1333,7 +1333,7 @@ def _run_deliver_gate_inner(
         db_rep = db_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
@@ -1374,7 +1374,7 @@ def _run_deliver_gate_inner(
         test_rep = test_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
@@ -1420,7 +1420,7 @@ def _run_deliver_gate_inner(
         ai_rep = ai_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
@@ -1465,7 +1465,7 @@ def _run_deliver_gate_inner(
         rel_rep = rel_gate_mod.check_path_report(
             root,
             lang=lang,
-            exclude_paths=exclude_paths,
+            exclude_paths=merged_excludes,
             baseline_path=baseline_path,
             no_suppress=no_suppress,
         )
@@ -1715,6 +1715,7 @@ def _run_deliver_gate_inner(
         "DIFF_ANTI_CHEAT",
         "HANDOFF_",
     )
+    non_blocking_warnings: list[str] = []
     if eff_fail_on == "critical":
         crit_findings = [
             f
@@ -1738,6 +1739,9 @@ def _run_deliver_gate_inner(
             )
             or "ERROR" in item
         ]
+        crit_set = set(crit_failures)
+        non_blocking_warnings = [item for item in failures if item not in crit_set]
+        failures = crit_failures
         passed = len(crit_findings) == 0 and len(crit_failures) == 0
     else:
         passed = len(failures) == 0
@@ -1787,6 +1791,8 @@ def _run_deliver_gate_inner(
     }
     if semantic_summary:
         out["semantic_providers"] = semantic_summary
+    if non_blocking_warnings:
+        out["warnings"] = non_blocking_warnings
     if l3b_partial:
         out["skipped_engines"] = l3b_partial
     if owners_summary:

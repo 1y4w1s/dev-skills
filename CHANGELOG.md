@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-07
+
+### Added
+- **Zero-dependency property-based tests (`tests/test_properties.py`)**: Added deterministic randomized metamorphic invariants for `exclude` equivalence, `ScanContext` vs `DEV_SKILLS_NO_CTX=1` & bilingual rule parity, `ignore_rules`/`fail_on=critical` conservation, and static `.innerHTML`/`new Date(ts)` invariance.
+- **Ground-truth eval cases for `0.8.0` rules**: Added `GT-106` through `GT-113` (TP/FP pairs) in `evals/corpus_manifest.json` covering `UI_TW_ESCAPED_CLASS_LITERAL`, `UI_NONDETERMINISTIC_RENDER`, `UI_MICRO_SLOP_BORDER`, and `SEC_CLIENT_BUNDLE_SECRET`, plus regression tests in `tests/test_ui_gate.py` and `tests/test_deliver_gate.py`.
+
+### Changed
+- **Shared gate CLI/AST infrastructure (`scripts/gate_common.py`)**: Added `ScanContext.ast_cache` + `parse_python_ast_cached`, `load_locale`, `build_standard_gate_parser`, and `run_standard_gate_main`, migrating `ai_gate.py`, `db_gate.py`, `test_gate.py`, and `rel_gate.py` to eliminate ~360 lines of duplicated CLI/parser boilerplate and raising the Windows `ProcessPoolExecutor` threshold to 1200 files in `be_gate.py` and `sec_gate.py`.
+- **Docs, PRD & plan lifecycle sync**: Archived `docs/plans/v2-tiered-engine.md` to `docs/plans/done/v2-tiered-engine.md` (updated `docs/INDEX.md`), updated `docs/plans/v1-deliver-gate-prd.md` (`v0.8.0`, `CAP-03`–`CAP-05`), removed stale `data-non-tabular` reference in `docs/architecture/overview.md`, and documented `ui_runtime_probe.py` `--interact`/`--urls`/`--save`/`--compare` flags in `README.md` and `README.en.md`.
+
+### Fixed
+- **Real-repo dogfooding fixes (`deliver_gate.py`, `ui_gate.py`)**: Returned `None` instead of `"HEAD"` in `_resolve_auto_diff_base` when a git repo has no commits yet, propagated `merged_excludes` (`.dev-skills.json` `exclude`) to all underlying gates in `_run_deliver_gate_inner`, exempted `.innerHTML = ""` and static single-line string literals from `UI_DANGEROUS_HTML_SINK`, narrowed `UI_NONDETERMINISTIC_RENDER` to zero-arg `new Date()` outside JS object literals, moved non-blocking `fail_on=critical` gate messages from `failures` to `warnings` (`passed == True` iff `failures == []`), and fixed `tests/test_deliver_gate.py:405` raw-string escape warning.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added

@@ -1142,6 +1142,32 @@ class TestUiGate(unittest.TestCase):
                 sorted(w.rule_id for w in rep_warn.warnings),
                 ["UI_MICRO_SLOP_BORDER", "UI_NONDETERMINISTIC_RENDER"],
             )
+            html_safe = base / "static_inner.html"
+            html_safe.write_text(
+                '<script>el.innerHTML = ""; '
+                'box.innerHTML = \'<p class="empty">Empty</p>\';</script>',
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path_report(html_safe, lang="en").findings, [])
+            html_dyn = base / "dyn_inner.html"
+            html_dyn.write_text(
+                '<script>el.innerHTML = "<p>" + userInput + "</p>";</script>',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [f.rule_id for f in ui_gate.check_path_report(html_dyn, lang="en").findings],
+                ["UI_DANGEROUS_HTML_SINK"],
+            )
+            jsx_det = base / "Det.tsx"
+            jsx_det.write_text(
+                "export function Det({ ts }: { ts: string }) {\n"
+                "  const payload = { startedAt: new Date().toISOString() };\n"
+                "  return (<time data-p={payload.startedAt}>"
+                "{new Date(ts).toLocaleString()}</time>);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(list(ui_gate.check_path_report(jsx_det, lang="en").warnings), [])
         canary_rep = ui_gate.check_path_report(
             ROOT / "examples" / "ui-slop-before", lang="en"
         )

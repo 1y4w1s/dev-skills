@@ -60,7 +60,7 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # 全量检查（追加 semgrep / squawk / actionlint 等外部引擎；缺引擎时加 --allow-skipped-engines 输出 PARTIAL_PASS）
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
 
-# Playwright 4 视口 DOM 探针（未安装时显式返回 SKIPPED_MISSING_RUNTIME）
+# Playwright 4 视口 DOM 探针（支持 --interact / --urls / --save / --compare；未安装时显式返回 SKIPPED_MISSING_RUNTIME）
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
 # 本地增量守护进程（首次冷扫后复用 mtime 指纹缓存）

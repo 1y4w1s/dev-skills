@@ -60,7 +60,7 @@ python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclu
 # Full sweep (adds Tier 1 external engines; pass --allow-skipped-engines for PARTIAL_PASS when optional binaries are missing)
 python scripts/deliver_gate.py check . --exclude examples/ui-slop-before --exclude tests --tier full
 
-# Playwright 4-viewport DOM probe (reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
+# Playwright 4-viewport DOM probe (supports --interact / --urls / --save / --compare; reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
 python scripts/ui_runtime_probe.py examples/ui-slop-after/index.html --format json
 
 # Localhost incremental daemon (reuses mtime fingerprint cache after cold scan)
