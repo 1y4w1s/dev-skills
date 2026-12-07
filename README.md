@@ -92,7 +92,7 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 - **已上线（Active · 11）**：**1. 产品/PRD** · **2. UI/UX 设计** · **3. 系统架构** · **4. 前端工程** · **5. 后端与并发** · **6. 数据与存储** · **7. AI/RAG 工程** · **8. 安全防线** · **9. 测试/测开** · **10. DevOps 与发布** · **11. 文档与知识治理**
 - **规划中（Planned · 0）**：无
 
-工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（共 105 条已声明规则（13 条文档 + 14 条 UI + 17 条后端 + 21 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约））与 Tier 1/2 外部探针。
+工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（locales/ 共 111 条已声明规则：13 条文档 + 19 条 UI + 17 条后端 + 22 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约）与 Tier 1/2 外部探针。
 
 | 领域 / 作用 | Skill 目录 | 对应门禁脚本（规则数） |
 |---|---|---|
@@ -100,11 +100,11 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 | 产品与需求（PRD） | `skills/prd/` | `doc_gate.py --profile prd` · `handoff_gate.py` |
 | UI / UX 设计 | `skills/ux-design/` | `doc_gate.py --profile ux` · `ui_runtime_probe.py` |
 | 系统架构（ADR） | `skills/arch/` | `doc_gate.py --profile adr` · `handoff_gate.py` |
-| 前端工程 | `skills/frontend/` | `scripts/ui_gate.py`（14）· `scripts/ui_runtime_probe.py` |
+| 前端工程 | `skills/frontend/` | `scripts/ui_gate.py`（19）· `scripts/ui_runtime_probe.py` |
 | 后端与跨端契约 | `skills/backend/` | `scripts/be_gate.py`（17）· `scripts/contract_gate.py`（5） |
 | 数据库与迁移 | `skills/storage/` | `scripts/db_gate.py`（9）· `scripts/l3b_runner.py`（SQLite / `squawk`） |
 | AI / RAG 工程 | `skills/ai/` | `scripts/ai_gate.py`（8） |
-| 应用安全 | `skills/security/` | `scripts/sec_gate.py`（21）· `semgrep` · `zizmor` |
+| 应用安全 | `skills/security/` | `scripts/sec_gate.py`（22）· `semgrep` · `zizmor` |
 | 测试防作弊 | `skills/testing/` | `scripts/test_gate.py`（9）· `--diff-base` |
 | 发布与运维 | `skills/release/` | `scripts/rel_gate.py`（9）· `hadolint` · `actionlint` |
 | 文档治理与漂移审计 | `skills/docs-{init,orchestrator,worker,reviewer,audit}/` | `scripts/doc_gate.py`（13） |

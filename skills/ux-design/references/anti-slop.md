@@ -8,6 +8,11 @@
 - **Subtitle & botsplaining reflex**: cut redundant 2-line filler paragraphs that merely restate the heading, and never leak internal design notes (`"Clean modern card layout"`) into copy.
 - **Fake status & pulsing dots**: never put `animate-pulse` on static `"System Operational"` / `"Live"` badges; reserve pulse exclusively for genuine `aria-busy` loading skeletons.
 - **Stateless decoration**: remove decorative emojis in headings, tinted square icon boxes repeated identically across 3 equal cards, thick colored left-border stripes without semantic state, and hue-to-hue neon gradients (`from-purple-500 to-cyan-400`) or gradient text on body headings.
+- **Micro-restraint for dark & editorial tools**:
+  - Never pair thick `border-l-4` accent stripes with large rounded corners (`rounded-lg+`)—prefer subtle `1px` borders or flat inner pills.
+  - Eliminate stacked input borders (outer box + inner box + internal divider + top hairline) on floating composers.
+  - Omit redundant page titles when the top masthead already displays the active route/page name.
+  - Use a soft `mask-image` bottom fade on borderless long-scroll regions instead of hard bottom dividers.
 - **Equal 3-stat card reflex**: if one metric matters most, make it visually primary and demote secondary context instead of forcing 3 identical KPI boxes.
 - **Chartjunk**: drop 3D effects, heavy gridlines, redundant legends, and decorative sparklines with no scale or unit.
 - **Generic AI-admin skin**: on dense `Operate` tools, avoid the boilerplate `28px` dashboard H1 + filler subtitle + `12px` puffy white cards + unrequested forest-green/indigo accent; keep headers compact (`16–18px`), panel radii sharp (`6–8px`), and default unbranded primary actions to neutral graphite.

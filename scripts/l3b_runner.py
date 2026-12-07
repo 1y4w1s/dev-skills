@@ -364,7 +364,16 @@ def run_l3b(
         "hadolint": "scoop / brew install hadolint",
     }
     for eng, dom, cmd in specs:
-        if which_fn(eng) is None:
+        resolved_bin = None
+        if eng in {"tsc", "eslint", "stryker"}:
+            local_name = f"{eng}.cmd" if os.name == "nt" else eng
+            bin_dir = (root if root.is_dir() else root.parent) / "node_modules" / ".bin"
+            local_cand = bin_dir / local_name
+            if local_cand.is_file():
+                resolved_bin = str(local_cand)
+        if resolved_bin is None:
+            resolved_bin = which_fn(eng)
+        if resolved_bin is None:
             hint = _install_hints.get(eng)
             msg = f"{eng} binary not found on PATH"
             if hint:
@@ -375,7 +384,8 @@ def run_l3b(
                 )
             )
             continue
-        proc = runner_fn(cmd, root if root.is_dir() else root.parent)
+        run_cmd = [resolved_bin, *cmd[1:]]
+        proc = runner_fn(run_cmd, root if root.is_dir() else root.parent)
         out = (proc.stdout or proc.stderr or "").strip()[:240]
         st = "PASS" if proc.returncode == 0 else "FAIL"
         results.append(EngineResult(eng, dom, st, proc.returncode, out or st))

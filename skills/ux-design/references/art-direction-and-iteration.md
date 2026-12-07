@@ -17,5 +17,5 @@ Negative guardrails (`anti-slop.md`) raise the floor from 40 to ~78, but cannot 
 
 ## 3. Mandatory Screenshot Critique Loop (78 -> 92+ Ceiling Raiser)
 - **Never ship a flagship UI from one-shot blind code generation**: models cannot judge visual balance, cropping, or emotional tone from raw HTML/CSS alone.
-- **Inspect real pixels**: capture rendered screenshots at `1440×900` and `820×900` (plus `390×844` if mobile), audit them against the Aesthetic Direction Card, list the **top 3 visual defects** (weak focal pull, timid color/contrast, repetitive cards, awkward CJK line-breaks), and execute **>= 1 targeted visual polish pass** before handoff.
+- **Inspect real pixels + computed styles**: capture rendered screenshots at `1440×900` and `820×900` (plus `390×844` if mobile), cross-check visual judgment with `getComputedStyle`, DOM bounding rects, and RGB pixel sampling (never rely on thumbnail eyeballs alone for hairline borders or background seams), list the **top 3 visual defects**, and execute **>= 1 targeted visual polish pass** before handoff.
 - **Honest fallback**: if no browser/screenshot tool is available in the current session, explicitly report `NOT_VERIFIED_VISUALLY` and ask the owner for a screenshot pass rather than claiming high-craft visual completion.

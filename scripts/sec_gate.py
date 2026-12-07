@@ -42,6 +42,7 @@ SEC_RULE_IDS = (
     "SEC_SKILL_INJECTION_OR_EXFIL",
     "SEC_AGENT_CONFIG_LEAK",
     "SEC_AGENT_WEAK_ALLOWLIST",
+    "SEC_CLIENT_BUNDLE_SECRET",
     "SEC_DECODE_ERROR",
 )
 
@@ -3413,7 +3414,7 @@ def _scan_skill_markdown(text: str, rel: str, messages: dict[str, str]) -> list[
 def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     ext = path.suffix.lower()
     name_l = path.name.lower()
-    if name_l in {"dockerfile", "uv.lock"}:
+    if name_l in {"dockerfile", "uv.lock"} or name_l.startswith(".env"):
         return True
     if _is_skill_markdown(path, rel):
         return True
@@ -3528,6 +3529,59 @@ def _extract_vue_scripts(text: str) -> str:
             else:
                 out.append(ln)
     return "\n".join(out)
+
+_CLIENT_SECRET_VAR_RE = re.compile(
+    r"\b(?:VITE_|NEXT_PUBLIC_|PUBLIC_)[A-Z0-9_]*(?:SECRET|PRIVATE_KEY|PASSWORD|AUTH_TOKEN|ACCESS_TOKEN|SERVICE_ROLE_KEY|API_KEY)\b"
+)
+_CLIENT_SECRET_SAFE_RE = re.compile(
+    r"(?:PUBLISHABLE_KEY|PUBLIC_KEY|ANON_KEY|CLIENT_ID|TOKEN_ENDPOINT|TOKEN_URL)", re.I
+)
+_VITE_DEFINE_SECRET_RE = re.compile(
+    r"""define\s*:\s*\{[^}]*(?:SECRET|PRIVATE_KEY|PASSWORD|SERVICE_ROLE_KEY|API_KEY)\b""",
+    re.DOTALL,
+)
+
+
+def _scan_client_bundle_secrets(
+    text: str, rel: str, messages: dict[str, str]
+) -> list[Finding]:
+    out: list[Finding] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        m = _CLIENT_SECRET_VAR_RE.search(line)
+        if m and not _CLIENT_SECRET_SAFE_RE.search(m.group(0)):
+            out.append(
+                Finding(
+                    "SEC_CLIENT_BUNDLE_SECRET",
+                    "error",
+                    rel,
+                    idx,
+                    messages.get(
+                        "SEC_CLIENT_BUNDLE_SECRET",
+                        "Client-exposed env prefix embeds secret in bundle",
+                    ),
+                    m.group(0),
+                )
+            )
+    rel_l = rel.lower()
+    if any(k in rel_l for k in ("vite.config", "next.config", "webpack.config")):
+        dm = _VITE_DEFINE_SECRET_RE.search(text)
+        if dm and not _CLIENT_SECRET_SAFE_RE.search(dm.group(0)):
+            ln = text[: dm.start()].count("\n") + 1
+            out.append(
+                Finding(
+                    "SEC_CLIENT_BUNDLE_SECRET",
+                    "error",
+                    rel,
+                    ln,
+                    messages.get(
+                        "SEC_CLIENT_BUNDLE_SECRET",
+                        "Client-exposed env prefix embeds secret in bundle",
+                    ),
+                    "bundler define exposes secret",
+                )
+            )
+    return out
+
 
 def check_path_report(
     target: Path,
@@ -3735,6 +3789,9 @@ def check_path_report(
                 ]
             findings.extend(f_js_ts)
             unknowns.extend(u_js_ts)
+            findings.extend(_scan_client_bundle_secrets(text, rel, messages))
+        elif p.name.lower().startswith(".env"):
+            findings.extend(_scan_client_bundle_secrets(text, rel, messages))
         elif ext in GO_RS_EXTS:
             gr_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel

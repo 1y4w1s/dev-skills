@@ -124,6 +124,12 @@
     "SEC_AGENT_CONFIG_LEAK": "禁止提交 .claude/settings.local.json 等容易夹带明文凭据的 Agent 本地审批缓存文件",
     "SEC_AGENT_WEAK_ALLOWLIST": "禁止仅靠黑名单兜底（not in DENY_LIST）、通配符白名单（'*'）或无分隔符/前导点的 .startswith()/.endswith() 边界校验；请使用显式最小白名单与规范边界匹配",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "前端组件超过 250 行且混杂网络请求、状态 Hook 与 JSX 渲染，建议拆出独立 Hook 或子组件",
-    "CONTRACT_SCHEMA_FIELD_DRIFT": "OpenAPI Schema 必填字段或基础类型与前端 TypeScript 类型定义不一致"
+    "CONTRACT_SCHEMA_FIELD_DRIFT": "OpenAPI Schema 必填字段或基础类型与前端 TypeScript 类型定义不一致",
+    "UI_DANGEROUS_HTML_SINK": "检测到未净化的 HTML 注入汇（dangerouslySetInnerHTML / v-html / .innerHTML），须先经 DOMPurify 净化",
+    "UI_TW_ESCAPED_CLASS_LITERAL": "JS/TS 字符串中存在双反斜杠转义类名（如 \"\\\\_\\\\_\"），会导致 Tailwind v4 扫描与 DOM 输出脱节",
+    "UI_NONDETERMINISTIC_RENDER": "JSX 渲染路径直接调用 Date.now()/new Date()/Math.random()，存在水合不一致风险",
+    "UI_MICRO_SLOP_BORDER": "避免在 rounded-lg+ 大圆角卡片上叠加粗 border-l-4 强调条，改用细边框或内嵌色块",
+    "UI_EXTERNAL_CSS_IMPORT": "检测到外部 CSS @import 运行时拉取，建议本地打包或核验来源",
+    "SEC_CLIENT_BUNDLE_SECRET": "客户端暴露前缀（VITE_/NEXT_PUBLIC_/PUBLIC_）或构建 define 中包含敏感密钥，会被打进前端产物"
   }
 }

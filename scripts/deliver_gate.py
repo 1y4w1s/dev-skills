@@ -532,7 +532,7 @@ def _collect_git_diff_hunks(
         text=True,
         encoding="utf-8",
         errors="surrogateescape",
-        timeout=10,
+        timeout=25,
     )
     if st.returncode == 0:
         for line in st.stdout.splitlines():
@@ -1089,11 +1089,14 @@ def _run_deliver_gate_inner(
         ".htm",
         ".css",
         ".scss",
-        ".less",
         ".vue",
-        ".svelte",
         ".jsx",
         ".tsx",
+        ".ts",
+        ".js",
+        ".mjs",
+        ".mts",
+        ".cjs",
     }
     _switch_phase("ui_gate")
     if run_ui:
@@ -1102,7 +1105,7 @@ def _run_deliver_gate_inner(
     if run_ui and diff_active:
         ui_scanned, ui_findings, ui_unknowns, ui_err = _scan_diff_gate(
             ui_gate_mod,
-            exts={".html", ".htm", ".css", ".scss", ".less", ".vue", ".svelte", ".jsx", ".tsx"},
+            exts=ui_gate_mod.UI_EXTENSIONS,
         )
         total_scanned += ui_scanned
         all_findings.extend(_finding_to_dict("ui_gate", f, root) for f in ui_findings)
@@ -1125,6 +1128,8 @@ def _run_deliver_gate_inner(
             no_suppress=no_suppress,
         )
         no_ui = len(ui_rep.unknowns) == 1 and ui_rep.unknowns[0].rule_id == "UI_NO_SCANNED_FILES"
+        if no_ui and "ui_gate" in checked:
+            checked.remove("ui_gate")
         if not no_ui:
             total_scanned += 1
         ui_findings = _keep(ui_rep.findings)
@@ -1565,17 +1570,25 @@ def _run_deliver_gate_inner(
         if not resolved_htmls:
             failures.append("ui_runtime_probe: --require-runtime specified without --html target")
         else:
-            for html_p in resolved_htmls:
-                if not html_p.is_file():
-                    failures.append(f"ui_runtime_probe({html_p.name}): MISSING_FILE")
-                    continue
+            for html_item in resolved_htmls:
+                h_str = str(html_item)
+                if h_str.startswith(("http://", "https://")):
+                    label = h_str
+                    target_arg = h_str
+                else:
+                    html_p = Path(h_str)
+                    label = html_p.name
+                    if not html_p.is_file():
+                        failures.append(f"ui_runtime_probe({label}): MISSING_FILE")
+                        continue
+                    target_arg = str(html_p)
                 try:
-                    pr = ui_runtime_probe.probe_target(str(html_p), require_runtime=True)
+                    pr = ui_runtime_probe.probe_target(target_arg, require_runtime=True)
                 except OSError as exc:
-                    failures.append(f"ui_runtime_probe({html_p.name}): ERROR ({exc})")
+                    failures.append(f"ui_runtime_probe({label}): ERROR ({exc})")
                     continue
                 if pr.get("status") == "SKIPPED_MISSING_RUNTIME" or not pr.get("passed"):
-                    failures.append(f"ui_runtime_probe({html_p.name}): {pr.get('status')}")
+                    failures.append(f"ui_runtime_probe({label}): {pr.get('status')}")
 
     if tier in {"full", "heavy"}:
         checked.append("l3b_runner")
@@ -1664,6 +1677,35 @@ def _run_deliver_gate_inner(
         all_findings = [
             f for f in all_findings if str(f.get("rule_id", "")).upper() not in ignored_rules
         ]
+        rebuilt_failures: list[str] = []
+        filterable_gates = {
+            "doc_gate",
+            "ui_gate",
+            "be_gate",
+            "sec_gate",
+            "db_gate",
+            "test_gate",
+            "ai_gate",
+            "rel_gate",
+            "contract_gate",
+            "diff_anti_cheat",
+        }
+        for item in failures:
+            gname = item.split(":", 1)[0].strip()
+            if gname not in filterable_gates or ": ERROR" in item:
+                rebuilt_failures.append(item)
+                continue
+            rem_f = [f for f in all_findings if f.get("gate") == gname]
+            rem_u = [u for u in all_unknowns if u.get("gate") == gname]
+            if not rem_f and (not strict_unknown or not rem_u):
+                continue
+            if gname in {"diff_anti_cheat", "doc_gate"}:
+                rebuilt_failures.append(f"{gname}: {len(rem_f)} finding(s)")
+            else:
+                rebuilt_failures.append(
+                    f"{gname}: {len(rem_f)} finding(s), {len(rem_u)} unknown(s)"
+                )
+        failures = rebuilt_failures
     critical_prefixes = (
         "SEC_",
         "DB_",
@@ -1819,7 +1861,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--arch", type=Path, default=None)
         p.add_argument("--impl", type=Path, action="append", default=[])
         p.add_argument("--manifest", type=Path, default=None)
-        p.add_argument("--html", type=Path, action="append", default=[])
+        p.add_argument("--html", type=str, action="append", default=[])
         p.add_argument("--exclude", action="append", default=[])
         p.add_argument(
             "--profile", choices=["auto", "lite", "standard", "strict"], default="strict"
@@ -3424,7 +3466,7 @@ def main(argv: list[str] | None = None) -> int:
         skipped_eng = rep.get("skipped_engines") or []
         if skipped_eng:
             rendered = (
-                f"[PARTIAL_PASS] deliver_gate clean ({', '.join(rep['checked'])}); "
+                f"[PARTIAL_PASS] deliver_gate partial ({', '.join(rep['checked'])}); "
                 f"l3b_runner: PARTIAL_PASS (skipped: {', '.join(skipped_eng)})\n"
             )
         else:

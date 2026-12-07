@@ -119,6 +119,12 @@
     "SEC_AGENT_CONFIG_LEAK": "Never commit .claude/settings.local.json or agent local approval caches that can embed plaintext secrets",
     "SEC_AGENT_WEAK_ALLOWLIST": "Avoid blocklist-only authorization (not in DENY_LIST), wildcard allowlists ('*'), or unanchored .startswith()/.endswith() boundary checks; enforce explicit allowlists and canonical boundary matching",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS": "Component >250 lines mixes network fetch, state hooks, and JSX; extract hooks or subcomponents",
-    "CONTRACT_SCHEMA_FIELD_DRIFT": "OpenAPI schema required field or primitive type mismatches frontend TypeScript definition"
+    "CONTRACT_SCHEMA_FIELD_DRIFT": "OpenAPI schema required field or primitive type mismatches frontend TypeScript definition",
+    "UI_DANGEROUS_HTML_SINK": "Unsanitized HTML sink (dangerouslySetInnerHTML / v-html / .innerHTML); sanitize with DOMPurify first",
+    "UI_TW_ESCAPED_CLASS_LITERAL": "Double-escaped class literal (e.g. \"\\\\_\\\\_\") in JS/TS breaks Tailwind v4 class scanning",
+    "UI_NONDETERMINISTIC_RENDER": "Non-deterministic Date.now()/new Date()/Math.random() in JSX render risks SSR/CSR hydration mismatch",
+    "UI_MICRO_SLOP_BORDER": "Avoid thick border-l-4 paired with large rounded-lg+ corners; use subtle border or flat accent",
+    "UI_EXTERNAL_CSS_IMPORT": "External CSS @import loads third-party stylesheet at runtime; bundle locally or verify integrity",
+    "SEC_CLIENT_BUNDLE_SECRET": "Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle"
   }
 }

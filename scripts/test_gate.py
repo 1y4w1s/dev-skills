@@ -34,7 +34,7 @@ SKIP_DIRS = {
     "build",
 }
 
-JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.[jt]sx?$", re.I)
+JS_TEST_RE = re.compile(r".*\.(?:test|spec|cy)\.(?:[mc]?[jt]sx?)$", re.I)
 PY_TEST_RE = re.compile(r"^(?:test_.*|.*_test)\.py$", re.I)
 GO_RS_TEST_RE = re.compile(r".*_test\.(?:go|rs)$", re.I)
 JAVA_TEST_RE = re.compile(r".*(?:Test|Tests|IT)\.java$")
@@ -82,6 +82,16 @@ def _is_test_file(path: Path) -> bool:
     if PY_TEST_RE.match(name) or name == "conftest.py":
         return True
     if JS_TEST_RE.match(name) or GO_RS_TEST_RE.match(name) or JAVA_TEST_RE.match(name):
+        return True
+    if "__tests__" in path.parts and path.suffix.lower() in {
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".mts",
+        ".cjs",
+    }:
         return True
     return False
 
@@ -435,7 +445,7 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                 findings.append(
                     Finding(
                         "TEST_OVERMOCKED_CORE",
-                        "error",
+                        "warning",
                         rel_str,
                         node.lineno,
                         msgs["TEST_OVERMOCKED_CORE"],
@@ -507,6 +517,19 @@ def _scan_go_rs_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Fin
                     rel_str,
                     idx,
                     msgs["TEST_UNREASONED_SKIP"],
+                    line.strip()[:60],
+                )
+            )
+        if re.search(
+            r"\b(?:time\.Sleep|std::thread::sleep|thread::sleep|tokio::time::sleep)\s*\(", line
+        ):
+            findings.append(
+                Finding(
+                    "TEST_SLEEP_WAIT",
+                    "error",
+                    rel_str,
+                    idx,
+                    msgs["TEST_SLEEP_WAIT"],
                     line.strip()[:60],
                 )
             )
@@ -641,7 +664,9 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     line.strip()[:60],
                 )
             )
-        if re.search(r"\bpage\.waitForTimeout\s*\(|new\s+Promise\s*\([^)]*\bsetTimeout\b", line):
+        if re.search(
+            r"\b(?:page\.waitForTimeout|cy\.wait)\s*\(|new\s+Promise\s*\([^)]*\bsetTimeout\b", line
+        ):
             findings.append(
                 Finding(
                     "TEST_SLEEP_WAIT",
@@ -649,7 +674,7 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     rel_str,
                     idx,
                     msgs["TEST_SLEEP_WAIT"],
-                    "page.waitForTimeout()",
+                    "page.waitForTimeout() / cy.wait()",
                 )
             )
         if re.search(
@@ -709,7 +734,7 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             findings.append(
                 Finding(
                     "TEST_OVERMOCKED_CORE",
-                    "error",
+                    "warning",
                     rel_str,
                     ln,
                     msgs["TEST_OVERMOCKED_CORE"],
@@ -835,6 +860,11 @@ def check_path_report(
         all_findings, _ = gate_common.filter_baseline(
             all_findings, gate_common.load_baseline(baseline_path, expected_root=target.name)
         )
+    warnings = sorted(
+        [f for f in all_findings if f.severity == "warning"],
+        key=lambda x: (x.file, x.line, x.rule_id),
+    )
+    all_findings = [f for f in all_findings if f.severity != "warning"]
     all_findings.sort(key=lambda x: (x.file, x.line, x.rule_id))
     all_unknowns.sort(key=lambda x: (x.file, x.line, x.code))
     status = "FAIL" if all_findings else ("UNKNOWN" if all_unknowns else "PASS")
@@ -844,6 +874,7 @@ def check_path_report(
         scanned_files=len(test_files),
         findings=all_findings,
         unknowns=all_unknowns,
+        warnings=warnings,
     )
 
 

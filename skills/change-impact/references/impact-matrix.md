@@ -10,7 +10,7 @@
 | **Shared Helper / Type** | All `rg` callers, re-exports, dynamic `getattr`/string refs, unit/integration tests | Target domain + `testing` | **Two-Way** if all in-repo callers updated atomically |
 | **API Request / Response** | Frontend clients, OpenAPI/schemas, webhooks, SDK/CLI consumers, error codes | `backend` + `frontend` + `testing` | **One-Way** if external/public clients depend on removed/renamed fields |
 | **DB Schema / Migration** | ORM models, raw SQL queries, backfill scripts, downgrade/replay parity, indexes | `storage` + `backend` + `testing` | **One-Way** for destructive drops, non-null without default, or type narrowing |
-| **Shared UI Component / Token** | All route pages, dark/editorial modes, CSS specificity, mobile `44x44px` hit targets | `ux-design` + `frontend` | **Two-Way** if verified across affected viewports via `ui_runtime_probe` |
+| **Shared UI Component / Token** | All route pages, dark/editorial modes, CSS specificity, KeepAlive duplicate IDs, dual-mounted rail/drawer state, pre-mount jank, responsive test lock-in, `44x44px` hit targets | `ux-design` + `frontend` | **Two-Way** if verified across affected viewports + before/after baseline (`--save`/`--compare`) |
 | **Global Config / CI / Env** | `.github/workflows/*`, `pyproject.toml`, `.env*` templates, deploy manifests | `release` + `security` | **One-Way** if secrets, permissions, or release pipelines change |
 
 ## 2. Pre-Edit Output Contract (Keep Concise)

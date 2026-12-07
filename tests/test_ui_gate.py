@@ -196,7 +196,15 @@ class TestUiGate(unittest.TestCase):
             found_rules = {f.rule_id for f in findings}
             self.assertEqual(
                 found_rules,
-                set(ui_gate.UI_RULE_IDS) - {"UI_GIANT_COMPONENT_OR_MIXED_CONCERNS"},
+                set(ui_gate.UI_RULE_IDS)
+                - {
+                    "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+                    "UI_DANGEROUS_HTML_SINK",
+                    "UI_TW_ESCAPED_CLASS_LITERAL",
+                    "UI_NONDETERMINISTIC_RENDER",
+                    "UI_MICRO_SLOP_BORDER",
+                    "UI_EXTERNAL_CSS_IMPORT",
+                },
             )
             details = {f.detail for f in findings}
             for expected in (
@@ -901,8 +909,8 @@ class TestUiGate(unittest.TestCase):
     def test_single_file_unsupported_ext_gbk_exclude_and_self_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            ts_file = base / "plain.ts"
-            ts_file.write_text("export const x = 1;", encoding="utf-8")
+            ts_file = base / "plain.py"
+            ts_file.write_text("x = 1\n", encoding="utf-8")
             rep_ts = ui_gate.check_path_report(ts_file, lang="zh-CN")
             self.assertEqual(rep_ts.status, "UNKNOWN")
             self.assertEqual(rep_ts.unknowns[0].rule_id, "UI_NO_SCANNED_FILES")
@@ -1092,6 +1100,54 @@ class TestUiGate(unittest.TestCase):
             rep_clean = ui_gate.check_path_report(clean, lang="en")
             self.assertEqual(rep_clean.status, "PASS")
             self.assertEqual(list(rep_clean.warnings), [])
+
+    def test_modern_framework_rules_ts_classes_xss_noreferrer_and_canary(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ts_bad = base / "tokens.ts"
+            ts_bad.write_text(
+                'export const cls = "insp\\\\_\\\\_foot transition-all";\n'
+                "el.innerHTML = userHtml;\n",
+                encoding="utf-8",
+            )
+            rep_ts = ui_gate.check_path_report(ts_bad, lang="en")
+            self.assertEqual(
+                sorted(f.rule_id for f in rep_ts.findings),
+                [
+                    "UI_DANGEROUS_HTML_SINK",
+                    "UI_TRANSITION_ALL",
+                    "UI_TW_ESCAPED_CLASS_LITERAL",
+                ],
+            )
+            jsx_ok = base / "Safe.tsx"
+            jsx_ok.write_text(
+                "export function Safe({ html }: { html: string }) {\n"
+                '  return (<a href="https://example.com" target="_blank" rel="noreferrer">x</a>);\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path_report(jsx_ok, lang="en").status, "PASS")
+            jsx_warn = base / "Warn.tsx"
+            jsx_warn.write_text(
+                "export function Warn({ html }: { html: string }) {\n"
+                '  return (<div className="border-l-4 rounded-xl" '
+                "dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }}>"
+                "{Date.now()}</div>);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep_warn = ui_gate.check_path_report(jsx_warn, lang="en")
+            self.assertEqual(rep_warn.status, "PASS")
+            self.assertEqual(
+                sorted(w.rule_id for w in rep_warn.warnings),
+                ["UI_MICRO_SLOP_BORDER", "UI_NONDETERMINISTIC_RENDER"],
+            )
+        canary_rep = ui_gate.check_path_report(
+            ROOT / "examples" / "ui-slop-before", lang="en"
+        )
+        self.assertEqual(canary_rep.status, "FAIL")
+        self.assertGreaterEqual(len(canary_rep.findings), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -52,6 +52,9 @@ DOM_AUDIT_JS = """
 (opts) => {
   const checkHitTargets = Boolean(opts && opts.checkHitTargets);
   const isReducedMotion = Boolean(opts && opts.isReducedMotion);
+  const compactWaiverSelectors = Array.isArray(opts && opts.compactWaiverSelectors)
+    ? opts.compactWaiverSelectors
+    : [];
   const toLinear = (c) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
@@ -186,7 +189,10 @@ DOM_AUDIT_JS = """
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       const isPrimary = el.matches('[data-primary], .btn-primary, [type="submit"]');
-      const isCompact = el.hasAttribute('data-compact-target') && !isPrimary;
+      const isWaivedCompact = compactWaiverSelectors.some((ws) => {
+        try { return el.matches(ws); } catch (_e) { return false; }
+      });
+      const isCompact = el.hasAttribute('data-compact-target') && isWaivedCompact && !isPrimary;
       const minFloor = isCompact ? 36 : 44;
       let compactGapFail = false;
       if (isCompact) {
@@ -236,7 +242,6 @@ DOM_AUDIT_JS = """
   };
   for (const el of queryAllDeep('td, [role="cell"]')) {
     if (checkedNumEls.has(el) || el.querySelector(numSel)) continue;
-    if (el.hasAttribute('data-non-tabular') || el.closest('[data-non-tabular]')) continue;
     const txt = (el.textContent || '').trim();
     if (!txt || !numericTextRe.test(txt)) continue;
     const fvn = getComputedStyle(el).fontVariantNumeric || '';
@@ -293,17 +298,28 @@ DOM_AUDIT_JS = """
 
   const activeMotionUnderReduced = [];
   if (isReducedMotion) {
+    const allowedReducedProps = new Set([
+      'opacity', 'color', 'background-color', 'border-color',
+      'fill', 'stroke', 'box-shadow', 'filter'
+    ]);
     for (const el of queryAllDeep('*')) {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       const cs = getComputedStyle(el);
       const tProp = (cs.transitionProperty || 'none').trim().toLowerCase();
+      const tProps = tProp.split(',').map((s) => s.trim()).filter(Boolean);
       const tDur = tProp !== 'none' ? parseMaxSec(cs.transitionDuration) : 0;
       const aDur = cs.animationName !== 'none' ? parseMaxSec(cs.animationDuration) : 0;
-      const isAllowedOpacityFade = tProp === 'opacity' && tDur <= 0.16 && aDur <= 0.05;
-      if (!isAllowedOpacityFade && (tDur > 0.05 || aDur > 0.05)) {
+      const isAllowedVisualFade = (
+        tProps.length > 0 &&
+        tProps.every((p) => allowedReducedProps.has(p)) &&
+        tDur <= 0.21 &&
+        aDur <= 0.05
+      );
+      if (!isAllowedVisualFade && (tDur > 0.05 || aDur > 0.05)) {
         activeMotionUnderReduced.push({
           tag: el.tagName.toLowerCase(),
+          transitionProperty: tProp,
           transitionDuration: cs.transitionDuration,
           animationDuration: cs.animationDuration,
         });
@@ -354,6 +370,11 @@ DOM_AUDIT_JS = """
     if (r.width <= 0 || r.height <= 0) continue;
     if (cs.display === "none" || cs.visibility === "hidden") continue;
     const txt = (el.innerText || el.value || "").trim();
+    const imgAlt = Array.from(el.querySelectorAll("img[alt], svg[aria-label], svg title"))
+      .map((n) => (
+        n.getAttribute("alt") || n.getAttribute("aria-label") || n.textContent || ""
+      ).trim())
+      .find(Boolean) || "";
     const al = (
       el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")
       || el.getAttribute("title") || ""
@@ -361,7 +382,18 @@ DOM_AUDIT_JS = """
     const id = el.getAttribute("id");
     const sel = id ? ("label[for=" + CSS.escape(id) + "]") : "";
     const hasLbl = sel ? Boolean(document.querySelector(sel)) : false;
-    if (!txt && !al && !hasLbl) missingA11y.push({ tag: el.tagName.toLowerCase(), id: id || null });
+    if (!txt && !imgAlt && !al && !hasLbl) {
+      missingA11y.push({ tag: el.tagName.toLowerCase(), id: id || null });
+    }
+  }
+
+  const seenDomIds = new Set();
+  const duplicateIds = [];
+  for (const el of queryAllDeep("[id]")) {
+    const idv = (el.getAttribute("id") || "").trim();
+    if (!idv) continue;
+    if (seenDomIds.has(idv)) duplicateIds.push(idv);
+    else seenDomIds.add(idv);
   }
 
   return {
@@ -373,6 +405,7 @@ DOM_AUDIT_JS = """
     low_contrast: lowContrast.slice(0, 20),
     skipped_contrast_count: skippedContrastCount,
     missing_accessible_names: missingA11y.slice(0, 20),
+    duplicate_ids: duplicateIds.slice(0, 20),
     cross_origin_iframes: crossOriginIframes,
     active_motion_under_reduced_motion: activeMotionUnderReduced.slice(0, 20),
     nowrap_audit: {
@@ -450,11 +483,36 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
         "reset",
         "logout",
         "sign out",
+        "publish",
+        "pay",
+        "approve",
+        "archive",
+        "send",
+        "confirm",
+        "submit",
         "删除",
         "重置",
         "退出",
         "注销",
+        "发布",
+        "结算",
+        "提交",
+        "确认",
+        "支付",
+        "归档",
     )
+    if hasattr(page, "route"):
+        try:
+            page.route(
+                "**/*",
+                lambda route: (
+                    route.continue_()
+                    if getattr(route.request, "method", "GET") in {"GET", "HEAD", "OPTIONS"}
+                    else route.abort()
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            issues.append({"kind": "interaction_route_guard_error", "detail": str(exc)[:100]})
     try:
         btns = page.locator("button:visible, [role='button']:visible")
         count = min(btns.count(), 8)
@@ -527,13 +585,47 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
     return issues
 
 
+def _load_compact_waivers(target: str) -> list[str]:
+    from datetime import date
+
+    start = Path.cwd()
+    if not target.startswith(("http://", "https://")):
+        p = Path(target).resolve()
+        start = p.parent if p.is_file() else p
+    today = date.today().isoformat()
+    for base in (start, *start.parents):
+        wf = base / ".ui-waivers.json"
+        if wf.is_file():
+            try:
+                raw = json.loads(wf.read_text(encoding="utf-8"))
+                items = raw.get("compact_targets", []) if isinstance(raw, dict) else raw
+                if not isinstance(items, list):
+                    return []
+                out: list[str] = []
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    sel = str(item.get("selector") or "").strip()
+                    reason = str(item.get("reason") or "").strip()
+                    exp = str(item.get("expires") or "").strip()
+                    if sel and reason and (not exp or exp >= today):
+                        out.append(sel)
+                return out
+            except (OSError, ValueError):
+                return []
+    return []
+
+
 def probe_target(
     target: str,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
     axe_script_path: Path | None = None,
     require_runtime: bool = False,
+    interact: bool = False,
+    compact_waivers: list[str] | None = None,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
+    eff_waivers = compact_waivers if compact_waivers is not None else _load_compact_waivers(target)
     pw_mod = playwright_loader()
     if pw_mod is None:
         return {
@@ -590,11 +682,12 @@ def probe_target(
                         {
                             "checkHitTargets": vp["check_hit_targets"],
                             "isReducedMotion": vp["reduced_motion"] == "reduce",
+                            "compactWaiverSelectors": eff_waivers,
                         },
                     )
                     interaction_issues = (
                         _run_safe_interaction_probe(page)
-                        if vp["name"] == "desktop_1440x900"
+                        if interact and vp["name"] == "desktop_1440x900"
                         else []
                     )
                     axe_violations: list[dict[str, Any]] = []
@@ -642,6 +735,7 @@ def probe_target(
                     or bool(dom_metrics["missing_tabular_nums"])
                     or bool(dom_metrics["low_contrast"])
                     or bool(dom_metrics.get("missing_accessible_names"))
+                    or bool(dom_metrics.get("duplicate_ids"))
                     or bool(reduced_violations)
                     or bool(interaction_issues)
                     or bool(axe_violations)
@@ -668,7 +762,7 @@ def probe_target(
         for vp in results
     )
     any_unknown = axe_missing_under_req or any(
-        vp.get("skipped_contrast_count", 0) > 0 or vp.get("cross_origin_iframes", 0) > 0
+        vp.get("cross_origin_iframes", 0) > 0
         for vp in results
     )
     if any_fail:
@@ -680,7 +774,7 @@ def probe_target(
             (
                 "axe-core runtime unavailable under --require-runtime."
                 if axe_missing_under_req
-                else "Skipped contrast (gradient/image) or cross-origin iframe."
+                else "Cross-origin iframe encountered."
             ),
         )
     else:
@@ -709,6 +803,28 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit 3 if Playwright/Chromium is missing instead of returning explicit SKIPPED.",
     )
+    parser.add_argument(
+        "--interact",
+        action="store_true",
+        help="Enable bounded opt-in click/keyboard probing on desktop viewport (non-GET blocked).",
+    )
+    parser.add_argument(
+        "--save",
+        type=Path,
+        default=None,
+        help="Save probe JSON report as a visual/DOM baseline.",
+    )
+    parser.add_argument(
+        "--compare",
+        type=Path,
+        default=None,
+        help="Compare current probe report against a saved baseline JSON and fail on regressions.",
+    )
+    parser.add_argument(
+        "--urls",
+        default="",
+        help="Comma-separated list of additional routes/URLs to probe in the same run.",
+    )
     return parser
 
 
@@ -723,12 +839,12 @@ def run_self_test(
         good.write_text(
             "<!doctype html><html lang='en'><head><title>Self Test</title></head>"
             "<body style='background:#0b0c10;color:#ffffff'><main>"
-            "<button data-compact-target style='width:38px;height:38px;color:#fff;"
+            "<button style='width:46px;height:46px;color:#fff;"
             "background:#1f2937'>Go</button>"
             "<span style='display:inline-block;padding:4px 8px;"
             "background:rgba(255,255,255,0.08);color:#ffffff'>Chip</span>"
             "<table><tr><td style='font-variant-numeric:tabular-nums'>1,234</td>"
-            "<td data-non-tabular>2024</td></tr></table>"
+            "<td style='font-variant-numeric:tabular-nums'>2024</td></tr></table>"
             "</main></body></html>",
             encoding="utf-8",
         )
@@ -768,6 +884,42 @@ def run_self_test(
         return 0 if ok else 1
 
 
+def _compare_against_baseline(
+    report: dict[str, Any], baseline: dict[str, Any]
+) -> list[dict[str, Any]]:
+    base_vps = {
+        vp.get("viewport"): vp
+        for vp in baseline.get("viewports", [])
+        if isinstance(vp, dict)
+    }
+    regressions: list[dict[str, Any]] = []
+    metric_keys = (
+        "horizontal_overflow_px",
+        "broken_images",
+        "distorted_images",
+        "small_hit_targets",
+        "missing_tabular_nums",
+        "low_contrast",
+        "missing_accessible_names",
+        "duplicate_ids",
+        "active_motion_under_reduced_motion",
+        "axe_violations",
+    )
+    for vp in report.get("viewports", []):
+        vname = vp.get("viewport")
+        bvp = base_vps.get(vname, {})
+        for mk in metric_keys:
+            cur_val = vp.get(mk)
+            old_val = bvp.get(mk)
+            cur_n = cur_val if isinstance(cur_val, (int, float)) else len(cur_val or [])
+            old_n = old_val if isinstance(old_val, (int, float)) else len(old_val or [])
+            if cur_n > old_n:
+                regressions.append(
+                    {"viewport": vname, "metric": mk, "baseline": old_n, "current": cur_n}
+                )
+    return regressions
+
+
 def main(
     argv: list[str] | None = None,
     playwright_loader: Callable[[], Any | None] = _default_playwright_loader,
@@ -777,15 +929,65 @@ def main(
     args = build_parser().parse_args(argv)
     if args.target == "self-test":
         return run_self_test(playwright_loader=playwright_loader)
+    targets = [args.target] + [u.strip() for u in (args.urls or "").split(",") if u.strip()]
     try:
-        report = probe_target(
-            args.target,
-            playwright_loader=playwright_loader,
-            require_runtime=args.require_runtime,
-        )
+        reports = [
+            probe_target(
+                t,
+                playwright_loader=playwright_loader,
+                require_runtime=args.require_runtime,
+                interact=args.interact,
+            )
+            for t in targets
+        ]
     except FileNotFoundError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
+
+    if len(reports) == 1:
+        report = reports[0]
+    else:
+        any_fail = any(r.get("status") == "FAIL" for r in reports)
+        any_err = any(r.get("status") == "ERROR" for r in reports)
+        any_skip = any(r.get("status") == "SKIPPED_MISSING_RUNTIME" for r in reports)
+        any_unk = any(r.get("status") == "UNKNOWN" for r in reports)
+        agg_status = (
+            "ERROR" if any_err else
+            "FAIL" if any_fail else
+            "SKIPPED_MISSING_RUNTIME" if any_skip else
+            "UNKNOWN" if any_unk else "PASS"
+        )
+        report = {
+            "status": agg_status,
+            "passed": agg_status == "PASS" if agg_status in {"PASS", "FAIL", "ERROR"} else None,
+            "target": ", ".join(targets),
+            "reason": "; ".join(r.get("reason", "") for r in reports if r.get("reason")),
+            "viewports": [
+                {**vp, "target": r.get("target")}
+                for r in reports
+                for vp in r.get("viewports", [])
+            ],
+            "routes": reports,
+        }
+
+    if args.compare is not None:
+        try:
+            baseline_data = json.loads(args.compare.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] Cannot read baseline {args.compare}: {exc}", file=sys.stderr)
+            return 2
+        regs = _compare_against_baseline(report, baseline_data)
+        report["diff_regressions"] = regs
+        if regs and report.get("status") == "PASS":
+            report["status"] = "FAIL"
+            report["passed"] = False
+            report["reason"] = f"Visual/DOM baseline regressions: {len(regs)}"
+
+    if args.save is not None:
+        args.save.parent.mkdir(parents=True, exist_ok=True)
+        args.save.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
 
     if args.format == "json":
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -799,8 +1001,12 @@ def main(
             print(f"[UNKNOWN] {report['reason']}")
         elif status == "PASS":
             total_skipped = sum(vp.get("skipped_contrast_count", 0) for vp in report["viewports"])
-            note = f" (skipped_contrast={total_skipped})" if total_skipped else ""
-            print(f"[PASS] runtime probe clean across {len(report['viewports'])} viewports{note}")
+            note = f" (skipped_contrast_gradient={total_skipped})" if total_skipped else ""
+            vp_names = ", ".join(vp["viewport"] for vp in report["viewports"])
+            print(
+                f"[PASS] runtime probe clean across {len(report['viewports'])} viewports "
+                f"({vp_names}){note}"
+            )
         else:
             print(f"[FAIL] runtime probe detected defects on {report['target']}")
             for vp in report["viewports"]:

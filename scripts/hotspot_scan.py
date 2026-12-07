@@ -27,7 +27,7 @@ SKIP_DIRS = be_gate.SKIP_DIRS | {
 }
 CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx"}
 JS_IMPORT_RE = re.compile(
-    r"""\b(?:import\s+[^;]*?\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]"""
+    r"""\b(?:import\s+[^;]*?\s+from\s+|export\s+(?:\*|\{[^}]*\})\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]"""
 )
 ENTRY_STEMS = {"main", "app", "index", "__init__", "__main__", "cli", "server", "desktop_core"}
 

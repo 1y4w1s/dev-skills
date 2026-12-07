@@ -1039,62 +1039,65 @@ def check_repo(
                     )
                 )
 
-        elif (
-            profile == "ux"
-            and not is_exempt_doc
-            and ("ux" in rel_str.lower() or "design" in rel_str.lower())
-        ):
-            profile_matched_count += 1
+        elif profile == "ux" and not is_exempt_doc:
             body_text = chr(10).join(txt for _, txt in body_visible)
             low_ux = body_text.lower()
-            if "surface" not in low_ux:
-                findings.append(
-                    Finding(
-                        "DOC_PROFILE_MISSING",
-                        "error",
-                        rel_str,
-                        1,
-                        messages["DOC_PROFILE_MISSING"],
-                        "profile=ux missing=Surface Mode",
+            is_ux_doc = (
+                "ux" in rel_str.lower()
+                or "design" in rel_str.lower()
+                or "surface mode" in low_ux
+                or "sm-0" in low_ux
+            )
+            if is_ux_doc:
+                profile_matched_count += 1
+                if "surface" not in low_ux:
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            "profile=ux missing=Surface Mode",
+                        )
                     )
-                )
-            if "oklch" not in low_ux and "contrast" not in low_ux and "对比度" not in body_text:
-                findings.append(
-                    Finding(
-                        "DOC_PROFILE_MISSING",
-                        "error",
-                        rel_str,
-                        1,
-                        messages["DOC_PROFILE_MISSING"],
-                        "profile=ux missing=OKLCH/Contrast",
+                if "oklch" not in low_ux and "contrast" not in low_ux and "对比度" not in body_text:
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            "profile=ux missing=OKLCH/Contrast",
+                        )
                     )
-                )
-            if (
-                "6-state" not in low_ux
-                and "六态" not in body_text
-                and not all(k in low_ux for k in ("loading", "empty", "error"))
-            ):
-                findings.append(
-                    Finding(
-                        "DOC_PROFILE_MISSING",
-                        "error",
-                        rel_str,
-                        1,
-                        messages["DOC_PROFILE_MISSING"],
-                        "profile=ux missing=6-state matrix",
+                if (
+                    "6-state" not in low_ux
+                    and "六态" not in body_text
+                    and not all(k in low_ux for k in ("loading", "empty", "error"))
+                ):
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            "profile=ux missing=6-state matrix",
+                        )
                     )
-                )
-            if chr(124) not in body_text:
-                findings.append(
-                    Finding(
-                        "DOC_PROFILE_MISSING",
-                        "error",
-                        rel_str,
-                        1,
-                        messages["DOC_PROFILE_MISSING"],
-                        "profile=ux missing markdown table",
+                if chr(124) not in body_text:
+                    findings.append(
+                        Finding(
+                            "DOC_PROFILE_MISSING",
+                            "error",
+                            rel_str,
+                            1,
+                            messages["DOC_PROFILE_MISSING"],
+                            "profile=ux missing markdown table",
+                        )
                     )
-                )
 
     _prewarm_ignored_cache(
         repo_root,

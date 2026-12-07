@@ -25,5 +25,5 @@
   - Lock KPI strip and row heights across states (`0px` shift); unboxed centered Empty + reset CTA; Error left `3px` crimson rail + structured mono diagnostic code + retry; Partial toolbar chip + `>=24px` in-cell retry (no full-width banner).
   - Pure neutral graphite (`0.085`/`0.055`) `9px`/`7px` skeleton bars (`prefers-reduced-motion` static); fold secondary columns inline on every row at `<=860px`, clamp dirty titles to 2 lines, omit letter-monogram avatars beside full names.
 - **`SM-15` Mobile Narrow & Touch**:
-  - Enforce `>=44×44px` hard floor on mobile rows, nav, close/back, and footer actions (or wrap compact `36–43px` non-primary inline pills with `data-compact-target` and `>=8px` gap per `color-and-type.md` §3).
+  - Enforce `>=44×44px` hard floor on mobile rows, nav, close/back, and footer actions (any compact `36–43px` non-primary pill with `data-compact-target` and `>=8px` gap must also be registered in `.ui-waivers.json` per `color-and-type.md` §3).
   - Dual-ring `:focus-visible` on dark solid primary buttons, `viewport-fit=cover` + `env(safe-area-inset-bottom)` on bottom bars/sheets, zero horizontal overflow at `375`/`390px`.

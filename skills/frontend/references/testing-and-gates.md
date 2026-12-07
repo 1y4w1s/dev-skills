@@ -16,12 +16,13 @@ Framework-agnostic contracts grounded in Kent C. Dodds (*The Testing Trophy*, *T
 
 ## 3. Boundary-Only Mocking & Strict Isolation
 - **Mock only external boundaries**: intercept only network/HTTP boundaries (MSW, `page.route`, loopback fixture server), system clocks, or non-deterministic randomness; never mock the module under test's own internal helpers, reducers, or state store.
+- **No mock-to-library semantic drift**: unit-test mocks of framework/query hooks must match real runtime defaults (e.g., in TanStack Query v5, `enabled: false` defaults `isPending: true`—mocking `isPending: false` produces false-green unit tests and blank screens on device).
 - **Hermetic test isolation**: every test must run in a clean `BrowserContext` / storage / URL state with zero cross-test ordering dependence; running any single test alone, in reverse order, or twice consecutively must yield identical pass results and leave zero temp files, leaked threads, or bound ports behind.
 
 ## 4. Negative-Control / Canary Discipline (Anti-False-Green)
 - **Full action-matrix negative paths**: cover failure, validation, or cancel paths for **every state-mutating user action** (query, create, update, delete)—never treat a single list-500 test as sufficient negative coverage.
-- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against known-bad canary fixtures (`examples/ui-slop-before` or invalid form/API payloads) so every core validation and primary error path is proven to fail when broken.
-- **Zero fake greens & HTTP runtime parity**: never treat `SKIPPED`, empty test bodies, swallowed `try/catch` assertions, or tautological checks as `PASS`. For apps calling `fetch('/api/...')`, run `scripts/ui_runtime_probe.py` against a served HTTP URL with `--require-runtime` (never `file://` or silent `SKIPPED_MISSING_RUNTIME`).
+- **Prove every gate and suite can fail**: verify critical E2E suites and quality gates against known-bad canary fixtures (`examples/ui-slop-before` with `--no-suppress` or invalid form/API payloads) so every core validation and primary error path is proven to fail when broken.
+- **Zero fake greens & HTTP runtime parity**: never treat `SKIPPED`, empty test bodies, swallowed `try/catch` assertions, or tautological checks as `PASS`. In repos with native Vitest/Playwright + live browser, prefer native suites + live browser checks; for standalone/API-calling HTML, run `scripts/ui_runtime_probe.py <served-http-url> --require-runtime` (never `file://`; use `--urls` for multi-route and `--save`/`--compare` for baseline diffing).
 
 ## 5. Anti-Dogma Guardrails
 - **No 100% coverage KPI worship**: do not write meaningless getter tests or internal-state assertions just to inflate line coverage.

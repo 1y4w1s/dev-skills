@@ -18,5 +18,6 @@
    - For async/UI races, trace request cancellation (`AbortController`), stale closures, or out-of-order responses.
 3. **Boundary & Environment Diffing**:
    - Compare working vs. failing environments explicitly: Python/Node version, `cwd`, env vars, Windows vs. POSIX paths/encodings, and dependency versions.
+   - In browser debugging, check persistent client state (`serviceWorker` cache, `localStorage`/`IndexedDB` schema drift) and dev-HMR vs. production-preview build differences (e.g., Tailwind v4 class scanning).
 4. **Chesterton's Fence**:
    - Before deleting or bypassing a guard/check during a bugfix, read its surrounding code or `git log -S` to confirm why it existed.

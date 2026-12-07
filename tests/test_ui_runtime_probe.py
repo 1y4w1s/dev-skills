@@ -369,5 +369,41 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertEqual(rep["status"], "UNKNOWN")
             self.assertIsNone(rep["passed"])
 
+    def test_gradient_skip_does_not_unknown_and_baseline_compare_detects_regression(self) -> None:
+        grad_metrics = {**CLEAN_METRICS, "skipped_contrast_count": 3}
+
+        class _GradPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _FakeBrowser(grad_metrics))
+                        ch = type("Ch", (), {"launch": lnch})
+                        return type("P", (), {"chromium": ch})()
+
+                    def __exit__(self_inner, *_a):
+                        return None
+
+                return _C()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(
+                str(html), playwright_loader=lambda: _GradPW(), require_runtime=False
+            )
+            self.assertEqual(rep["status"], "PASS")
+            bl = Path(tmp) / "baseline.json"
+            bl.write_text(json.dumps(rep), encoding="utf-8")
+            cur_bad = {
+                **rep,
+                "viewports": [
+                    {**vp, "duplicate_ids": ["dup-id"]} for vp in rep["viewports"]
+                ],
+            }
+            regs = ui_runtime_probe._compare_against_baseline(cur_bad, rep)
+            self.assertEqual(len(regs), 5)
+            self.assertEqual(regs[0]["metric"], "duplicate_ids")
+
+
 if __name__ == "__main__":
     unittest.main()

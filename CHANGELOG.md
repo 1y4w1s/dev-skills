@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-07
+
+### Added
+- **Modern framework & UX micro-slop gates**: Added `UI_TW_ESCAPED_CLASS_LITERAL`, `UI_NONDETERMINISTIC_RENDER`, and `UI_MICRO_SLOP_BORDER` in `scripts/ui_gate.py`, `SEC_CLIENT_BUNDLE_SECRET` in `scripts/sec_gate.py`, and `duplicate_ids` DOM check plus `--interact` / `--save` / `--compare` / `--urls` modes in `scripts/ui_runtime_probe.py` with locale entries in `locales/en.json` and `locales/zh-CN.json` (`111` total declared rules).
+- **Cross-stack & brownfield skill guidance**: Added framework mock-drift, Tailwind v4 literal class scanning, micro-slop border/frame restraint, brownfield UI pre-mount/Keep-Alive/ID-collision contracts, and computed-style/pixel-sampling visual verification across `skills/frontend/`, `skills/ux-design/`, `skills/change-impact/`, `skills/systematic-debugging/`, and `skills/router/`.
+
+### Changed
+- **Runtime probe & test gate precision**: Relaxed `prefers-reduced-motion: reduce` in `scripts/ui_runtime_probe.py` to allow `<=200ms` non-layout color/opacity transitions, removed `data-non-tabular` and enforced `.ui-waivers.json` for `data-compact-target`, listed all 5 viewport names in PASS reports, expanded `scripts/test_gate.py` for Cypress/Go/Rust sleep and test paths while downgrading `TEST_OVERMOCKED_CORE` to a non-blocking warning, and raised `git status` timeout to 25s in `scripts/deliver_gate.py`.
+
+### Fixed
+- **Gate false negatives, false positives & CLI deadlocks**: Fixed `deliver_gate.py --require-runtime --html` URL handling (`type=str`), `.ts/.js/.mjs/.mts/.cjs` UI scanning parity, `ignore_rules` failure pruning, and `PARTIAL_PASS` wording; removed `gate-ignore` suppressions from `examples/ui-slop-before/index.html` (excluded in `.github/workflows/ci.yml`); fixed gradient contrast `UNKNOWN` forcing, icon-button `alt`/`aria-label`/`title` detection, `overflow-x-auto` / `rel="noreferrer"` / sanitized `dangerouslySetInnerHTML` false positives, local `node_modules/.bin` resolution in `scripts/l3b_runner.py`, barrel re-exports in `scripts/hotspot_scan.py`, and `--profile ux` body matching in `scripts/doc_gate.py`.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

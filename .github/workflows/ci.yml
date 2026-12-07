@@ -81,7 +81,7 @@ jobs:
         run: |
           python evals/run_eval.py validate
           python scripts/native_lint.py check . --require-runtime
-          python scripts/deliver_gate.py check . --tier full --allow-skipped-engines --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
+          python scripts/deliver_gate.py check . --tier full --allow-skipped-engines --exclude examples/ui-slop-before --prd docs/plans/v1-deliver-gate-prd.md --arch docs/architecture/overview.md --impl scripts/deliver_gate.py
       - name: Negative-control gate checks (must FAIL on known-bad targets)
         shell: bash
         run: |

@@ -1660,6 +1660,18 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(rep_ctx["failures"], rep_no_ctx["failures"])
             self.assertEqual(rep_ctx["unknowns"], rep_no_ctx["unknowns"])
 
+    def test_ignore_rules_clears_matching_failures_without_ghost_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "index.html").write_text("<img src='a.png'>", encoding="utf-8")
+            (repo / ".dev-skills.json").write_text(
+                json.dumps({"ignore_rules": ["UI_IMG_MISSING_ALT"]}), encoding="utf-8"
+            )
+            rep = deliver_gate.run_deliver_gate(repo, profile="lite")
+            self.assertEqual(rep["status"], "PASS", rep)
+            self.assertTrue(rep["passed"])
+            self.assertEqual(rep["failures"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

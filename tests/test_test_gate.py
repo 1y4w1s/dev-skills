@@ -44,8 +44,12 @@ class TestTestGate(unittest.TestCase):
             p.write_text(bad_py, encoding="utf-8")
             rep = test_gate.check_path_report(p, lang="en")
             self.assertEqual(rep.status, "FAIL")
-            expected = set(test_gate.TEST_RULE_IDS) - {"TEST_DECODE_ERROR"}
+            expected = set(test_gate.TEST_RULE_IDS) - {
+                "TEST_DECODE_ERROR",
+                "TEST_OVERMOCKED_CORE",
+            }
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
+            self.assertEqual([w.rule_id for w in rep.warnings], ["TEST_OVERMOCKED_CORE"])
             js = base / "app.spec.ts"
             js.write_text(
                 chr(10).join(
@@ -318,6 +322,21 @@ class TestTestGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(test_gate.check_path_report(java_ok, lang="en").status, "PASS")
+
+            cy_bad = base / "login.cy.ts"
+            cy_bad.write_text("it('waits', () => { cy.wait(500); expect(res).toBe(2); });\n")
+            rep_cy = test_gate.check_path_report(cy_bad, lang="en")
+            self.assertEqual([f.rule_id for f in rep_cy.findings], ["TEST_SLEEP_WAIT"])
+
+            overmock = base / "mock.spec.mts"
+            overmock.write_text(
+                "it('m', () => {\n"
+                "  vi.mock('a'); vi.mock('b'); vi.mock('c'); expect(res).toBe(2);\n"
+                "});\n"
+            )
+            rep_mock = test_gate.check_path_report(overmock, lang="en")
+            self.assertEqual(rep_mock.status, "PASS")
+            self.assertEqual([w.rule_id for w in rep_mock.warnings], ["TEST_OVERMOCKED_CORE"])
 
 
 if __name__ == "__main__":

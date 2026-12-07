@@ -161,6 +161,7 @@ class TestSecGate(unittest.TestCase):
             )
             (base / ".claude").mkdir()
             (base / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
+            (base / ".env.local").write_text("VITE_API_SECRET=sk_live_123\n", encoding="utf-8")
             items = sec_gate.check_path(base, lang="en")
             found = {i.rule_id for i in items}
             self.assertEqual(found, set(sec_gate.SEC_RULE_IDS))
@@ -1744,6 +1745,18 @@ class TestSecGate(unittest.TestCase):
             self.assertTrue(hits, rep.findings)
             roles = [st.role for st in hits[0].trace]
             self.assertEqual(roles, ["source", "propagator", "sink"], hits[0].trace)
+
+    def test_client_bundle_secret_flags_vite_and_next_public_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / ".env.local").write_text(
+                "VITE_API_SECRET=sk_live_123456\nVITE_PUBLIC_KEY=pk_ok\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(base, lang="en")
+            hits = [f for f in rep.findings if f.rule_id == "SEC_CLIENT_BUNDLE_SECRET"]
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0].detail, "VITE_API_SECRET")
 
 
 if __name__ == "__main__":

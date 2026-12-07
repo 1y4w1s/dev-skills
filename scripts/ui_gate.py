@@ -14,7 +14,20 @@ from typing import Any
 
 import gate_common
 
-UI_EXTENSIONS = {".html", ".htm", ".css", ".scss", ".tsx", ".jsx", ".vue"}
+UI_EXTENSIONS = {
+    ".html",
+    ".htm",
+    ".css",
+    ".scss",
+    ".tsx",
+    ".jsx",
+    ".vue",
+    ".ts",
+    ".js",
+    ".mjs",
+    ".mts",
+    ".cjs",
+}
 SKIP_DIRS = {
     "node_modules",
     ".git",
@@ -45,6 +58,11 @@ UI_RULE_IDS = (
     "UI_ZOOM_DISABLED_VIEWPORT",
     "UI_DECODE_ERROR",
     "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+    "UI_DANGEROUS_HTML_SINK",
+    "UI_TW_ESCAPED_CLASS_LITERAL",
+    "UI_NONDETERMINISTIC_RENDER",
+    "UI_MICRO_SLOP_BORDER",
+    "UI_EXTERNAL_CSS_IMPORT",
 )
 
 REFLOW_PROPS = {
@@ -582,7 +600,7 @@ def _check_css_text(
                 "unknown",
                 rel_file,
                 imp_ln,
-                messages.get("UI_REFLOW_ANIMATION", "External CSS @import"),
+                messages.get("UI_EXTERNAL_CSS_IMPORT", "External CSS @import"),
                 m_imp.group(0)[:60],
             )
         )
@@ -793,10 +811,13 @@ def _check_css_text(
                 sel_classes = CLASS_SELECTOR_RE.findall(selector)
                 guarded_by_markup = bool(sel_classes) and all(c in wrapped for c in sel_classes)
                 guarded_by_selector = _selector_has_scroll_ancestor(selector, scroll_wrappers)
+                is_table_cell_sel = bool(re.search(r"(?:^|[\s>+~,])(?:td|th)\b", selector, re.I))
+                guarded_by_table = is_table_cell_sel and ("__table_scroll__" in scroll_wrappers)
                 if (
                     not _has_css_overflow_guard(decl_map)
                     and not guarded_by_markup
                     and not guarded_by_selector
+                    and not guarded_by_table
                 ):
                     findings.append(
                         UiFinding(
@@ -823,6 +844,24 @@ def _check_class_tokens(
     parsed = [_split_tw_variants(t) for t in tokens]
     base_tokens = {base for _, base in parsed}
     has_nowrap_guard = ancestor_has_overflow_guard or bool(base_tokens & OVERFLOW_GUARD_TW)
+    has_left_accent_bar = bool(base_tokens & {"border-l-4", "border-l-[4px]"})
+    has_large_radius = bool(
+        base_tokens & {"rounded-lg", "rounded-xl", "rounded-2xl", "rounded-3xl"}
+    )
+    if has_left_accent_bar and has_large_radius:
+        findings.append(
+            UiFinding(
+                "UI_MICRO_SLOP_BORDER",
+                "warning",
+                rel_file,
+                line_no,
+                messages.get(
+                    "UI_MICRO_SLOP_BORDER",
+                    "Avoid thick border-l-4 paired with large rounded-lg+ corners",
+                ),
+                "border-l-4 + rounded-lg+",
+            )
+        )
     for tok, (_variants, base_tok) in zip(tokens, parsed, strict=True):
         el_zero_duration = _tw_has_zero_duration(tokens, tuple(_variants))
         if base_tok in ("transition-all", "transition-[all]"):
@@ -1147,7 +1186,8 @@ def _check_interaction_attrs(
         if target_val == "_blank":
             has_dynamic_rel = ":rel" in keys or "v-bind:rel" in keys or attrs.get("rel") == "{expr}"
             rel_tokens = set(str(attrs.get("rel") or "").lower().split())
-            if not has_dynamic_rel and "noopener" not in rel_tokens:
+            has_safe_rel = "noopener" in rel_tokens or "noreferrer" in rel_tokens
+            if not has_dynamic_rel and not has_safe_rel:
                 out.append(
                     UiFinding(
                         "UI_UNSAFE_TARGET_BLANK",
@@ -1155,7 +1195,7 @@ def _check_interaction_attrs(
                         rel_file,
                         line_no,
                         messages["UI_UNSAFE_TARGET_BLANK"],
-                        '<a target="_blank" without rel="noopener">',
+                        '<a target="_blank" without rel="noopener noreferrer">',
                     )
                 )
     href_val = attrs.get("href")
@@ -1606,6 +1646,9 @@ def _check_jsx_file(
                 f"{len(text.splitlines())} lines mixing fetch, state hooks, and JSX",
             )
         )
+    f_js, u_js = _check_script_ui_lines(text, rel_file, messages, is_jsx=True)
+    findings.extend(f_js)
+    unknowns.extend(u_js)
     return findings, unknowns
 
 
@@ -1667,6 +1710,9 @@ def _check_vue_file(
         )
         findings.extend(f_css)
         unknowns.extend(u_css)
+    f_js, u_js = _check_script_ui_lines(text, rel_file, messages, is_jsx=False)
+    findings.extend(f_js)
+    unknowns.extend(u_js)
     if (
         len(text.splitlines()) > 250
         and re.search(r"<script\b", text, re.I)
@@ -1719,12 +1765,24 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
             col.feed(text)
             for cls, states in col.class_wrap_states.items():
                 class_wrap_states.setdefault(cls, []).extend(states)
+            if re.search(
+                r"(?:overflow-x-auto|overflow-auto|overflow-x-scroll)[^>]*>[\s\S]{0,400}<table\b",
+                text,
+                re.I,
+            ):
+                scroll_wrappers.add("__table_scroll__")
         elif suffix == ".vue":
             for _bl, tpl in _extract_vue_templates(text):
                 col = _TemplateCollector(base_line=1, scroll_wrapper_classes=scroll_wrappers)
                 col.feed(tpl)
                 for cls, states in col.class_wrap_states.items():
                     class_wrap_states.setdefault(cls, []).extend(states)
+                if re.search(
+                    r"(?:overflow-x-auto|overflow-auto|overflow-x-scroll)[^>]*>[\s\S]{0,400}<table\b",
+                    tpl,
+                    re.I,
+                ):
+                    scroll_wrappers.add("__table_scroll__")
         elif suffix in (".tsx", ".jsx"):
             stack: list[tuple[str, bool]] = []
             for tag, attrs, _ln, is_close, self_closing, _spread in _extract_jsx_tags(text):
@@ -1735,17 +1793,111 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
                             break
                     continue
                 anc = any(g for _, g in stack)
+                if anc and tag.lower() == "table":
+                    scroll_wrappers.add("__table_scroll__")
                 cls_val = attrs.get("classname") or attrs.get("class")
                 toks = cls_val.split() if cls_val and cls_val != "{expr}" else []
                 for c in toks:
                     class_wrap_states.setdefault(c, []).append(anc)
                 base_toks = {t.split(":")[-1].strip("!") for t in toks}
                 is_w = bool(base_toks & (OVERFLOW_GUARD_TW | scroll_wrappers))
+                if is_w:
+                    for c in base_toks:
+                        if c not in OVERFLOW_GUARD_TW:
+                            scroll_wrappers.add(c)
                 if not self_closing and tag not in VOID_TAGS:
                     stack.append((tag, is_w))
 
     wrapped = {cls for cls, states in class_wrap_states.items() if states and all(states)}
     return scroll_wrappers, wrapped
+
+
+_SANITIZE_GUARD_RE = re.compile(
+    r"\b(?:DOMPurify\.sanitize|sanitizeHtml|sanitize)\s*\(", re.IGNORECASE
+)
+_DANGEROUS_HTML_RE = re.compile(
+    r"(?:dangerouslySetInnerHTML\b|\bv-html\b|\.innerHTML\s*=)"
+)
+_TW_ESCAPED_LITERAL_RE = re.compile(r"""(['"`])[^'"`\n]*\\\\_\\\\_[^'"`\n]*\1""")
+_NONDET_JSX_RE = re.compile(
+    r"\{[^}\n]*(?:\bDate\.now\s*\(|\bnew\s+Date\s*\(|\bMath\.random\s*\(|\bcrypto\.randomUUID\s*\()[^}\n]*\}"
+)
+_STR_LITERAL_RE = re.compile(r"""(['"])([^'"\n]{3,200})\1""")
+_TW_LIKELY_TOKEN_RE = re.compile(
+    r"\b(?:transition-all|transition-\[|scale-0|scale-\[0|whitespace-nowrap|"
+    r"(?:m|p|mt|mb|ml|mr|mx|my|pt|pb|pl|pr|px|py|gap)-\[\d+px\]|border-l-4)\b"
+)
+
+
+def _check_script_ui_lines(
+    text: str,
+    rel_file: str,
+    messages: dict[str, str],
+    *,
+    is_jsx: bool = False,
+    scan_class_strings: bool = False,
+) -> tuple[list[UiFinding], list[UiFinding]]:
+    findings: list[UiFinding] = []
+    unknowns: list[UiFinding] = []
+    lines = text.splitlines()
+    for idx, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if stripped.startswith("//"):
+            continue
+        prev_line = lines[idx - 2] if idx >= 2 else ""
+        if _DANGEROUS_HTML_RE.search(line):
+            if not (
+                _SANITIZE_GUARD_RE.search(line) or _SANITIZE_GUARD_RE.search(prev_line)
+            ):
+                findings.append(
+                    UiFinding(
+                        "UI_DANGEROUS_HTML_SINK",
+                        "error",
+                        rel_file,
+                        idx,
+                        messages.get(
+                            "UI_DANGEROUS_HTML_SINK",
+                            "Unsanitized HTML sink (dangerouslySetInnerHTML / v-html / innerHTML)",
+                        ),
+                        stripped[:80],
+                    )
+                )
+        if _TW_ESCAPED_LITERAL_RE.search(line):
+            findings.append(
+                UiFinding(
+                    "UI_TW_ESCAPED_CLASS_LITERAL",
+                    "error",
+                    rel_file,
+                    idx,
+                    messages.get(
+                        "UI_TW_ESCAPED_CLASS_LITERAL",
+                        "Double-escaped class literal in JS/TS string breaks Tailwind v4 scanner",
+                    ),
+                    stripped[:80],
+                )
+            )
+        if is_jsx and _NONDET_JSX_RE.search(line):
+            findings.append(
+                UiFinding(
+                    "UI_NONDETERMINISTIC_RENDER",
+                    "warning",
+                    rel_file,
+                    idx,
+                    messages.get(
+                        "UI_NONDETERMINISTIC_RENDER",
+                        "Non-deterministic Date/random call in JSX render risks hydration mismatch",
+                    ),
+                    stripped[:80],
+                )
+            )
+        if scan_class_strings:
+            for sm in _STR_LITERAL_RE.finditer(line):
+                lit = sm.group(2)
+                if _TW_LIKELY_TOKEN_RE.search(lit):
+                    f_tok, u_tok = _check_class_tokens(lit.split(), rel_file, idx, messages)
+                    findings.extend(f_tok)
+                    unknowns.extend(u_tok)
+    return findings, unknowns
 
 
 def _check_file_full(
@@ -1778,11 +1930,17 @@ def _check_file_full(
             extra_scroll_wrappers=extra_scroll_wrappers,
         )
     if suffix in (".html", ".htm"):
-        return _check_template_html(text, rel_file, 1, messages, extra_scroll_wrappers)
+        f_h, u_h = _check_template_html(text, rel_file, 1, messages, extra_scroll_wrappers)
+        f_s, u_s = _check_script_ui_lines(text, rel_file, messages)
+        return [*f_h, *f_s], [*u_h, *u_s]
     if suffix in (".tsx", ".jsx"):
         return _check_jsx_file(text, rel_file, messages, extra_scroll_wrappers)
     if suffix == ".vue":
         return _check_vue_file(text, rel_file, messages, extra_scroll_wrappers)
+    if suffix in (".ts", ".js", ".mjs", ".mts", ".cjs"):
+        return _check_script_ui_lines(
+            text, rel_file, messages, is_jsx=False, scan_class_strings=True
+        )
     return [], []
 
 
@@ -2189,7 +2347,7 @@ def check_path(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ui_gate",
-        description="Deterministic static UI quality gate (13 syntax-decidable invariants).",
+        description="Deterministic static UI quality gate.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check_p = sub.add_parser("check", help="Validate UI files (HTML, CSS, Tailwind, TSX, Vue).")
@@ -2242,8 +2400,8 @@ def run_self_test(lang: str = "zh-CN") -> int:
         bad.write_text("<img src='x.png'><div onclick='a()'></div>", encoding="utf-8")
         good = base / "good.html"
         good.write_text("<img src='x.png' alt='ok'><button>Go</button>", encoding="utf-8")
-        ts_file = base / "plain.ts"
-        ts_file.write_text("export const x = 1;", encoding="utf-8")
+        ts_file = base / "plain.py"
+        ts_file.write_text("x = 1\n", encoding="utf-8")
         gbk_file = base / "gbk.html"
         gbk_file.write_bytes("<h1>中文</h1>".encode("gbk"))
         r_bad = check_path_report(bad, lang=lang)

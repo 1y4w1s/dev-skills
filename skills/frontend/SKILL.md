@@ -15,9 +15,10 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
 2. **Async Race & URL Safety**: cancel stale fetches with `AbortController`; keep filters, pagination, tabs, modal routes in URL search params.
 3. **Motion Physics**: animate compositor properties only (`transform`, `opacity`, `<=150ms` `filter: blur(2px)` per `motion-physics.md`); ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover behind `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: `tabular-nums` on counters/timers/prices (mark `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (`.table-scroll <child>`); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text.
-5. **Deterministic Gates**:
+5. **Deterministic Gates (Native-First Routing)**:
+   - In repos with native Vitest/Jest/typecheck/architecture guards (`check:architecture`, `check:contracts`) + live browser inspection, run native project gates + live browser verification first; use Python scripts (`ui_gate.py`, `ui_runtime_probe.py`) for standalone HTML/CSS or when native gates are absent.
    - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, requires L3c review).
-   - HTML runtime: `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (`1440/820/375/320px`, `>=44x44px` mobile hit targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
+   - HTML runtime: `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime` (5/5 viewports: `1440/820/375/320px + reduced-motion`, `>=44x44px` mobile hit targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
    - L3c reviews require `Before/After` + `Anti-Slop & Probe` tables (`references/review-checklist.md`).
 
 ## Lazy-Loaded References

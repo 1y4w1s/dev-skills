@@ -18,7 +18,8 @@ Framework-agnostic contracts grounded in Dan Abramov (*Writing Resilient Compone
   - Cancel superseded async queries via an actually observed `AbortController.signal` or monotonic request token.
   - **Every local mutation (create/update/delete) must invalidate all in-flight reads** (bump mutation epoch or abort) so an older slow snapshot can never resurrect a deleted item or overwrite a newer edit.
   - After discarding or aborting a stale response, the view must converge to a valid terminal state (never stay stuck in `loading`).
-- **Idempotent init & teardown**: every module/component that registers timers, listeners, observers, subscriptions, or in-flight fetches must clean them up deterministically on unmount/teardown, and any reusable component with an explicit mount/unmount boundary must remain idempotent under repeated init (zero listener or timer growth).
+- **Idempotent init & teardown (KeepAlive-safe)**: every module/component that registers timers, listeners, observers, subscriptions, or in-flight fetches must clean them up deterministically on unmount/deactivation (`onDeactivated` / `onActivated` alongside `onMounted` / `onUnmounted` under KeepAlive), and never duplicate DOM `id` attributes across kept-alive views.
+- **No split ownership across dual-mounted rails/drawers**: if desktop/mobile rails or drawers mount separately, lift shared draft/selection state to a common parent or store so switching breakpoints never splits state.
 
 ## 3. Composition, Resilience & Large-List Scaling
 - **Constrained composition over boolean-flag sprawl**: when a reusable container accumulates mutually exclusive layout boolean switches (`showHeader`, `hideFooter`, `variantMode` branches), refactor to constrained compound components or named slots (`Header`/`Body`/`Footer`) rather than adding more flags.
