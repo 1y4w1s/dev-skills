@@ -964,6 +964,7 @@ def _scan_python(
                 stmt, aliases, mod_funcs, ip_helpers=mod_ip_helpers
             ):
                 url_sanitizers.add(stmt.name)
+    url_sanitizer_suffixes = frozenset("." + u for u in url_sanitizers if "." in u)
 
     def _ctor_disables_redirects(call_node: ast.Call) -> bool:
         ckw = _kwarg_map(call_node)
@@ -1093,8 +1094,14 @@ def _scan_python(
             for sub in nodes_ordered:
                 if isinstance(sub, ast.Call):
                     cname = _resolve_dotted_name(sub.func, aliases)
-                    is_san = cname in url_sanitizers or any(
-                        cname.endswith("." + u) for u in url_sanitizers if "." in u
+                    is_san = cname in url_sanitizers or (
+                        bool(url_sanitizer_suffixes)
+                        and "." in cname
+                        and any(
+                            cname[i:] in url_sanitizer_suffixes
+                            for i, ch in enumerate(cname)
+                            if ch == "."
+                        )
                     )
                     is_raw_ip = has_ip_guard and (
                         cname.startswith("ipaddress.") or cname in {"ip_address", "ip_network"}

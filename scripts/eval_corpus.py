@@ -20,9 +20,15 @@ ROOT_DIR = SCRIPTS_DIR.parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import ai_gate  # noqa: E402
 import be_gate  # noqa: E402
+import contract_gate  # noqa: E402
+import db_gate  # noqa: E402
 import deliver_gate  # noqa: E402
+import doc_gate  # noqa: E402
+import rel_gate  # noqa: E402
 import sec_gate  # noqa: E402
+import test_gate  # noqa: E402
 import ui_gate  # noqa: E402
 
 DEFAULT_MANIFEST_PATH = ROOT_DIR / "evals" / "corpus_manifest.json"
@@ -220,16 +226,30 @@ def run_wild_negative_eval(count: int = 600) -> dict[str, Any]:
 
 
 def _run_gate_for_dir(gate_name: str, target: Path) -> list[str]:
-    if gate_name == "sec":
-        rep = sec_gate.check_path_report(target, lang="en")
-        return [f.rule_id for f in rep.findings]
-    if gate_name == "be":
-        rep = be_gate.check_path_report(target, lang="en")
-        return [f.rule_id for f in rep.findings]
-    if gate_name == "ui":
-        rep = ui_gate.check_path_report(target, lang="en")
-        return [f.rule_id for f in rep.findings] + [w.rule_id for w in rep.warnings]
-    raise ValueError(f"Unsupported gate in eval_corpus: {gate_name}")
+    gate_map: dict[str, Any] = {
+        "sec": sec_gate,
+        "be": be_gate,
+        "ui": ui_gate,
+        "db": db_gate,
+        "doc": doc_gate,
+        "test": test_gate,
+        "ai": ai_gate,
+        "rel": rel_gate,
+        "contract": contract_gate,
+    }
+    if gate_name == "doc":
+        return [
+            str(getattr(f, "rule_id", None) or getattr(f, "code", ""))
+            for f in doc_gate.check_repo(target, lang="en")
+        ]
+    mod = gate_map.get(gate_name)
+    if mod is None:
+        raise ValueError(f"Unsupported gate in eval_corpus: {gate_name}")
+    rep = mod.check_path_report(target, lang="en")
+    out = [f.rule_id for f in rep.findings]
+    if hasattr(rep, "warnings"):
+        out.extend(w.rule_id for w in rep.warnings)
+    return out
 
 
 def run_cve_eval(manifest_path: Path | None = None) -> dict[str, Any]:
