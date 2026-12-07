@@ -3,19 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kanso Atelier — Editorial Ivory</title>
+  <title>Werkstatt Basel — Architectural Monograph 09</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: oklch(0.978 0.009 84);
-      --surface: oklch(0.952 0.013 80);
-      --ink: oklch(0.175 0.014 68);
-      --muted: oklch(0.43 0.016 70);
-      --accent: oklch(0.49 0.165 38);
+      --bg: oklch(0.976 0.008 84);
+      --surface: oklch(0.948 0.012 80);
+      --surface-hi: oklch(0.922 0.014 78);
+      --ink: oklch(0.165 0.014 68);
+      --muted: oklch(0.42 0.015 70);
+      --accent: oklch(0.47 0.165 36);
+      --accent-soft: oklch(0.47 0.165 36 / 0.10);
       --accent-ink: oklch(0.99 0.004 85);
-      --border: oklch(0.855 0.016 78);
+      --ring: oklch(0.47 0.165 36);
+      --border: oklch(0.845 0.016 78);
+      --border-strong: oklch(0.72 0.016 76);
     }
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
@@ -25,120 +29,238 @@
       line-height: 1.65;
       -webkit-font-smoothing: antialiased;
     }
-    .shell { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
     header {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      padding: 20px 0; border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 30;
+      background: oklch(0.976 0.008 84 / 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
     }
-    .brand-group { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+    .read-progress {
+      position: absolute; left: 0; bottom: -1px; height: 2px; width: 0%;
+      background: var(--accent); pointer-events: none;
+    }
+    .header-inner {
+      max-width: 1240px; margin: 0 auto; padding: 14px 28px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .brand-group { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
     .brand {
+      display: inline-flex; align-items: center; min-height: 44px;
       font-family: "Newsreader", "Noto Serif SC", Georgia, serif;
       font-size: 1.375rem; font-weight: 500; letter-spacing: -0.025em;
+      text-decoration: none; color: var(--ink);
     }
-    .edition { font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted); letter-spacing: 0.04em; }
-    nav { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    nav a, .btn {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-height: 44px; min-width: 44px; padding: 0 18px;
-      font-size: 0.9375rem; text-decoration: none; border-radius: 999px; cursor: pointer;
-      transition: transform 200ms cubic-bezier(0.23, 1, 0.32, 1), background-color 160ms ease-out, border-color 160ms ease-out;
+    .edition {
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      color: var(--muted); letter-spacing: 0.06em;
     }
-    nav a { color: var(--ink); border: 1px solid transparent; }
-    nav a:focus-visible, .btn:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .btn:active:not(:disabled):not([aria-disabled="true"]), .filter-btn:active:not(:disabled) {
+    nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    /* Unified 3px architectural geometry + 60ms/200ms tactile physics + 2px breathing focus gap */
+    .btn, .filter-btn, .cite-ref, .note-card, .plate-toggle {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; min-width: 44px; max-width: 100%; overflow-wrap: anywhere;
+      text-decoration: none; cursor: pointer; border-radius: 3px;
+      transition:
+        transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
+        background-color 150ms ease-out,
+        border-color 150ms ease-out,
+        color 150ms ease-out,
+        box-shadow 150ms ease-out;
+    }
+    .btn { padding: 0 18px; font-size: 0.9375rem; font-weight: 500; }
+    .btn-ghost { background: transparent; color: var(--ink); border: 1px solid transparent; }
+    .btn-primary {
+      background: var(--ink); color: var(--bg); border: 1px solid var(--ink);
+      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.14), 0 1px 2px oklch(0 0 0 / 0.10);
+    }
+    .btn-wire { background: transparent; color: var(--ink); border: 1px solid var(--border-strong); }
+    .filter-btn, .plate-toggle {
+      padding: 0 14px; background: transparent; color: var(--muted);
+      border: 1px solid var(--border); font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      letter-spacing: 0.04em;
+    }
+    .filter-btn[aria-pressed="true"], .plate-toggle[aria-pressed="true"] {
+      background: var(--ink); color: var(--bg); border-color: var(--ink);
+    }
+    .btn:focus-visible, .filter-btn:focus-visible, .plate-toggle:focus-visible,
+    .cite-ref:focus-visible, .note-card:focus-visible, a:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring);
+    }
+    .btn:active:not(:disabled), .filter-btn:active:not(:disabled),
+    .plate-toggle:active:not(:disabled), .cite-ref:active:not(:disabled) {
       transform: scale(0.965); transition-duration: 60ms;
     }
     @media (hover: hover) and (pointer: fine) {
-      nav a:hover { border-color: var(--border); background: var(--surface); }
-      .btn-primary:hover { filter: brightness(1.08); }
-      .btn-ghost:hover { background: var(--surface); }
+      .btn-ghost:hover { border-color: var(--border); background: var(--surface); }
+      .btn-primary:hover { filter: brightness(1.12); }
+      .btn-wire:hover, .filter-btn:hover:not([aria-pressed="true"]),
+      .plate-toggle:hover:not([aria-pressed="true"]) { background: var(--surface); border-color: var(--ink); color: var(--ink); }
     }
+
+    .shell { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
+
+    /* Hero Spread */
     .hero {
-      display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: 56px; align-items: center; padding: 56px 0 64px; border-bottom: 1px solid var(--border);
+      display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 52px; align-items: center; padding: 64px 0 68px; border-bottom: 1px solid var(--border);
     }
     .hero-copy { min-width: 0; }
     .kicker {
       font-family: "JetBrains Mono", monospace;
-      font-size: 0.75rem; color: var(--accent); letter-spacing: 0.08em;
+      font-size: 0.75rem; color: var(--accent); letter-spacing: 0.09em;
       text-transform: uppercase; margin: 0 0 18px;
     }
     h1 {
-      margin: 0 0 22px;
+      margin: 0 0 24px;
       font-family: "Newsreader", "Noto Serif SC", Georgia, serif;
-      font-size: clamp(2.75rem, 5.2vw, 4.5rem);
-      line-height: 1.03; letter-spacing: -0.035em; font-weight: 400;
+      font-size: clamp(2.85rem, 5.4vw, 4.75rem);
+      line-height: 0.98; letter-spacing: -0.04em; font-weight: 400;
       overflow-wrap: anywhere;
     }
     h1 em { font-style: italic; color: var(--accent); font-weight: 400; }
-    .lead { margin: 0 0 32px; max-width: 48ch; color: var(--muted); font-size: 1.0625rem; overflow-wrap: anywhere; }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-    .btn-primary {
-      background: var(--ink); color: var(--bg); font-weight: 500; border: 1px solid var(--ink);
-      box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.22), inset 0 -1px 0 oklch(0 0 0 / 0.35), 0 1px 2px oklch(0 0 0 / 0.12);
-    }
-    .btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--border); }
+    .lead { margin: 0 0 32px; max-width: 46ch; color: var(--muted); font-size: 1.0625rem; overflow-wrap: anywhere; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    /* Architectural Plate with Toggleable Proportion Grid */
     .plate {
-      background: var(--surface); border: 1px solid var(--border);
-      padding: 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+      margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 3px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0;
+    }
+    .plate-frame {
+      position: relative; border: 1px solid var(--border); border-radius: 2px; overflow: hidden;
+      background: oklch(0.91 0.015 80);
     }
     .plate-img {
       display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover;
-      border: 1px solid var(--border); background: oklch(0.92 0.015 80);
     }
+    .proportion-overlay {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      pointer-events: none; opacity: 0;
+      transition: opacity 220ms ease-out;
+    }
+    .proportion-overlay[data-visible="true"] { opacity: 1; }
     .plate-cap {
-      display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
       font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
-      overflow-wrap: anywhere;
     }
     .ledger-strip {
       display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
       border-top: 1px solid var(--border); padding-top: 14px; gap: 12px;
     }
-    .metric-val { font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.875rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
-    .metric-lbl { font-size: 0.8125rem; color: var(--muted); overflow-wrap: anywhere; }
+    .metric-val { font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.75rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .metric-lbl { font-size: 0.8125rem; color: var(--muted); }
 
-    /* Spread Section */
+    /* Essay & Interactive Marginalia Spread */
     .spread {
-      display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-      gap: 48px; padding: 56px 0; border-bottom: 1px solid var(--border); align-items: start;
+      display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 52px; padding: 64px 0; border-bottom: 1px solid var(--border); align-items: start;
+    }
+    .section-tag {
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem;
+      color: var(--muted); letter-spacing: 0.08em; margin: 0 0 18px;
     }
     .pullquote {
-      margin: 0 0 28px;
+      margin: 0 0 26px;
       font-family: "Newsreader", "Noto Serif SC", Georgia, serif;
-      font-size: clamp(1.625rem, 2.8vw, 2.25rem); line-height: 1.25; letter-spacing: -0.02em;
+      font-size: clamp(1.625rem, 2.7vw, 2.25rem); line-height: 1.24; letter-spacing: -0.025em;
     }
-    .margin-notes { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--border); padding-top: 20px; }
-    .note-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; font-size: 0.9375rem; }
-    .note-num { font-family: "JetBrains Mono", monospace; color: var(--accent); font-size: 0.8125rem; }
+    .prose-body {
+      font-family: "Newsreader", "Noto Serif SC", Georgia, serif;
+      font-size: 1.1875rem; line-height: 1.72; color: var(--ink);
+      display: flex; flex-direction: column; gap: 18px; max-width: 58ch;
+    }
+    .prose-body p { margin: 0; }
+    .cite-sup {
+      display: inline-block; margin-left: 3px; padding: 1px 4px; border-radius: 2px;
+      font-family: "JetBrains Mono", monospace; font-size: 0.6875rem; font-weight: 500;
+      line-height: 1.2; vertical-align: super;
+      color: var(--accent); background: var(--accent-soft);
+      transition: background-color 150ms ease-out, color 150ms ease-out;
+    }
+    .cite-sup[data-active="true"] {
+      background: var(--accent); color: var(--accent-ink);
+    }
+    .passage-span {
+      padding: 2px 4px; border-radius: 2px; cursor: pointer;
+      transition: background-color 180ms ease-out;
+    }
+    .passage-span[data-active="true"] { background: var(--accent-soft); }
 
-    /* Index Section */
-    .index-section { padding: 48px 0 64px; }
-    .index-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
-    .index-head h2 { margin: 0; font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.625rem; font-weight: 400; letter-spacing: -0.02em; }
-    .filter-group { display: flex; gap: 8px; flex-wrap: wrap; }
-    .filter-btn {
-      min-height: 44px; padding: 0 16px; border-radius: 999px;
-      background: transparent; color: var(--muted); border: 1px solid var(--border);
-      font-size: 0.875rem; cursor: pointer;
+    .marginalia-rail { display: flex; flex-direction: column; gap: 12px; }
+    .note-card {
+      width: 100%; padding: 16px 18px; text-align: left; justify-content: flex-start; align-items: flex-start;
+      display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px;
+      background: var(--surface); border: 1px solid var(--border); color: var(--ink);
     }
-    .filter-btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .note-card[data-active="true"] {
+      border-color: var(--accent); background: var(--bg);
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    .note-num { font-family: "JetBrains Mono", monospace; color: var(--accent); font-size: 0.75rem; padding-top: 3px; }
+    .note-copy { font-size: 0.9375rem; line-height: 1.55; color: var(--muted); }
+    .note-copy strong { color: var(--ink); font-weight: 600; display: block; margin-bottom: 2px; }
+
+    /* Proportional Canon Specimen */
+    .canon-section { padding: 60px 0; border-bottom: 1px solid var(--border); }
+    .canon-head {
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+    .canon-head h2 {
+      margin: 6px 0 0; font-family: "Newsreader", "Noto Serif SC", Georgia, serif;
+      font-size: 1.875rem; font-weight: 400; letter-spacing: -0.025em;
+    }
+    .canon-grid {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; align-items: stretch;
+    }
+    .canon-diagram {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 3px;
+      padding: 20px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+    }
+    #canon-svg { width: 100%; height: 240px; display: block; }
+    .canon-specimen {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 3px;
+      padding: 24px; display: flex; flex-direction: column; justify-content: space-between; gap: 18px;
+    }
+    .spec-sample-h {
+      margin: 0; font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 41.9px;
+      font-weight: 400; letter-spacing: -0.03em; line-height: 1.04;
+    }
+    .spec-sample-p { margin: 14px 0 0; color: var(--muted); font-size: 0.9375rem; max-width: 44ch; }
+    .canon-scale-row {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+      padding-top: 14px; border-top: 1px solid var(--border);
+      font-family: "JetBrains Mono", monospace; font-size: 0.75rem; font-variant-numeric: tabular-nums;
+    }
+    .canon-scale-k { color: var(--muted); font-size: 0.6875rem; }
+    .canon-scale-v { color: var(--ink); font-weight: 500; margin-top: 2px; }
+
+    /* Archive Index */
+    .index-section { padding: 56px 0 68px; }
+    .index-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+    .index-head h2 { margin: 0; font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.75rem; font-weight: 400; letter-spacing: -0.025em; }
+    .filter-group { display: flex; gap: 8px; flex-wrap: wrap; }
     .index-row {
-      display: grid; grid-template-columns: 72px minmax(0, 1.2fr) minmax(0, 1fr) auto;
+      display: grid; grid-template-columns: 64px minmax(0, 1.15fr) minmax(0, 1.25fr) auto;
       gap: 20px; align-items: center; padding: 20px 0; border-bottom: 1px solid var(--border);
     }
-    .index-num { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.8125rem; }
-    .index-title { font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.3125rem; overflow-wrap: anywhere; }
+    .index-num { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; color: var(--accent); font-size: 0.8125rem; }
+    .index-title { font-family: "Newsreader", "Noto Serif SC", Georgia, serif; font-size: 1.375rem; overflow-wrap: anywhere; }
     .index-scope { font-size: 0.9375rem; color: var(--muted); overflow-wrap: anywhere; }
     .index-meta { font-family: "JetBrains Mono", monospace; font-size: 0.8125rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
     footer {
       border-top: 1px solid var(--border); padding: 24px 0 44px;
       display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px;
       font-family: "JetBrains Mono", monospace; font-size: 0.75rem; color: var(--muted);
     }
-    @media (max-width: 860px) {
-      .hero, .spread { grid-template-columns: minmax(0, 1fr); gap: 36px; padding: 36px 0 44px; }
+    @media (max-width: 880px) {
+      .hero, .spread, .canon-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; padding: 40px 0 48px; }
+      .canon-section { padding: 40px 0; }
       .index-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+      .header-inner, .shell { padding-left: 20px; padding-right: 20px; }
     }
     @media (max-width: 520px) {
       .ledger-strip { grid-template-columns: minmax(0, 1fr); }
@@ -149,126 +271,271 @@
   </style>
 </head>
 <body>
-  <div class="shell">
-    <header>
+  <header>
+    <div class="header-inner">
       <div class="brand-group">
-        <div class="brand">Kanso Atelier</div>
-        <span class="edition">ISSUE 09 / 2026</span>
+        <a href="#top" class="brand">Werkstatt Basel</a>
+        <span class="edition">MONOGRAPH 09 / 2026</span>
       </div>
       <nav aria-label="Primary">
-        <a href="#practice">Practice</a>
-        <a href="#work">Archive</a>
-        <a href="#work" class="btn btn-ghost">Design Spec</a>
+        <a href="#essay" class="btn btn-ghost">Essay</a>
+        <a href="#archive" class="btn btn-ghost">Archive</a>
+        <a href="#archive" class="btn btn-primary">Index</a>
       </nav>
-    </header>
-    <main>
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="kicker">Editorial Product Architecture</p>
-          <h1 id="hero-title">Calm interfaces shaped by <em>restraint</em> and rhythm.</h1>
-          <p class="lead">We help engineering teams trade generic template bloat for tactile typography, crisp hierarchy, and zero-shift layouts.</p>
-          <div class="actions">
-            <a href="#work" class="btn btn-primary">View Archive</a>
-            <a href="#practice" class="btn btn-ghost">Read Principles</a>
-          </div>
+    </div>
+    <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  </header>
+
+  <main id="top" class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="kicker">SPATIAL TYPOGRAPHY &amp; STRUCTURAL LIGHT</p>
+        <h1 id="hero-title">Proportion shaped by <em>daylight</em> and tension.</h1>
+        <p class="lead">An archival study on vaulted glass canopies, modular type grids, and how physical proportion guides reader attention without ornament.</p>
+        <div class="actions">
+          <a href="#essay" class="btn btn-primary">Read Monograph</a>
+          <a href="#archive" class="btn btn-wire">Browse Projects</a>
         </div>
-        <figure class="plate" style="margin:0;">
+      </div>
+      <figure class="plate">
+        <div class="plate-frame">
           <img
             class="plate-img"
             width="900"
             height="600"
-            src="https://upload.wikimedia.org/wikipedia/commons/5/55/Office_supplies_and_coffee_%28Unsplash_xxeAftHHq6E%29.jpg"
-            alt="Minimalist studio desk with black coffee, pencil, and drafting paper"
-            onerror="this.onerror=null;this.src='data:image/svg+xml;utf8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 900 600%22%3E%3Crect width=%22900%22 height=%22600%22 fill=%22%23efe9df%22/%3E%3Ccircle cx=%22610%22 cy=%22280%22 r=%22140%22 fill=%22%23e3d9c8%22 stroke=%22%23b8ab96%22/%3E%3Cline x1=%22120%22 y1=%22450%22 x2=%22780%22 y2=%22150%22 stroke=%22%239c4221%22 stroke-width=%223%22/%3E%3C/svg%3E';"
+            src="https://upload.wikimedia.org/wikipedia/commons/5/51/A_photo_2018_of_bus_station_roof_in_Amsterdam_city%2C_free_download%3B_view_on_the_arch_metal_and_glass_roof_of_the_bus_station%3B_Fons_Heijnsbroek%2C_modern_architecture_photography_of_The_Netherlands_in_high_resolution%3B_free_image_CC0.jpg"
+            alt="Arched steel and glass transit canopy roof in Amsterdam photographed from below"
+            onerror="this.onerror=null;this.src='data:image/svg+xml;utf8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 900 600%22%3E%3Crect width=%22900%22 height=%22600%22 fill=%22%23ebe3d5%22/%3E%3Cpath d=%22M60 540 Q450 80 840 540%22 fill=%22none%22 stroke=%22%238f3e22%22 stroke-width=%222%22/%3E%3Cpath d=%22M140 540 Q450 150 760 540%22 fill=%22none%22 stroke=%22%23a49682%22 stroke-width=%221.5%22/%3E%3Cline x1=%22450%22 y1=%2240%22 x2=%22450%22 y2=%22560%22 stroke=%22%23b8ab96%22 stroke-dasharray=%226 6%22/%3E%3C/svg%3E';"
           >
-          <figcaption class="plate-cap">
-            <span>FIG 01. STUDIO DRAFTING DESK</span>
-            <span>CC0 · BENCH ARCHIVE</span>
-          </figcaption>
-          <div class="ledger-strip">
-            <div>
-              <div class="metric-val" data-counter="1">0.00</div>
-              <div class="metric-lbl">Measured CLS</div>
-            </div>
-            <div>
-              <div class="metric-val" data-counter="1">18</div>
-              <div class="metric-lbl">Shipped Editions</div>
-            </div>
-            <div>
-              <div class="metric-val" data-counter="1">100%</div>
-              <div class="metric-lbl">WCAG AA Contrast</div>
-            </div>
+          <svg class="proportion-overlay" id="proportion-overlay" viewBox="0 0 900 600" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="300" y1="0" x2="300" y2="600" stroke="#a63f1e" stroke-width="1.2" stroke-dasharray="6 4"/>
+            <line x1="600" y1="0" x2="600" y2="600" stroke="#a63f1e" stroke-width="1.2" stroke-dasharray="6 4"/>
+            <line x1="0" y1="229" x2="900" y2="229" stroke="#a63f1e" stroke-width="1.2" stroke-dasharray="6 4"/>
+            <line x1="0" y1="371" x2="900" y2="371" stroke="#a63f1e" stroke-width="1.2" stroke-dasharray="6 4"/>
+            <circle cx="450" cy="300" r="180" fill="none" stroke="#a63f1e" stroke-width="1.2"/>
+          </svg>
+        </div>
+        <figcaption class="plate-cap">
+          <span>PLATE 01 · AMSTERDAM VAULTED CANOPY (CC0)</span>
+          <button type="button" class="plate-toggle" id="grid-toggle-btn" aria-pressed="false">SHOW MODULAR GRID</button>
+        </figcaption>
+        <div class="ledger-strip">
+          <div>
+            <div class="metric-val" data-counter="1">1:1.618</div>
+            <div class="metric-lbl">Bay Ratio</div>
           </div>
-        </figure>
-      </section>
-      <section id="practice" class="spread" aria-label="Editorial practice">
+          <div>
+            <div class="metric-val" data-counter="1">24 m</div>
+            <div class="metric-lbl">Clear Span</div>
+          </div>
+          <div>
+            <div class="metric-val" data-counter="1">18</div>
+            <div class="metric-lbl">Monographs</div>
+          </div>
+        </div>
+      </figure>
+    </section>
+
+    <section id="essay" class="spread" aria-label="Essay and interactive marginalia">
+      <div>
+        <p class="section-tag">01 / SPATIAL PROSE &amp; MARGINALIA</p>
+        <p class="pullquote">“A page holds tension the way a vaulted roof holds light—through measured spans, not applied ornament.”</p>
+        <div class="prose-body">
+          <p>
+            <span class="passage-span" data-note="1">Every durable typographic system begins by deciding what remains silent. When secondary captions and structural borders step back into warm stone tones, primary serif headlines carry the room without shouting<sup class="cite-sup" data-cite="1" data-active="true">01</sup>.</span>
+          </p>
+          <p>
+            <span class="passage-span" data-note="2">Optical alignment matters more than raw coordinate symmetry. A 72-pixel serif italic ascender needs tighter line-height and negative tracking than body prose, while 11-pixel tabular labels expand outward to stay legible<sup class="cite-sup" data-cite="2" data-active="false">02</sup>.</span>
+          </p>
+          <p>
+            <span class="passage-span" data-note="3">Finally, annotations belong beside the argument rather than buried at the bottom of the scroll. Cross-linking prose citations to live margin cards lets readers verify context without losing their place<sup class="cite-sup" data-cite="3" data-active="false">03</sup>.</span>
+          </p>
+        </div>
+      </div>
+      <aside class="marginalia-rail" aria-label="Margin notes">
+        <p class="section-tag">MARGINALIA (CLICK TO CROSS-HIGHLIGHT)</p>
+        <button type="button" class="note-card" data-note-card="1" data-active="true">
+          <span class="note-num">01</span>
+          <span class="note-copy"><strong>Tonal Silence</strong>Reserve burnt terracotta strictly for focal citations and active grid overlays; keep supporting rules in warm stone.</span>
+        </button>
+        <button type="button" class="note-card" data-note-card="2" data-active="false">
+          <span class="note-num">02</span>
+          <span class="note-copy"><strong>Optical Scale Tension</strong>Pair 0.98 leading on Newsreader display headlines with +0.09em uppercase tracking on JetBrains Mono labels.</span>
+        </button>
+        <button type="button" class="note-card" data-note-card="3" data-active="false">
+          <span class="note-num">03</span>
+          <span class="note-copy"><strong>Two-Way Marginalia</strong>Bidirectional citation focus keeps longform commentary tethered directly to the sentence it qualifies.</span>
+        </button>
+      </aside>
+    </section>
+
+    <section id="canon" class="canon-section" aria-label="Proportional canon specimen">
+      <div class="canon-head">
         <div>
-          <p class="pullquote">“Good software disappears into the clarity of the work in front of you.”</p>
-          <div class="margin-notes">
-            <div class="note-row"><span class="note-num">01</span><span><strong>Optical Type Tension</strong> — pair wide-measure serif headings with tight monospace metadata.</span></div>
-            <div class="note-row"><span class="note-num">02</span><span><strong>One Focal Artifact</strong> — anchor the viewport on one authentic plate or specimen, never three generic cards.</span></div>
-            <div class="note-row"><span class="note-num">03</span><span><strong>Zero-Jitter Resilience</strong> — lock button widths and tabular figures across every state change.</span></div>
+          <p class="section-tag">02 / PROPORTIONAL CANON SPECIMEN</p>
+          <h2>Harmonic Subdivision &amp; Type Scale</h2>
+        </div>
+        <div class="filter-group" role="group" aria-label="Select proportion ratio">
+          <button type="button" class="filter-btn canon-btn" data-ratio="golden" aria-pressed="true">1:1.618 GOLDEN</button>
+          <button type="button" class="filter-btn canon-btn" data-ratio="din" aria-pressed="false">1:1.414 DIN</button>
+          <button type="button" class="filter-btn canon-btn" data-ratio="third" aria-pressed="false">1:1.250 THIRD</button>
+        </div>
+      </div>
+      <div class="canon-grid">
+        <div class="canon-diagram">
+          <svg id="canon-svg" viewBox="0 0 420 240" role="img" aria-label="Architectural and typographic subdivision diagram">
+            <rect x="10" y="10" width="400" height="220" fill="#f7f3eb" stroke="#b9ad99"/>
+            <line id="canon-div-1" x1="257" y1="10" x2="257" y2="230" stroke="#a63f1e" stroke-width="1.5"/>
+            <line id="canon-div-2" x1="257" y1="146" x2="410" y2="146" stroke="#a63f1e" stroke-width="1.2" stroke-dasharray="4 3"/>
+            <line x1="10" y1="230" x2="410" y2="10" stroke="#c8beab" stroke-dasharray="4 4"/>
+            <path id="canon-arc" d="M 10 230 A 247 220 0 0 1 257 10" fill="none" stroke="#a63f1e" stroke-width="1.4"/>
+            <text id="canon-svg-lbl" x="22" y="34" fill="#5e5347" font-family="JetBrains Mono, monospace" font-size="11">Φ = 1.618 · MAJOR SPAN 61.8%</text>
+          </svg>
+          <div class="plate-cap">
+            <span id="canon-caption">CLASSICAL VAULT &amp; FOLIO SUBDIVISION</span>
+            <span id="canon-ratio-num">r = 1.618</span>
           </div>
         </div>
-        <figure class="plate" style="margin:0;">
-          <img
-            class="plate-img"
-            width="900"
-            height="600"
-            src="https://upload.wikimedia.org/wikipedia/commons/8/8b/Laptop_on_a_neat_desk_%28Unsplash%29.jpg"
-            alt="Minimalist studio laptop and external display on a clean architectural desk"
-            onerror="this.onerror=null;this.src='data:image/svg+xml;utf8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 900 600%22%3E%3Crect width=%22900%22 height=%22600%22 fill=%22%23e9e2d6%22/%3E%3Crect x=%22140%22 y=%22110%22 width=%22620%22 height=%22380%22 fill=%22none%22 stroke=%22%23b8ab96%22 stroke-width=%222%22/%3E%3C/svg%3E';"
-          >
-          <figcaption class="plate-cap">
-            <span>FIG 02. WORKBENCH CALIBRATION</span>
-            <span>CC0 · LEVAJSICS ARCHIVE</span>
-          </figcaption>
-        </figure>
-      </section>
-      <section id="work" class="index-section" aria-label="Selected index">
-        <div class="index-head">
-          <h2>Selected Systems</h2>
-          <div class="filter-group" role="group" aria-label="Filter projects">
-            <button type="button" class="filter-btn" aria-pressed="true" onclick="filterWork('all', this)">All</button>
-            <button type="button" class="filter-btn" aria-pressed="false" onclick="filterWork('systems', this)">Systems</button>
-            <button type="button" class="filter-btn" aria-pressed="false" onclick="filterWork('editorial', this)">Editorial</button>
+        <div class="canon-specimen">
+          <div>
+            <p class="section-tag" id="canon-spec-tag">LIVE SCALE SPECIMEN · BASE 16PX</p>
+            <h3 class="spec-sample-h" id="canon-sample-h">Order emerges from ratio, not decoration.</h3>
+            <p class="spec-sample-p">Adjusting the governing ratio recalculates both the spatial bay subdivision on the left and the display-to-body scale tension above.</p>
+          </div>
+          <div class="canon-scale-row">
+            <div><div class="canon-scale-k">DISPLAY H2</div><div class="canon-scale-v" id="sc-h2">41.9 px</div></div>
+            <div><div class="canon-scale-k">SUBHEAD H3</div><div class="canon-scale-v" id="sc-h3">25.9 px</div></div>
+            <div><div class="canon-scale-k">BODY / MONO</div><div class="canon-scale-v">16.0 / 12.0 px</div></div>
           </div>
         </div>
-        <div id="work-list">
-          <div class="index-row" data-cat="systems">
-            <span class="index-num">01</span>
-            <span class="index-title">Veridian Ledger</span>
-            <span class="index-scope">Treasury workspace &amp; multi-currency tables</span>
-            <span class="index-meta">2026</span>
-          </div>
-          <div class="index-row" data-cat="editorial">
-            <span class="index-num">02</span>
-            <span class="index-title">Monolith Press</span>
-            <span class="index-scope">Longform reading engine &amp; footnote margin rail</span>
-            <span class="index-meta">2026</span>
-          </div>
-          <div class="index-row" data-cat="systems">
-            <span class="index-num">03</span>
-            <span class="index-title">Fieldnote Studio</span>
-            <span class="index-scope">Research synthesis &amp; citation graph</span>
-            <span class="index-meta">2025</span>
-          </div>
+      </div>
+    </section>
+
+    <section id="archive" class="index-section" aria-label="Selected archive">
+      <div class="index-head">
+        <h2>Selected Works</h2>
+        <div class="filter-group" role="group" aria-label="Filter archive">
+          <button type="button" class="filter-btn" data-cat="all" aria-pressed="true">ALL</button>
+          <button type="button" class="filter-btn" data-cat="spatial" aria-pressed="false">SPATIAL</button>
+          <button type="button" class="filter-btn" data-cat="print" aria-pressed="false">PRINT</button>
         </div>
-      </section>
-    </main>
-    <footer>
-      <span>KANSO ATELIER · EDITORIAL IVORY SHOWCASE</span>
-      <span>NEWSREADER · INTER · JETBRAINS MONO</span>
-    </footer>
-  </div>
+      </div>
+      <div id="work-list">
+        <div class="index-row" data-cat="spatial">
+          <span class="index-num">01</span>
+          <span class="index-title">Kunsthalle Basel Wayfinding</span>
+          <span class="index-scope">Anodized brass signage &amp; gallery proportion grid</span>
+          <span class="index-meta">2026</span>
+        </div>
+        <div class="index-row" data-cat="print">
+          <span class="index-num">02</span>
+          <span class="index-title">Zürich Type Specimen</span>
+          <span class="index-scope">Bilingual serif-to-grotesk optical pairing manual</span>
+          <span class="index-meta">2026</span>
+        </div>
+        <div class="index-row" data-cat="spatial">
+          <span class="index-num">03</span>
+          <span class="index-title">Rotterdam Transit Canopy</span>
+          <span class="index-scope">Daylight louver study &amp; structural span ledger</span>
+          <span class="index-meta">2025</span>
+        </div>
+        <div class="index-row" data-cat="print">
+          <span class="index-num">04</span>
+          <span class="index-title">Kyoto Timber Monograph</span>
+          <span class="index-scope">Joinery elevation plates &amp; marginalia index</span>
+          <span class="index-meta">2025</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell">
+    <span>WERKSTATT BASEL · MONOGRAPH 09</span>
+    <span>NEWSREADER · INTER · JETBRAINS MONO</span>
+  </footer>
+
   <script>
-    function filterWork(cat, btn) {
-      document.querySelectorAll('.filter-btn').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
-      btn.setAttribute('aria-pressed', 'true');
-      document.querySelectorAll('#work-list .index-row').forEach(function (row) {
-        row.style.display = (cat === 'all' || row.getAttribute('data-cat') === cat) ? '' : 'none';
+    /* 1. Architectural Proportion Grid Overlay */
+    document.getElementById('grid-toggle-btn').addEventListener('click', function () {
+      var active = this.getAttribute('aria-pressed') === 'true';
+      var next = !active;
+      this.setAttribute('aria-pressed', next ? 'true' : 'false');
+      this.textContent = next ? 'HIDE MODULAR GRID' : 'SHOW MODULAR GRID';
+      document.getElementById('proportion-overlay').setAttribute('data-visible', next ? 'true' : 'false');
+    });
+
+    /* 2. Bidirectional Marginalia Cross-Highlighter */
+    function activateNote(id) {
+      document.querySelectorAll('.cite-sup').forEach(function (el) {
+        el.setAttribute('data-active', el.getAttribute('data-cite') === id ? 'true' : 'false');
+      });
+      document.querySelectorAll('.passage-span').forEach(function (el) {
+        el.setAttribute('data-active', el.getAttribute('data-note') === id ? 'true' : 'false');
+      });
+      document.querySelectorAll('.note-card').forEach(function (el) {
+        el.setAttribute('data-active', el.getAttribute('data-note-card') === id ? 'true' : 'false');
       });
     }
+
+    document.querySelectorAll('.passage-span').forEach(function (span) {
+      span.addEventListener('click', function () { activateNote(span.getAttribute('data-note')); });
+      span.addEventListener('mouseenter', function () { activateNote(span.getAttribute('data-note')); });
+    });
+    document.querySelectorAll('.note-card').forEach(function (card) {
+      card.addEventListener('click', function () { activateNote(card.getAttribute('data-note-card')); });
+      card.addEventListener('mouseenter', function () { activateNote(card.getAttribute('data-note-card')); });
+    });
+
+    /* 3. Proportional Canon Specimen */
+    var CANONS = {
+      golden: { r: 1.618, splitX: 257, splitY: 146, arc: 'M 10 230 A 247 220 0 0 1 257 10', lbl: 'Φ = 1.618 · MAJOR SPAN 61.8%', cap: 'CLASSICAL VAULT & FOLIO SUBDIVISION', h2: '41.9 px', h3: '25.9 px', fs: 41.9 },
+      din: { r: 1.414, splitX: 293, splitY: 120, arc: 'M 10 230 A 283 220 0 0 1 293 10', lbl: '√2 = 1.414 · DIN 216 HALVING', cap: 'ISO PAPER & MODULAR BAY', h2: '32.0 px', h3: '22.6 px', fs: 32.0 },
+      third: { r: 1.250, splitX: 330, splitY: 98, arc: 'M 10 230 A 320 220 0 0 1 330 10', lbl: '5:4 = 1.250 · DENSE EDITORIAL', cap: 'COMPACT TECHNICAL MONOGRAPH', h2: '25.0 px', h3: '20.0 px', fs: 25.0 }
+    };
+    document.querySelectorAll('.canon-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var key = btn.getAttribute('data-ratio');
+        var c = CANONS[key];
+        document.querySelectorAll('.canon-btn').forEach(function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        document.getElementById('canon-div-1').setAttribute('x1', String(c.splitX));
+        document.getElementById('canon-div-1').setAttribute('x2', String(c.splitX));
+        document.getElementById('canon-div-2').setAttribute('x1', String(c.splitX));
+        document.getElementById('canon-div-2').setAttribute('y1', String(c.splitY));
+        document.getElementById('canon-div-2').setAttribute('y2', String(c.splitY));
+        document.getElementById('canon-arc').setAttribute('d', c.arc);
+        document.getElementById('canon-svg-lbl').textContent = c.lbl;
+        document.getElementById('canon-caption').textContent = c.cap;
+        document.getElementById('canon-ratio-num').textContent = 'r = ' + c.r.toFixed(3);
+        document.getElementById('canon-sample-h').style.fontSize = c.fs + 'px';
+        document.getElementById('sc-h2').textContent = c.h2;
+        document.getElementById('sc-h3').textContent = c.h3;
+      });
+    });
+
+    /* 4. Archive Filter */
+    document.querySelectorAll('.filter-btn[data-cat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cat = btn.getAttribute('data-cat');
+        document.querySelectorAll('.filter-btn[data-cat]').forEach(function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+        document.querySelectorAll('#work-list .index-row').forEach(function (row) {
+          row.style.display = (cat === 'all' || row.getAttribute('data-cat') === cat) ? '' : 'none';
+        });
+      });
+    });
+
+    /* 4. Monograph Reading Progress Hairline */
+    var progressBar = document.getElementById('read-progress');
+    window.addEventListener('scroll', function () {
+      var docH = document.documentElement.scrollHeight - window.innerHeight;
+      var pct = docH > 0 ? Math.min(100, Math.max(0, (window.scrollY / docH) * 100)) : 0;
+      progressBar.style.width = pct.toFixed(1) + '%';
+    }, { passive: true });
+
+    activateNote('1');
   </script>
 </body>
 </html>
