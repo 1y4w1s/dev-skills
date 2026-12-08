@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "R-PREFLIGHT-01",
+      "skill": "change-impact",
+      "enforcement": "preflight_probe.py",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-SEC-SECRET-01",
+      "skill": "security",
+      "enforcement": "sec_gate.py:SEC_SECRET_LITERAL",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-SEC-FAIL-CLOSED-01",
+      "skill": "security",
+      "enforcement": "sec_gate.py:PARTIAL_ON_AST_ONLY",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-UI-CONTRAST-HIT-01",
+      "skill": "ux-design",
+      "enforcement": "ui_runtime_probe.py",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-UI-TOKENS-01",
+      "skill": "frontend",
+      "enforcement": "ui_gate.py",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-BE-NPLUS1-01",
+      "skill": "backend",
+      "enforcement": "be_gate.py:BE_N_PLUS_ONE_LOOP_IO",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-HOOK-GATE-01",
+      "skill": "router",
+      "enforcement": "deliver_gate.py:hook",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-BASELINE-RATCHET-01",
+      "skill": "rigor-audit",
+      "enforcement": "gate_common.py:check_baseline_ratchet",
+      "status": "ENFORCED"
+    },
+    {
+      "id": "R-UX-TASTE-01",
+      "skill": "ux-design",
+      "enforcement": "Hero-First Cold Gate / Human Review",
+      "status": "SOFT"
+    }
+  ]
+}

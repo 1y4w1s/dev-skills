@@ -10,7 +10,7 @@
 - [反面素材库（Anti-Patterns）](anti-patterns/catalog.md) — 流水账、虚构现状、源码照抄等典型错例与正例对照。
 - [门禁失败教训库（Failure Ledger）](failures.md) — 由 `scripts/doc_gate.py record-failure` 自动去重写入的历史失败记录。
 
-- [外部高星开源仓库实测基准（v0.5）](research/external-benchmark-v05.md) — `fsft`（737 文件 1.43s）、`gin`（0 误报）与 `serde_json` 实测。
+- [外部高星开源仓库扫描记录（v0.5）](research/external-benchmark-v05.md) — `fsft`（737 文件 1.43s）、`gin`（0 findings）与 `serde_json` 实测。
 - [5 域全局深度审计复盘（v2 `603866f`）](research/audit-global-5domains.md) — 安全、前端/UX、后端/底座、路由/文档与评测/CI 全量 P0/P1 缺陷与代差清单。
 
 ## 规划与架构决策
@@ -24,4 +24,5 @@
 - [v2 四层轻重分流门禁架构演进计划](plans/done/v2-tiered-engine.md) — Tier 0–3 架构重构路线（`repo_index.py`、符号漂移与 `--fix`、重型沙盒闭环）。
 - [ADR-001：零第三方依赖标准库门禁](decisions/001-zero-dep-gates.md) — 核心门禁采用零依赖 Python 标准库实现的技术决策。
 - [ADR-002：共享扫描上下文与可选语义 Provider 策略边界](decisions/002-semantic-providers-and-scan-context.md) — `ScanContext` 进程内共享、回滚开关与可选语义前端降级策略。
-- [research/ablation-30-ledger.md](research/ablation-30-ledger.md) — 32 用例跨语言消融基准账本（Recall 1.0 / FPR 0.0）
+- [research/ablation-30-ledger.md](research/ablation-30-ledger.md) — 32 用例跨语言内部对照账本（非独立留出集）
+| [rules.md](rules.md) | Rule reference & SARIF anchor index (`112` rules) | `locales/*.json` |

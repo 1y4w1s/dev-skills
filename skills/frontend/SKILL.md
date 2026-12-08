@@ -15,9 +15,10 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
 2. **Async Race & URL Safety**: cancel stale fetches with `AbortController`; keep filters, pagination, tabs, modal routes in URL search params.
 3. **Motion Physics**: animate compositor properties only (`transform`, `opacity`, `<=150ms` `filter: blur(2px)` per `motion-physics.md`); ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover behind `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: `tabular-nums` on counters/timers/prices (mark `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (`.table-scroll <child>`); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text.
-5. **Deterministic Gates (Native-First Routing)**:
-   - If native tests/guards lock layout pixels or motion class names (**Visual Freeze Lock**), separate them from behavior/API guards and confirm authorization to co-update visual assertions on `Tier 1R` redesigns.
-   - In repos with native Vitest/Jest/typecheck/architecture guards (`check:architecture`, `check:contracts`) + live browser inspection, run native project gates + live browser verification first; use Python scripts (`ui_gate.py`, `ui_runtime_probe.py`) for standalone HTML/CSS or when native gates are absent.
+5. **Deterministic Gates & Reachability (Native-First)**:
+   - **Pre-Flight Reachability**: Read exact URLs from router/manifest, verify dev proxy/auth, inspect live screenshots of **every target route** past auth/connection gates before review.
+   - **Visual Freeze Lock**: On `Tier 1R`, follow `../ux-design/references/art-direction-and-iteration.md` §4 (reshape layout/tokens first, then update Layer 2 snapshots).
+   - Run native gates (`check:architecture`, `check:contracts`, Vitest) + live browser first; use `ui_gate.py`/`ui_runtime_probe.py` for standalone HTML or when absent. Static gates check syntax/tokens/contrast only.
    - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, requires L3c review).
    - HTML runtime: `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress` (5/5 viewports: `1440/820/375/320px + reduced-motion`, `>=44x44px` mobile hit targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
    - L3c reviews require `Before/After` + `Anti-Slop & Probe` tables (`references/review-checklist.md`).

@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en" data-mode="paper" data-grid="off" data-face="serif" data-handles="on" data-glyph="g">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kanso Serif 04 — Independent Type Foundry &amp; Specimen</title>
+<meta name="description" content="Daylight type foundry specimen for Kanso Serif &amp; Grotesk featuring live variable weight and optical-size axes, interactive Bézier glyph anatomy inspector, and wide-margin editorial scale.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..800;1,9..144,300..700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: oklch(0.980 0.004 82);
+  --wash: oklch(0.950 0.006 80);
+  --wash-hi: oklch(0.922 0.008 78);
+  --ink: oklch(0.185 0.008 60);
+  --ink-soft: oklch(0.340 0.008 62);
+  --muted: oklch(0.455 0.008 64);
+  --hairline: color-mix(in oklch, var(--ink) 11%, transparent);
+  --accent: oklch(0.520 0.170 28);
+  --accent-soft: color-mix(in oklch, var(--accent) 12%, transparent);
+  --accent-ink: oklch(0.990 0.004 82);
+  --ring: oklch(0.520 0.170 28);
+
+  --spec-size: clamp(2.2rem, 5.2vw, 4.75rem);
+  --spec-track: -0.025em;
+  --spec-lead: 1.03;
+  --spec-weight: 420;
+  --spec-opsz: 72;
+
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-mode="sumi"] {
+  --bg: oklch(0.142 0.006 250);
+  --wash: oklch(0.185 0.007 250);
+  --wash-hi: oklch(0.225 0.008 250);
+  --ink: oklch(0.945 0.004 84);
+  --ink-soft: oklch(0.815 0.006 84);
+  --muted: oklch(0.680 0.008 84);
+  --hairline: color-mix(in oklch, var(--ink) 14%, transparent);
+  --accent: oklch(0.760 0.145 48);
+  --accent-ink: oklch(0.150 0.015 60);
+  --ring: oklch(0.760 0.145 48);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.70;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: clip;
+  transition: background-color 240ms var(--ease), color 240ms var(--ease);
+}
+h1, h2, h3, p, button, a, span, div, textarea { overflow-wrap: anywhere; }
+a { color: inherit; text-decoration: none; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ring);
+}
+[hidden] { display: none !important; }
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.num { font-variant-numeric: tabular-nums; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: fixed; left: 16px; top: 10px; z-index: 90;
+  min-height: 44px; padding: 0 18px;
+  display: inline-flex; align-items: center;
+  background: var(--accent); color: var(--accent-ink);
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600;
+  border-radius: 999px; transform: translateY(-180%);
+}
+.skip-link:focus-visible { transform: translateY(0); }
+
+/* ---------- quiet floating masthead ---------- */
+.masthead {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 26px 36px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 44px;
+  font-family: var(--font-mono); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.08em;
+}
+.brand-mark { width: 8px; height: 8px; border-radius: 999px; background: var(--accent); flex: none; }
+.mast-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+.btn-quiet {
+  min-height: 44px; min-width: 44px; padding: 0 14px;
+  border: 0; border-radius: 999px; background: transparent;
+  color: var(--ink-soft); font-size: 0.8125rem; font-weight: 500; cursor: pointer;
+  transition: background-color 180ms var(--ease), color 180ms var(--ease);
+}
+.btn-quiet[aria-pressed="true"] { background: var(--wash); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .btn-quiet:hover { background: var(--wash); color: var(--ink); }
+}
+
+/* ---------- generous breathing layout ---------- */
+.page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 28px 36px 112px;
+  display: flex;
+  flex-direction: column;
+  gap: 108px;
+}
+
+/* ---------- asymmetric specimen stage ---------- */
+.specimen-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 0.58fr);
+  gap: 56px;
+  align-items: start;
+}
+
+.type-canvas {
+  position: relative;
+  padding: 12px 0 36px;
+  min-width: 0;
+  border-bottom: 1px solid var(--hairline);
+}
+html[data-grid="on"] .type-canvas {
+  background-image:
+    linear-gradient(to bottom, var(--hairline) 1px, transparent 1px),
+    linear-gradient(to right, var(--hairline) 1px, transparent 1px);
+  background-size: 100% 32px, 33.333% 100%;
+}
+
+.stage-index {
+  display: flex; align-items: center; gap: 12px;
+  color: var(--muted); margin-bottom: 26px;
+}
+.anchor-dash { width: 28px; height: 1px; background: var(--accent); flex: none; }
+
+.specimen-input {
+  width: 100%;
+  min-height: 196px;
+  border: 0;
+  padding: 0;
+  resize: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: var(--spec-size);
+  font-weight: var(--spec-weight);
+  font-variation-settings: "wght" var(--spec-weight), "opsz" var(--spec-opsz);
+  letter-spacing: var(--spec-track);
+  line-height: var(--spec-lead);
+}
+html[data-face="sans"] .specimen-input {
+  font-family: var(--font-sans);
+  font-variation-settings: normal;
+}
+.specimen-input:focus { outline: none; }
+
+.phrase-bar {
+  margin-top: 28px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.phrase-pill {
+  min-height: 44px; min-width: 44px; padding: 0 14px;
+  border: 0; border-radius: 999px;
+  background: var(--wash); color: var(--ink-soft);
+  font-size: 0.75rem; cursor: pointer;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+.phrase-pill[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+@media (hover: hover) and (pointer: fine) {
+  .phrase-pill:hover:not([aria-pressed="true"]) { background: var(--wash-hi); color: var(--ink); }
+}
+
+/* ---------- right margin controls ---------- */
+.margin-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 42px;
+  min-width: 0;
+}
+.margin-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  max-width: 32ch;
+}
+.axis-block { display: flex; flex-direction: column; gap: 4px; }
+.axis-head {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  color: var(--muted);
+}
+.axis-range {
+  width: 100%; min-height: 44px; cursor: pointer; accent-color: var(--accent);
+}
+.face-switch {
+  display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--wash);
+  align-self: flex-start;
+}
+.seg-btn {
+  min-height: 44px; min-width: 44px; padding: 0 16px;
+  border: 0; border-radius: 999px; background: transparent;
+  color: var(--ink-soft); font-size: 0.75rem; font-weight: 500; cursor: pointer;
+}
+.seg-btn[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+
+/* ---------- centerpiece: Bezier Glyph Anatomy Inspector ---------- */
+.anatomy-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 56px;
+  align-items: center;
+}
+.glyph-plate {
+  position: relative;
+  border-radius: 26px;
+  background: var(--wash);
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.plate-top {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.glyph-svg {
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  margin: 0 auto;
+  display: block;
+}
+.handle-layer { transition: opacity 180ms var(--ease); }
+html[data-handles="off"] .handle-layer { opacity: 0; }
+.glyph-outline {
+  fill: var(--ink);
+  transition: fill 200ms var(--ease);
+}
+html[data-handles="on"] .glyph-outline {
+  fill: color-mix(in oklch, var(--ink) 88%, transparent);
+}
+
+.anatomy-copy {
+  display: flex; flex-direction: column; gap: 22px; min-width: 0;
+}
+.anatomy-copy h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  font-weight: 400;
+  line-height: 1.15;
+}
+.callout-list {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.callout-btn {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+  width: 100%; min-height: 48px; padding: 10px 14px;
+  border: 0; border-radius: 12px; background: transparent;
+  text-align: left; cursor: pointer;
+  transition: background-color 160ms var(--ease);
+}
+.callout-btn[aria-pressed="true"] {
+  background: var(--wash);
+}
+.callout-name { font-weight: 600; font-size: 0.875rem; color: var(--ink); }
+.callout-val { color: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  .callout-btn:hover:not([aria-pressed="true"]) { background: var(--wash); }
+}
+
+/* ---------- section 01: wide left margin + pure whitespace rhythm ---------- */
+.wide-margin-band {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+.band-label { color: var(--muted); padding-top: 10px; }
+.band-label h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.scale-stack { display: flex; flex-direction: column; gap: 42px; }
+.scale-entry { display: flex; flex-direction: column; gap: 6px; }
+.sample-display {
+  font-family: var(--font-serif);
+  font-variation-settings: "wght" 420, "opsz" 72;
+  font-size: clamp(1.95rem, 3.2vw, 2.75rem);
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  max-width: 22ch;
+}
+.sample-lead {
+  font-family: var(--font-serif);
+  font-variation-settings: "wght" 400, "opsz" 24;
+  font-size: 1.25rem;
+  line-height: 1.50;
+  color: var(--ink-soft);
+  max-width: 42ch;
+}
+.sample-body {
+  font-size: 0.9375rem;
+  line-height: 1.72;
+  color: var(--ink-soft);
+  max-width: 54ch;
+}
+
+/* ---------- section 02: staggered foundry notes ---------- */
+.stagger-section { display: flex; flex-direction: column; gap: 36px; }
+.grid-break-rule { width: 100%; height: 1px; background: var(--hairline); }
+.stagger-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr) minmax(0, 0.75fr);
+  gap: 42px;
+  align-items: start;
+}
+.stagger-col { display: flex; flex-direction: column; gap: 12px; }
+.stagger-col--offset { padding-top: 28px; }
+.stagger-col--deep { padding-top: 56px; }
+.stagger-col h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-variation-settings: "wght" 500, "opsz" 32;
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.stagger-col p { margin: 0; color: var(--ink-soft); font-size: 0.90625rem; }
+
+@media (max-width: 960px) {
+  .specimen-stage, .anatomy-band, .wide-margin-band, .stagger-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  .margin-panel, .stagger-col--offset, .stagger-col--deep { padding-top: 0; }
+  .page { gap: 68px; }
+}
+@media (max-width: 640px) {
+  .masthead, .page { padding-left: 18px; padding-right: 18px; }
+  .specimen-input { min-height: 140px; }
+  .glyph-plate { padding: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+</style>
+</head>
+<body>
+<a class="skip-link" href="#specimen-input">Skip to type specimen</a>
+
+<header class="masthead">
+  <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span><span>KANSO FOUNDRY · REL. 04</span></a>
+  <div class="mast-actions">
+    <button type="button" class="btn-quiet" id="btn-grid" aria-pressed="false">Grid: Off</button>
+    <button type="button" class="btn-quiet" id="btn-mode" aria-pressed="false">Sumi: Off</button>
+  </div>
+</header>
+
+<main class="page">
+  <section class="specimen-stage" aria-label="Interactive typographic specimen">
+    <div class="type-canvas">
+      <div class="stage-index mono">
+        <span class="anchor-dash" aria-hidden="true"></span>
+        <span>Kanso Serif Variable · 9–144pt Optical Axis</span>
+      </div>
+      <label class="sr-only" for="specimen-input">Edit live type specimen</label>
+      <textarea class="specimen-input" id="specimen-input" rows="3" spellcheck="false">The quiet architecture of ink on cotton.</textarea>
+
+      <div class="phrase-bar" role="group" aria-label="Preset specimen phrases">
+        <button type="button" class="phrase-pill" data-phrase="The quiet architecture of ink on cotton." aria-pressed="true">Cotton &amp; Ink</button>
+        <button type="button" class="phrase-pill" data-phrase="間 · Optical poise at sixty-eight points." aria-pressed="false">間 · Optical Poise</button>
+        <button type="button" class="phrase-pill" data-phrase="1928 Basel — 2026 Kyoto" aria-pressed="false">Basel / Kyoto</button>
+        <button type="button" class="phrase-pill" data-phrase="Sphinx of black quartz, judge my vow." aria-pressed="false">Pangram</button>
+      </div>
+    </div>
+
+    <aside class="margin-panel" aria-label="Typographic axis controls">
+      <p class="margin-note">Drawn with high-contrast wedge serifs and deep ink traps that open cleanly at 12px and sharpen into sculptural terminals at 72px.</p>
+
+      <div class="face-switch" role="group" aria-label="Typeface family">
+        <button type="button" class="seg-btn" data-face-opt="serif" aria-pressed="true">Kanso Serif</button>
+        <button type="button" class="seg-btn" data-face-opt="sans" aria-pressed="false">Kanso Sans</button>
+      </div>
+
+      <div class="axis-block">
+        <div class="axis-head mono">
+          <label for="axis-weight">WEIGHT</label>
+          <span class="num" id="val-weight">420</span>
+        </div>
+        <input class="axis-range" id="axis-weight" type="range" min="300" max="800" step="10" value="420">
+      </div>
+
+      <div class="axis-block">
+        <div class="axis-head mono">
+          <label for="axis-opsz">OPTICAL SIZE</label>
+          <span class="num" id="val-opsz">72 pt</span>
+        </div>
+        <input class="axis-range" id="axis-opsz" type="range" min="9" max="144" value="72">
+      </div>
+
+      <div class="axis-block">
+        <div class="axis-head mono">
+          <label for="axis-size">SCALE</label>
+          <span class="num" id="val-size">68 px</span>
+        </div>
+        <input class="axis-range" id="axis-size" type="range" min="36" max="92" value="68">
+      </div>
+
+      <div class="axis-block">
+        <div class="axis-head mono">
+          <label for="axis-track">TRACKING</label>
+          <span class="num" id="val-track">−0.025 em</span>
+        </div>
+        <input class="axis-range" id="axis-track" type="range" min="-45" max="80" value="-25">
+      </div>
+    </aside>
+  </section>
+
+  <section class="anatomy-band" aria-labelledby="anatomy-title">
+    <div class="glyph-plate">
+      <div class="plate-top">
+        <div class="face-switch" role="group" aria-label="Select glyph">
+          <button type="button" class="seg-btn" data-glyph-opt="g" aria-pressed="true">g</button>
+          <button type="button" class="seg-btn" data-glyph-opt="R" aria-pressed="false">R</button>
+          <button type="button" class="seg-btn" data-glyph-opt="amp" aria-pressed="false">&amp;</button>
+        </div>
+        <button type="button" class="btn-quiet" id="btn-handles" aria-pressed="true">Handles: On</button>
+      </div>
+
+      <svg class="glyph-svg" viewBox="0 0 420 320" role="img" aria-label="Interactive Bézier glyph anatomy diagram">
+        <!-- metric lines -->
+        <g stroke="var(--hairline)" stroke-width="1">
+          <line x1="24" y1="54" x2="396" y2="54"/>
+          <line x1="24" y1="110" x2="396" y2="110" stroke-dasharray="4 4"/>
+          <line x1="24" y1="242" x2="396" y2="242"/>
+          <line x1="24" y1="288" x2="396" y2="288" stroke-dasharray="4 4"/>
+        </g>
+        <g fill="var(--muted)" font-family="monospace" font-size="10">
+          <text x="26" y="47">CAP 720</text>
+          <text x="26" y="103">X-HT 512</text>
+          <text x="26" y="236">BASE 0</text>
+          <text x="26" y="282">DESC −210</text>
+        </g>
+
+        <!-- crisp glyph silhouette -->
+        <text id="glyph-char" class="glyph-outline" x="210" y="242" text-anchor="middle" font-family="Fraunces, Georgia, serif" font-size="228">g</text>
+
+        <!-- interactive Bezier vector overlay -->
+        <g class="handle-layer" id="handle-layer">
+          <line id="tan-1" x1="158" y1="106" x2="262" y2="106" stroke="var(--accent)" stroke-width="1.2"/>
+          <line id="tan-2" x1="258" y1="112" x2="292" y2="96" stroke="var(--accent)" stroke-width="1.2"/>
+          <line id="tan-3" x1="148" y1="242" x2="272" y2="242" stroke="var(--accent)" stroke-width="1.2"/>
+
+          <rect id="node-1" x="206" y="102" width="8" height="8" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.8"/>
+          <rect id="node-2" x="254" y="108" width="8" height="8" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.8"/>
+          <rect id="node-3" x="206" y="238" width="8" height="8" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.8"/>
+
+          <circle cx="158" cy="106" r="4" fill="var(--accent)"/>
+          <circle cx="292" cy="96" r="4" fill="var(--accent)"/>
+          <circle cx="148" cy="242" r="4" fill="var(--accent)"/>
+          <circle cx="272" cy="242" r="4" fill="var(--accent)"/>
+
+          <circle id="focus-ring" cx="210" cy="106" r="18" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="3 3"/>
+        </g>
+      </svg>
+    </div>
+
+    <div class="anatomy-copy">
+      <div class="stage-index mono">
+        <span class="anchor-dash" aria-hidden="true"></span>
+        <span>Vector Inspection · 1000 UPM Grid</span>
+      </div>
+      <h2 id="anatomy-title">Optical compensation in every curve</h2>
+      <div class="callout-list" role="group" aria-label="Anatomical features">
+        <button type="button" class="callout-btn" data-focus="210,106" aria-pressed="true">
+          <span class="callout-name">01 · Overshoot Apex</span>
+          <span class="mono callout-val">−12 upm above x-height</span>
+        </button>
+        <button type="button" class="callout-btn" data-focus="258,112" aria-pressed="false">
+          <span class="callout-name">02 · Ball Terminal &amp; Ear</span>
+          <span class="mono callout-val">26° asymmetric flare</span>
+        </button>
+        <button type="button" class="callout-btn" data-focus="210,242" aria-pressed="false">
+          <span class="callout-name">03 · Loop Hairline Join</span>
+          <span class="mono callout-val">24 upm ink trap</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="wide-margin-band" aria-labelledby="scale-title">
+    <div class="band-label">
+      <h2 id="scale-title">Optical Scale</h2>
+      <span class="mono">9pt text to 72pt display</span>
+    </div>
+
+    <div class="scale-stack">
+      <div class="scale-entry">
+        <span class="mono">TITLING · 44px · OPSZ 72</span>
+        <span class="sample-display">Sharp hairlines carved for tall headlines.</span>
+      </div>
+      <div class="scale-entry">
+        <span class="mono">SUBHEAD · 20px · OPSZ 24</span>
+        <span class="sample-lead">At twenty points, stroke contrast softens by 18% so horizontal serifs hold firm across uncoated paper.</span>
+      </div>
+      <div class="scale-entry">
+        <span class="mono">READING · 15px · SANS PAIR</span>
+        <span class="sample-body">Paired with Kanso Sans for captions, tabular numerals, and interface controls—matching x-height at 512 UPM for seamless bilingual prose.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="stagger-section" aria-label="Foundry engineering notes">
+    <div class="grid-break-rule" aria-hidden="true"></div>
+    <div class="stagger-grid">
+      <article class="stagger-col">
+        <span class="anchor-dash" aria-hidden="true"></span>
+        <h3>Deep ink traps at acute joins</h3>
+        <p>V-shaped notches carved into tight intersections prevent ink spread on cotton stock and keep dark-mode halation crisp.</p>
+      </article>
+      <article class="stagger-col stagger-col--offset">
+        <span class="mono">AXIS · 9–144PT</span>
+        <h3>Continuous optical sizing</h3>
+        <p>One variable master interpolates smoothly from sturdy editorial body copy to razor-thin display headlines.</p>
+      </article>
+      <article class="stagger-col stagger-col--deep">
+        <span class="mono">FEATURES</span>
+        <h3>Tabular &amp; oldstyle</h3>
+        <p>Full OpenType support for lining figures, fractions, and discretionary ligatures.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var GLYPHS = {
+    g: { ch: 'g', f1: [210, 106], f2: [258, 112], f3: [210, 242] },
+    R: { ch: 'R', f1: [204, 62], f2: [262, 134], f3: [272, 238] },
+    amp: { ch: '&', f1: [192, 74], f2: [164, 174], f3: [268, 224] }
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { mode: 'paper', grid: 'off', face: 'serif', handles: 'on', glyph: 'g', weight: 420, opsz: 72, size: 68, track: -25 };
+
+  function sync() {
+    var root = document.documentElement;
+    root.setAttribute('data-mode', state.mode);
+    root.setAttribute('data-grid', state.grid);
+    root.setAttribute('data-face', state.face);
+    root.setAttribute('data-handles', state.handles);
+    root.setAttribute('data-glyph', state.glyph);
+
+    root.style.setProperty('--spec-weight', String(state.weight));
+    root.style.setProperty('--spec-opsz', String(state.opsz));
+    root.style.setProperty('--spec-size', 'clamp(2.0rem, ' + (state.size / 14).toFixed(2) + 'vw, ' + (state.size / 16).toFixed(2) + 'rem)');
+    root.style.setProperty('--spec-track', (state.track / 1000).toFixed(3) + 'em');
+
+    $('val-weight').textContent = String(state.weight);
+    $('val-opsz').textContent = state.opsz + ' pt';
+    $('val-size').textContent = state.size + ' px';
+    $('val-track').textContent = (state.track < 0 ? '−' : '+') + Math.abs(state.track / 1000).toFixed(3) + ' em';
+
+    $('btn-grid').setAttribute('aria-pressed', state.grid === 'on' ? 'true' : 'false');
+    $('btn-grid').textContent = state.grid === 'on' ? 'Grid: On' : 'Grid: Off';
+    $('btn-mode').setAttribute('aria-pressed', state.mode === 'sumi' ? 'true' : 'false');
+    $('btn-mode').textContent = state.mode === 'sumi' ? 'Sumi: On' : 'Sumi: Off';
+    $('btn-handles').setAttribute('aria-pressed', state.handles === 'on' ? 'true' : 'false');
+    $('btn-handles').textContent = state.handles === 'on' ? 'Handles: On' : 'Handles: Off';
+
+    $('glyph-char').textContent = GLYPHS[state.glyph].ch;
+
+    document.querySelectorAll('[data-face-opt]').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-face-opt') === state.face ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-glyph-opt]').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-glyph-opt') === state.glyph ? 'true' : 'false');
+    });
+  }
+
+  function setFocusPoint(x, y) {
+    $('focus-ring').setAttribute('cx', String(x));
+    $('focus-ring').setAttribute('cy', String(y));
+  }
+
+  $('btn-grid').addEventListener('click', function () { state.grid = state.grid === 'on' ? 'off' : 'on'; sync(); });
+  $('btn-mode').addEventListener('click', function () { state.mode = state.mode === 'sumi' ? 'paper' : 'sumi'; sync(); });
+  $('btn-handles').addEventListener('click', function () { state.handles = state.handles === 'on' ? 'off' : 'on'; sync(); });
+
+  document.querySelectorAll('[data-face-opt]').forEach(function (b) {
+    b.addEventListener('click', function () { state.face = b.getAttribute('data-face-opt'); sync(); });
+  });
+  document.querySelectorAll('[data-glyph-opt]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.glyph = b.getAttribute('data-glyph-opt');
+      var pt = GLYPHS[state.glyph].f1;
+      setFocusPoint(pt[0], pt[1]);
+      sync();
+    });
+  });
+  document.querySelectorAll('.callout-btn').forEach(function (b, idx) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('.callout-btn').forEach(function (c) { c.setAttribute('aria-pressed', c === b ? 'true' : 'false'); });
+      var g = GLYPHS[state.glyph];
+      var pt = idx === 0 ? g.f1 : idx === 1 ? g.f2 : g.f3;
+      setFocusPoint(pt[0], pt[1]);
+    });
+  });
+  document.querySelectorAll('[data-phrase]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      $('specimen-input').value = b.getAttribute('data-phrase');
+      document.querySelectorAll('[data-phrase]').forEach(function (p) {
+        p.setAttribute('aria-pressed', p === b ? 'true' : 'false');
+      });
+    });
+  });
+
+  $('axis-weight').addEventListener('input', function (e) { state.weight = Number(e.target.value); sync(); });
+  $('axis-opsz').addEventListener('input', function (e) { state.opsz = Number(e.target.value); sync(); });
+  $('axis-size').addEventListener('input', function (e) { state.size = Number(e.target.value); sync(); });
+  $('axis-track').addEventListener('input', function (e) { state.track = Number(e.target.value); sync(); });
+
+  sync();
+})();
+</script>
+</body>
+</html>

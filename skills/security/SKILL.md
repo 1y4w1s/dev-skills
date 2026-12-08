@@ -14,7 +14,7 @@ description: Security & AppSec engineering skill covering AI/Agent/MCP trust bou
 - **Precedence**: `Fail-Closed Security & Trust Boundaries > Reliability & Resource Bounds > Clean-Code Subtraction`.
 
 ## Honest Static vs. Runtime Coverage Boundary
-- `sec_gate.py` statically checks only the enumerated syntactic, AST, and config patterns in its 17 rule families (unpinned Actions/composite actions, script injection, unsafe deserialization/eval, SQL/cmd sinks, weak crypto/CORS, hardcoded MCP secrets, and single-hop variable taint). Unlisted variants, multi-hop/cross-module dataflow, and dynamic dispatch are **not** covered.
+- `sec_gate.py` statically checks only the enumerated syntactic, AST, and config patterns in its 23 rules (unpinned Actions/composite actions, script injection, unsafe deserialization/eval, SQL/cmd sinks, weak crypto/CORS, hardcoded MCP secrets, and single-hop variable taint). Unlisted variants, multi-hop/cross-module dataflow, and dynamic dispatch are **not** covered.
 - Static gates **cannot** verify runtime Indirect Prompt Injection (IPI), semantic BOLA/IDOR authorization logic, DNS rebinding, or compromised-runner build attestations. Always pair `sec_gate.py` with `L3C-SEC-01..06` independent review and runtime isolation.
 
 ## Progressive Reference Loading (Load ONLY What This Task Needs)

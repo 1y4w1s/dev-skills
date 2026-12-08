@@ -29,3 +29,16 @@ Shared optical tokens referenced by `surface-modes.md` baselines (4px grid appli
 | **Control Density** | `compact` (`32px`, dense Operate toolbars/settings/filters) · `default` (`38px`, standalone auth/entry forms) · `touch` (`44px`, mobile/touch targets) | `44px` hard floor on mobile rows/nav/actions; non-primary inline mobile controls `36–43px` MUST carry `data-compact-target` + `>=8px` gap (`ui_runtime_probe.py` checks `>=36px` only when flagged) |
 | **Viewport / Breakpoint** | `mobile` (`375–390px`) · `half-screen` (`820px`, collapse `768–860px`) · `compact-desktop` (`1024px`) · `desktop` (`1440px`) | Single contract shared by baselines, L3b `ui_runtime_probe.py`, and L3c `review-checklist.md` |
 | **Operate Sharpness** | Title `16–18px` (`<=1.3x` body) · panel radius `6–8px` · unbranded primary CTA neutral graphite (`#111113` light / `#f4f4f5` dark) | Prevent generic AI-admin look (`28px` H1 + `12px` puffy cards + arbitrary forest-green/indigo accents) |
+
+## 4. Editorial Serif Micro-Craft & Intersecting Hairline Grids
+- **Optical sizing & variable axes**: On variable serifs (`Newsreader`, `Fraunces`, `Instrument Serif`), enable `font-optical-sizing: auto` and pair display headlines (`>=32px`) with `opsz` `48-72`, tight tracking (`-0.02em` to `-0.035em`), and `1.05-1.15` leading.
+- **Reading serifs & micro-labels**: Keep body serifs (`15-18px`) at `0em` tracking and `1.55-1.7` leading (`opsz 14-16`); uppercase mono/editorial labels (`10-11px`) require `+0.08em` to `+0.14em` tracking.
+- **OpenType numeral & ligature discipline**: Use `font-variant-numeric: oldstyle-nums proportional-nums` (`"onum", "pnum"`) inside editorial prose/quotes so numbers blend with lowercase x-height; switch strictly to `tabular-nums lining-nums` (`"tnum", "lnum"`) on live counters, tables, and timestamps. Keep `"liga" 1, "kern" 1` on display serifs (`"dlig" 1` only on hero display).
+- **Tonal separation vs. intersecting hairlines (anti-card-wall, context-scoped)**: Never mix zero-radius hairline grids and puffy `rounded-xl` cards inside the same product, and **never apply `+` crosshairs or `opsz` serifs outside Editorial / Publishing / Precision-Instrument contexts** (do not turn them into a new universal template!).
+- **Hairline crosshair geometry**: When using intersecting hairlines, draw full-bleed horizontal rules crossed by vertical column hairlines, bind `+` crosshairs (`aria-hidden="true"`, `pointer-events-none`, hidden `<640px`) directly to the column element's own edge (`-right-[6.5px]`, never magic pixel offsets like `left-[414px]`), and set `overflow-x: hidden` on the page root.
+- **Canonical CSS recipe**:
+  ```css
+  .editorial-display { font-family: var(--font-serif); font-optical-sizing: auto; font-variation-settings: "opsz" 72; letter-spacing: -0.03em; line-height: 1.05; font-feature-settings: "liga" 1, "kern" 1; }
+  .editorial-quote { font-family: var(--font-serif); font-optical-sizing: auto; font-variation-settings: "opsz" 24; font-variant-numeric: oldstyle-nums proportional-nums; }
+  .editorial-kicker { font-family: var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+  ```

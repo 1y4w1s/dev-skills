@@ -1,0 +1,70 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:/Users/12872/AppData/Local/Programs/Python/Python311/python.exe\" \"D:/MyPrograms/dev-skills/scripts/deliver_gate.py\" hook"
+          }
+        ]
+      }
+    ]
+  }
+}

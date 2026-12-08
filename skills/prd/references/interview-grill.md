@@ -10,10 +10,10 @@
   2. **Explicit Owner deferral**: the Owner directly instructs drafting now with named deferred items — every deferred item MUST stay isolated in `## Open Questions` (`OQ-xx`) as `Accepted-unconfirmed` (never `Confirmed (Source & Owner)`) and MUST NOT lock downstream contracts or invent numeric NFRs.
 
 ### 1.1 Async Subagent & Grill-Lock Protocol (Multi-Agent Guardrail)
-- **Lock on entry (Opt-In for Blocking Discovery Only)**: Only create `.claude/.grill-lock.json` (`{"status": "open", "blocking_questions": ["OQ-01: ..."]}`) when running a genuine greenfield/ambiguous `prd` or `arch` interview with unresolved blocking unknowns. **Never** create `.grill-lock.json` for localized edits, Q&A, or when the Owner has already confirmed scope or opted out. 
+- **Lock on entry (Opt-In for Blocking Discovery Only)**: Only create `.grill-lock.json` (or `.claude/.grill-lock.json` for Claude Code) (`{"status": "open", "blocking_questions": ["OQ-01: ..."]}`) when running a genuine greenfield/ambiguous `prd` or `arch` interview with unresolved blocking unknowns. **Never** create `.grill-lock.json` for localized edits, Q&A, or when the Owner has already confirmed scope or opted out. 
 - While `status == "open"`, `deliver_gate.py hook` (`PreToolUse`, `SubagentStop`, `Stop`) blocks writes to `docs/plans/`, `docs/plan/`, and `.claude/plans/` and flags premature plan output.
 - **Subagent completion != exit signal**: Background read-only explorer/research subagents may return while human questions are still pending. A subagent wakeup MUST ONLY cross off repo-verified items or refine remaining `Candidate Default` choices — **never** treat subagent completion as permission to draft or output a plan/PRD/ADR in chat or files.
-- **No downstream writer fan-out**: Never dispatch `docs-worker`, `docs-reviewer`, or plan-authoring subagents while `.claude/.grill-lock.json` is `open`.
+- **No downstream writer fan-out**: Never dispatch `docs-worker`, `docs-reviewer`, or plan-authoring subagents while the grill lock is `open`.
 - **Unlock only on exit**: Update `blocking_questions` as the Owner answers; set `"status": "resolved"` (or `"deferred"` on explicit Owner deferral) with a non-empty `"owner_confirmation"` summary only when §1 exit criteria hold (`deliver_gate.py` blocks self-unlocking without `owner_confirmation`).
 
 ## 2. Low-Friction Convergence Protocol (Cut Human Brainstorming Cost)

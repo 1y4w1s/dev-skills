@@ -11,10 +11,10 @@ description: Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Ref
 
 ## Tier 0-3 Situation Routing (Never Over-Engineer)
 - **Tier 0 · Localized Edit / Bug Fix**: Enforce hard floor only (WCAG AA contrast, `>=44x44px` hit targets, zero overflow); **skip** presets, `DESIGN.md`, Hero screenshot critique, and `doc_gate --profile ux`.
-- **Tier 1R · Brownfield Reshape**: Authorized overhaul on existing code: run Tier 3 pipeline (`art-direction-and-iteration.md`, exemplar) in vertical slices; keep business/API guards, ban island routes.
+- **Tier 1R · Brownfield Reshape**: Authorized overhaul: follow `references/art-direction-and-iteration.md` §4 (SSoT for Anti-Anchoring, Design Dials, Subject-Swap, and Layer 2 snapshot updates).
 - **Tier 1 · Brownfield / Existing Design System**: Read existing `DESIGN.md`, `tailwind.config.*`, or CSS custom properties first; stay in `Refinement` mode (`polish`/`bolder`/`quieter`/`extract`), preserve tokens, and skip `visual-presets.md`.
 - **Tier 2 · Greenfield `Operate` / `Read` (Dashboards, Tools, Docs)**: Pick a restrained functional preset (`references/visual-presets.md`), enforce `tabular-nums` + `0ms` high-frequency motion, and verify with `ui_runtime_probe.py --interact --stress`; **skip** Hero photography and decorative motion.
-- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: Run one-shot pipeline: `visual-presets.md` + inspect 1 matching `examples/tier3-*/index.html` exemplar (if present) -> auto-write `DESIGN.md`/`:root` tokens -> real captures, CC0 photos, or procedural instrument -> **Hero-First Cold Gate** (`references/art-direction-and-iteration.md`) -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
+- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: Pick `visual-presets.md` + `examples/tier3-*` exemplar -> auto-write `DESIGN.md`/`:root` -> real/procedural assets -> **Hero-First Cold Gate** (`art-direction-and-iteration.md`) -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
 
 ## Conflict Precedence Stack (SSoT)
 1. **Accessibility & Safety**: WCAG AA (`>=4.5:1` body, `>=3:1` UI), `prefers-reduced-motion`, mobile hit targets `>=44x44px`, zero page-level horizontal overflow (`overflow-x: auto` wrappers allowed for wide tables/code).
@@ -23,8 +23,8 @@ description: Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Ref
 4. **Visual Polish**: subtle depth and editorial craft.
 
 ## Refinement Verbs & Execution Order
-- **Verbs**: `polish` (spacing/alignment/contrast pass), `bolder` (stronger scale tension & focal contrast), `quieter` (strip chrome/noise), `extract` (distill existing CSS into `DESIGN.md` tokens). Never mix `Refinement` with `Redesign`.
-- **Order**: (1) Classify Tier 0-3 + Surface Mode -> (2) Lock preset/tokens (`DESIGN.md`) -> (3) Establish hierarchy & real assets -> (4) Run `ui_gate.py` + `ui_runtime_probe.py` (and `doc_gate.py --profile ux` only when `docs/INDEX.md` or a formal UX spec exists).
+- **Verbs**: `polish` (spacing/contrast), `bolder` (scale tension), `quieter` (strip chrome), `extract` (distill tokens). Never mix `Refinement` with `Redesign`.
+- **Order**: (0) If `Tier 1R/2/3`, lock Global Root (`style-matrix.md` §0); `Tier 0` skips to (4) -> (1) Archetype -> (2) `DESIGN.md` & dials -> (3) Hierarchy & assets -> (4) `ui_gate.py` + `ui_runtime_probe.py` (`doc_gate --profile ux` if `docs/INDEX.md` exists).
 
 ## Lazy-Loaded References
 - `references/visual-presets.md` — 8 OKLCH/type presets, `examples/tier3-*` exemplar map, auto-`DESIGN.md` contract.

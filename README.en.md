@@ -27,7 +27,7 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 Or wire the composite GitHub Action into PRs (emits SARIF 2.1.0 annotations):
 
 ```yaml
-- uses: 1y4w1s/dev-skills@0.6.1 # Pin to a 40-char commit SHA in production CI
+- uses: 1y4w1s/dev-skills@0.8.1 # Pin to a 40-char commit SHA in production CI
   with:
     diff-base: origin/${{ github.base_ref }}
     profile: standard
@@ -55,10 +55,10 @@ Common local commands:
 
 ```bash
 # Fast sweep (Tier 0 static gates + SQLite migration replay)
-python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier fast
+python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier fast
 
 # Full sweep (adds Tier 1 external engines; pass --allow-skipped-engines for PARTIAL_PASS when optional binaries are missing)
-python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier full
+python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier full
 
 # Playwright 4-viewport DOM probe (supports --interact / --urls / --save / --compare; reports SKIPPED_MISSING_RUNTIME if Playwright is absent)
 python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --format json
@@ -67,22 +67,21 @@ python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --for
 python scripts/deliver_gate.py serve --port 18765
 python scripts/deliver_gate.py check . --daemon-port 18765
 
-# Self-checks and test suite (includes 35 held-out tasks and 600+ wild negative / metamorphic eval)
+# Self-checks and regression suite (35 internal task checks + synthetic negative/metamorphic regression)
 python evals/run_eval.py validate && python evals/run_eval.py smoke && python scripts/eval_corpus.py --mode negatives && pytest -q
 ```
 
 ---
 
-## Benchmarks
+## External Scan Records
 
-A passing gate means static rules and probes found no violations—it does not replace business E2E tests. Full details: [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md).
+A passing gate means static rules and probes found no violations—it does not replace business E2E tests or human-labeled precision benchmarks. Full scan logs: [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md).
 
 | Target | Scope | Measured Result |
 |---|---|---|
-| `fastapi/full-stack-fastapi-template` | 737 files, full scan | **1.43s**, 0 false positives on `be_gate` / `contract_gate` / `db_gate` |
-| `gin-gonic/gin` | 99 Go files | **0 false positives** |
+| `fastapi/full-stack-fastapi-template` | 737 files, full scan | **1.43s**, 0 findings on `be_gate` / `contract_gate` / `db_gate` |
+| `gin-gonic/gin` | 99 Go files | **0 findings** (`be_gate`) |
 | `serde-rs/json` | 72 Rust files | **0.12s**, skips `build.rs` and `#[cfg(test)]` |
-| 26-task blind A/B eval (52 arms) | With vs. without skills | Static pass **46.2% -> 96.2%**; Playwright DOM **92.3%** |
 | 9,550-file brownfield repo | `deliver_gate.py hook` | **0.27s–0.29s** per incremental check |
 
 ---
@@ -92,7 +91,7 @@ A passing gate means static rules and probes found no violations—it does not r
 - **Active (11)**: **1. Product & PRD** · **2. UI/UX Design** · **3. System Architecture** · **4. Frontend** · **5. Backend** · **6. Database & Storage** · **7. AI/RAG** · **8. Security** · **9. QA & Testing** · **10. DevOps & Release** · **11. Docs & Knowledge Ops**
 - **Planned (0)**: None
 
-Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (111 declared rules in locales/: 13 docs + 19 UI + 17 Python backend + 22 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 5 contract) and optional Tier 1/2 probes.
+Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (112 declared rules in locales/: 13 docs + 19 UI + 17 Python backend + 23 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 5 contract) and optional Tier 1/2 probes.
 
 | Domain | Skill Path | Gate / Probe (Rules) |
 |---|---|---|
@@ -104,7 +103,7 @@ Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact
 | Backend & Contracts | `skills/backend/` | `scripts/be_gate.py` (17) · `scripts/contract_gate.py` (5) |
 | Database & Storage | `skills/storage/` | `scripts/db_gate.py` (9) · `scripts/l3b_runner.py` (SQLite / `squawk`) |
 | AI / RAG | `skills/ai/` | `scripts/ai_gate.py` (8) |
-| Security & AppSec | `skills/security/` | `scripts/sec_gate.py` (22) · `semgrep` · `zizmor` |
+| Security & AppSec | `skills/security/` | `scripts/sec_gate.py` (23) · `semgrep` · `zizmor` |
 | QA & Testing | `skills/testing/` | `scripts/test_gate.py` (9) · `--diff-base` |
 | DevOps & Release | `skills/release/` | `scripts/rel_gate.py` (9) · `hadolint` · `actionlint` |
 | Docs & Drift Audit | `skills/docs-{init,orchestrator,worker,reviewer,audit}/` | `scripts/doc_gate.py` (13) |

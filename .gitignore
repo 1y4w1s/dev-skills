@@ -7,3 +7,5 @@ venv/
 dist/
 build/
 *.egg-info/
+.claude/settings.local.json
+.claude/.grill-lock.json

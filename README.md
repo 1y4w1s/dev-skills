@@ -27,7 +27,7 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 接入 GitHub PR（输出 SARIF 2.1.0 行级告警）：
 
 ```yaml
-- uses: 1y4w1s/dev-skills@0.6.1 # 建议在生产 CI 中锁定 40 位 Commit SHA
+- uses: 1y4w1s/dev-skills@0.8.1 # 建议在生产 CI 中锁定 40 位 Commit SHA
   with:
     diff-base: origin/${{ github.base_ref }}
     profile: standard
@@ -55,10 +55,10 @@ python scripts/install_skills.py --host claude   # 支持 claude | codex | curso
 
 ```bash
 # 快速检查（Tier 0 静态门禁 + SQLite 迁移回放）
-python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier fast
+python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier fast
 
 # 全量检查（追加 semgrep / squawk / actionlint 等外部引擎；缺引擎时加 --allow-skipped-engines 输出 PARTIAL_PASS）
-python scripts/deliver_gate.py check . --exclude tests/fixtures/ui-slop-before --exclude tests --tier full
+python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier full
 
 # Playwright 4 视口 DOM 探针（支持 --interact / --urls / --save / --compare；未安装时显式返回 SKIPPED_MISSING_RUNTIME）
 python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --format json
@@ -67,22 +67,21 @@ python scripts/ui_runtime_probe.py tests/fixtures/ui-slop-after/index.html --for
 python scripts/deliver_gate.py serve --port 18765
 python scripts/deliver_gate.py check . --daemon-port 18765
 
-# 本仓库自检与评测（含 35 条独立盲测任务与 600+ 野生负样本/蜕变评测）
+# 本仓库自检与回归评测（35 条内部任务结构检查 + 合成负样本/蜕变回归）
 python evals/run_eval.py validate && python evals/run_eval.py smoke && python scripts/eval_corpus.py --mode negatives && pytest -q
 ```
 
 ---
 
-## 外部实测与盲测结果
+## 外部仓库扫描记录
 
-所有门禁结论只代表“静态规则/探针未报错”，不能替代业务端到端测试。完整外部评测见 [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md)。
+所有门禁结论只代表“静态规则/探针未报错”，不能替代业务端到端测试或人工标注的精确率评测。完整扫描记录见 [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md)。
 
-| 测试对象 | 规模 / 条件 | 结果与耗时 |
+| 测试对象 | 规模 / 条件 | 实测耗时与命中数 |
 |---|---|---|
-| `fastapi/full-stack-fastapi-template` | 737 个文件，全量扫描 | **1.43s**，`be_gate` / `contract_gate` / `db_gate` 0 误报 |
-| `gin-gonic/gin` | 99 个 Go 文件 | **0 误报** |
+| `fastapi/full-stack-fastapi-template` | 737 个文件，全量扫描 | **1.43s**，`be_gate` / `contract_gate` / `db_gate` 0 条命中 |
+| `gin-gonic/gin` | 99 个 Go 文件 | **0 条命中**（`be_gate`） |
 | `serde-rs/json` | 72 个 Rust 文件 | **0.12s**，自动跳过 `build.rs` 与 `#[cfg(test)]` |
-| 26 题外部盲测（52 臂对照） | 加载 vs 不加载本仓库 | 静态通过率 **46.2% → 96.2%**，Playwright 实测 **92.3%** |
 | 9,550 文件存量仓库 | `deliver_gate.py hook` 增量钩子 | 单次耗时 **0.27s–0.29s** |
 
 ---
@@ -92,7 +91,7 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 - **已上线（Active · 11）**：**1. 产品/PRD** · **2. UI/UX 设计** · **3. 系统架构** · **4. 前端工程** · **5. 后端与并发** · **6. 数据与存储** · **7. AI/RAG 工程** · **8. 安全防线** · **9. 测试/测开** · **10. DevOps 与发布** · **11. 文档与知识治理**
 - **规划中（Planned · 0）**：无
 
-工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（locales/ 共 111 条已声明规则：13 条文档 + 19 条 UI + 17 条后端 + 22 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约）与 Tier 1/2 外部探针。
+工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（locales/ 共 112 条已声明规则：13 条文档 + 19 条 UI + 17 条后端 + 23 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约）与 Tier 1/2 外部探针。
 
 | 领域 / 作用 | Skill 目录 | 对应门禁脚本（规则数） |
 |---|---|---|
@@ -104,7 +103,7 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 | 后端与跨端契约 | `skills/backend/` | `scripts/be_gate.py`（17）· `scripts/contract_gate.py`（5） |
 | 数据库与迁移 | `skills/storage/` | `scripts/db_gate.py`（9）· `scripts/l3b_runner.py`（SQLite / `squawk`） |
 | AI / RAG 工程 | `skills/ai/` | `scripts/ai_gate.py`（8） |
-| 应用安全 | `skills/security/` | `scripts/sec_gate.py`（22）· `semgrep` · `zizmor` |
+| 应用安全 | `skills/security/` | `scripts/sec_gate.py`（23）· `semgrep` · `zizmor` |
 | 测试防作弊 | `skills/testing/` | `scripts/test_gate.py`（9）· `--diff-base` |
 | 发布与运维 | `skills/release/` | `scripts/rel_gate.py`（9）· `hadolint` · `actionlint` |
 | 文档治理与漂移审计 | `skills/docs-{init,orchestrator,worker,reviewer,audit}/` | `scripts/doc_gate.py`（13） |
