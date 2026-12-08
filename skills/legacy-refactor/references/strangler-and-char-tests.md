@@ -9,6 +9,7 @@
 - **Avoid the micro-function trap**: extracting a pure helper is only a win when it isolates a real boundary (I/O vs. pure math, or >=3 callers). Splitting one clear 60-line linear pipeline into five 12-line hops hurts human readability.
 
 ## 2. Characterization Tests (Lock Behavior First)
+- **Black-box behavior matrix first**: on zero-doc, zero-test legacy code, reverse-engineer an `Input x State -> Output / Swallowed-Exception Fallback` matrix before touching code, then strangle only the targeted seam.
 - **Test the public contract, not internal steps**: feed real inputs (HTTP request, CLI args, SQLite temp DB) into the legacy entry point and assert outputs, side effects, and error codes.
 - **Capture quirky legacy invariants explicitly**: if callers depend on a specific rounding rule, sort order, or fallback key, lock it in a characterization test first; changing behavior is a separate decision/diff.
 - **Keep fixtures minimal**: use the smallest literal payload or temp SQLite DB that exercises each branch.

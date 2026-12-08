@@ -19,6 +19,8 @@
 - **Off-scale magic spacing**: snap layout spacing (`padding`/`margin`/`gap`) to the 4px scale (`4/8/12/16/20/24/32/40/48/64`); optical tokens (font size, radius, border, control height, breakpoints) follow `color-and-type.md` §3.
 - **No self-test metrics as UI copy**: never print `0.000 CLS`, `WCAG AA VERIFIED`, or `NO SHADOWS` inside product footers or status bars—use real domain telemetry (`epoch`, `lease_ttl`, `region`).
 - **No fake UI props or dead shortcuts**: never render a `Cmd+K` pill without wiring `Meta+K`/`Ctrl+K` + `Esc` focus restoration, never render a search bar over a 3-row static table just to mimic a dashboard, and keep styling in semantic CSS classes rather than scattered inline `style="..."` attributes.
+- **Copy-to-runtime parity**: never claim control counts, effects, or modes in UI copy or spec tables that are not actually wired in the interactive centerpiece, and ensure preset/mode cards that depict distinct modes (waveforms, algorithms, themes) mutate the real underlying model parameters rather than only labels.
+- **No redundant spec repetition**: keep one authoritative spec/data ledger rather than repeating the same metrics across hero facts, narrative rows, spec tables, and pricing lists.
 - **Never fake 3D modeling with raw SDF math blobs**: never use procedural Shadertoy primitives (`smin(torus, octahedron)`) as a centerpiece 3D object; reserve raw GLSL strictly for 2D atmospheric light fields/grain, and require real exported `.glb`, Spline scenes, or photography whenever an actual 3D object is needed.
 
 ## 2. Real Visual Assets (Eliminating Plastic Feel)

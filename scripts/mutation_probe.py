@@ -4,6 +4,7 @@ import argparse
 import ast
 import copy
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -207,7 +208,14 @@ def run_mutation_probe(
     root = root.resolve()
     if not root.is_dir():
         return MutationReport("ERROR", False, 0, 0, 0, 0.0, [], f"Not a directory: {root}")
-    cmd = shlex.split(test_cmd) if isinstance(test_cmd, str) else list(test_cmd)
+    if isinstance(test_cmd, str):
+        raw_tokens = shlex.split(test_cmd, posix=(os.name != "nt"))
+        cmd = [
+            t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"') else t
+            for t in raw_tokens
+        ]
+    else:
+        cmd = list(test_cmd)
     if not cmd:
         return MutationReport("ERROR", False, 0, 0, 0, 0.0, [], "Empty test command")
     if target_files is None and diff_base:
@@ -330,7 +338,9 @@ def _self_test() -> int:
             encoding="utf-8",
         )
         r_good = run_mutation_probe(
-            base, [sys.executable, "-m", "pytest", "-q"], target_files=["calc.py"]
+            base,
+            f"{sys.executable} -m pytest -q",
+            target_files=["calc.py"],
         )
         if not r_good.passed or r_good.total_mutants == 0:
             print(f"[FAIL] self-test good case failed: {r_good}", file=sys.stderr)

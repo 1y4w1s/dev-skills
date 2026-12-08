@@ -15,6 +15,7 @@ Negative guardrails (`anti-slop.md`) raise the floor from 40 to ~78, but cannot 
 - **Macro/micro spacing tension**: pair generous outer breathing room (`64–120px` section rhythm on `Persuade`/`Experience`) with tight internal grouping (`6–12px`) rather than uniform `24px` padding everywhere.
 - **Living atmosphere (Tier 3 flagship)**: on `Experience`/`Persuade` hero stages, avoid cramping the hero under a 3-dot fake macOS window; give the hero `100svh` breathing room with a living `<canvas>` wave field (frozen under `prefers-reduced-motion`), subtle SVG film grain, and pointer-tracking `.spotlight-surface`.
 - **Streaming proof over static blocks**: stream reasoning steps and output transitions live rather than snapping static text blocks on tab switch.
+- **One genuine interactive centerpiece**: every Tier 3 page must ship one working interactive mechanism (live streaming theater, physical instrument/audio dial, polarity/proportion composer, or keyboard-driven console)—never 3 static icon cards.
 - **Earn every container**: remove redundant card borders and boxes when alignment, typography scale, and whitespace already separate groups cleanly.
 
 ## 3. Mandatory Screenshot Critique Loop (78 -> 92+ Ceiling Raiser)
@@ -22,6 +23,7 @@ Negative guardrails (`anti-slop.md`) raise the floor from 40 to ~78, but cannot 
 - **Inspect real pixels + computed styles**: capture rendered screenshots at `1440×900` and `820×900` (plus `390×844` if mobile), cross-check visual judgment with `getComputedStyle`, DOM bounding rects, and RGB pixel sampling (never rely on thumbnail eyeballs alone for hairline borders or background seams), list the **top 3 visual defects**, and execute **>= 1 targeted visual polish pass** before handoff.
 - **Honest fallback**: if no browser/screenshot tool is available in the current session, explicitly report `NOT_VERIFIED_VISUALLY` and ask the owner for a screenshot pass rather than claiming high-craft visual completion.
 
-## 4. Hero-First Cold Gate (Tier 3 Only)
+## 4. Hero-First Cold Gate (Tier 1R & Tier 3)
+- Applies to both **Tier 3** greenfield and **Tier 1R** brownfield reshapes (never token-tune when structural reshape is ordered, and never escape to an isolated `/showcase` island route).
 - For **Tier 3** (`Persuade` / `Experience` greenfield or full redesign), do **not** generate all 6-8 sections blindly in one pass.
 - Build `:root` tokens + the Hero section (`1280x800` + `375px`) first, run `ui_runtime_probe.py <html_file> --require-runtime --screenshot <tmp_dir>` and inspect `desktop_1440x900.png` + `mobile_375x812.png`, fix hierarchy/contrast/whitespace defects, and only then expand the remaining sections.

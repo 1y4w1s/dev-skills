@@ -8,6 +8,7 @@
 - **Race protection**: every search/filter/tab fetch must cancel superseded requests via an actually observed `AbortController.signal` or discard stale/pre-mutation responses via monotonic version tokens so older responses never overwrite newer reads or local mutations.
 - **URL-as-state**: persist filter, sort, search query, page, and active tab in URL query parameters; Back/Forward and page reload must reproduce the same view.
 - **Draft-then-commit**: keep slider/drag/form edits in local draft state and commit once on explicit save/drop/Enter so Cancel never needs an undo hack.
+- **Reversible additive controls & logarithmic stepping**: any stateful recorder, queue, or filter stack must provide a 1-click `Clear`/`Reset` path back to the empty state, and logarithmic sliders/knobs (frequency, zoom, gain) must step multiplicatively (`val * ratio`) on keyboard arrows rather than linearly by `max * k`.
 
 ## 2. Numeric Stability & Dirty-Data Stress Checklist (`break-ui`)
 Before marking any view done, test it against hostile data:

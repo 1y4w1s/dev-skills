@@ -16,6 +16,7 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
 3. **Motion Physics**: animate compositor properties only (`transform`, `opacity`, `<=150ms` `filter: blur(2px)` per `motion-physics.md`); ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover behind `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: `tabular-nums` on counters/timers/prices (mark `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (`.table-scroll <child>`); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text.
 5. **Deterministic Gates (Native-First Routing)**:
+   - If native tests/guards lock layout pixels or motion class names (**Visual Freeze Lock**), separate them from behavior/API guards and confirm authorization to co-update visual assertions on `Tier 1R` redesigns.
    - In repos with native Vitest/Jest/typecheck/architecture guards (`check:architecture`, `check:contracts`) + live browser inspection, run native project gates + live browser verification first; use Python scripts (`ui_gate.py`, `ui_runtime_probe.py`) for standalone HTML/CSS or when native gates are absent.
    - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, requires L3c review).
    - HTML runtime: `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress` (5/5 viewports: `1440/820/375/320px + reduced-motion`, `>=44x44px` mobile hit targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
@@ -32,4 +33,5 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
 - `references/i18n-and-compat.md` — `Intl`, RTL/bidi, 200% zoom/320px reflow, Safari/Firefox.
 - `references/review-checklist.md` — L3c reviewer tables.
 - `../ux-design/references/surface-modes.md` & `surface-modes-dark-and-editorial.md` — `SM-01`–`SM-15`.
+- `../ux-design/references/agent-ui-patterns.md` — streaming, scroll-lock, tool pills, HITL.
 - `../ux-design/references/color-and-type.md` — §3 shared tokens, `32/38/44px` density, breakpoints.

@@ -17,3 +17,9 @@
 - **No Credentials in Sandbox**: Store MCP OAuth/API tokens in an external vault accessed via session-scoped proxy so prompt-injected code cannot read them.
 - **Deterministic Egress & Off-Account Backups**: Enforce DLP/recipient allowlists at proxy/API gateways (closing Markdown image exfil shifts attacks to CSS/email tools) and isolate backups outside agent-reachable accounts.
 - **NeMo Guardrails Streaming Pitfall**: When using stream_async(), set stream_first: false so output rails check chunks before delivery.
+
+## 4. Production Harness Discipline (Cache, Bounding, Idempotency & Isolation)
+- **Tool-Output Bounding (No Context Bombs)**: Enforce a hard byte/line cap (e.g., 8–16 KB or 200 lines) on every tool result; spill overflow to a scratchpad file and return only head/tail + the file path pointer—never inject unbounded stdout or raw HTML/JSON into `messages`.
+- **KV-Cache Prefix Stability**: Keep static system instructions and sorted tool schemas at the prefix; place dynamic timestamps, retrieved memories, and mutable session state at the tail or user turn so prompt caching is never invalidated per step.
+- **Tool Tiers, Idempotency & Actionable Errors**: Classify tools as `Read-Only`, `Idempotent-Write`, or `Irreversible-Side-Effect`; attach `idempotency_key` to mutating calls and return structured error codes + recovery hints to the LLM instead of bare `Failed` so loops do not retry identical bad args.
+- **Subagent Context Isolation**: Spawn subagents with zero inherited chat noise (context-free brief: exact paths, constraints, output schema), returning bounded structured summaries with file/line evidence.

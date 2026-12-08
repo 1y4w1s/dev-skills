@@ -13,8 +13,14 @@
 | **Shared UI Component / Token** | All route pages, dark/editorial modes, CSS specificity, KeepAlive duplicate IDs, dual-mounted rail/drawer state, pre-mount jank, responsive test lock-in, `44x44px` hit targets | `ux-design` + `frontend` | **Two-Way** if verified across affected viewports + before/after baseline (`--save`/`--compare`) |
 | **Global Config / CI / Env** | `.github/workflows/*`, `pyproject.toml`, `.env*` templates, deploy manifests | `release` + `security` | **One-Way** if secrets, permissions, or release pipelines change |
 
-## 2. Pre-Edit Output Contract (Keep Concise)
-Before the first edit on a `change-impact` task, output a compact 3-line summary:
-- **Targets & Callers**: `<symbol/file>` -> `<N callers, M tests, K downstream consumers>`
-- **Activated Skills**: `<list of co-activated domain skills>`
+## 2. Pre-Edit Alignment Echo-Back (Skip for Trivial Single-File Edits)
+Before the first edit on a non-trivial brownfield task, emit a 4-line echo-back to prevent context drift:
+- **Intent & Non-Goals**: `<target user/business goal>` | **Untouched**: `<explicit non-goals/boundaries>`
+- **Targets & Contracts**: `<symbol/file>` -> `<N callers, M tests>`; draft explicit API/store contract if backend is absent
+- **Business vs. Code Check**: `<how business correctness is verified beyond green types/tests>`
+- **Deliverable Shape & Overrides**: `<Vertical Slice (Shell + Page) vs Full>` | **Unlocked**: `<appearance/pixel locks only; behavior/plugin guards intact>` (re-align before pivoting; stop thrashing after 2 same-family passes)
 - **Gate**: `Two-Way (proceeding safely)` or `One-Way (awaiting Owner confirmation: <reason>)`
+
+## 3. Risk-Tiered Review Protocol (Multi-File / Brownfield Delivery)
+- Classify changed hunks into **Low / Medium / High** business risk before handoff rather than dumping one giant unranked diff.
+- **Low / Medium**: self-verified (or subagent red-team checked) with a 1-2 line summary; **High**: itemized checklist with plain-language business-impact explanation, stepped through with the user one item at a time.

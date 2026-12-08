@@ -456,18 +456,45 @@ def _default_playwright_loader() -> Any | None:
         return None
 
 
+def _normalize_failed_response_target(raw_url: str) -> str:
+    from urllib.parse import urlparse
+
+    parsed = urlparse(raw_url)
+    if parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
+        path = parsed.path or "/"
+        return f"{path}?{parsed.query}" if parsed.query else path
+    return raw_url
+
+
 def _attach_error_listeners(
     page: Any,
     console_errors: list[str],
     page_errors: list[str],
 ) -> None:
+    failed_responses: list[str] = []
+
+    def _on_response(resp: Any) -> None:
+        status = getattr(resp, "status", None)
+        if isinstance(status, int) and status >= 400:
+            req = getattr(resp, "request", None)
+            method = getattr(req, "method", "GET") if req is not None else "GET"
+            url = _normalize_failed_response_target(str(getattr(resp, "url", "") or ""))
+            failed_responses.append(f"{status} {method} {url}".strip())
+
     def _on_console(msg: Any) -> None:
         if msg.type == "error":
-            console_errors.append(msg.text)
+            text = msg.text
+            if (
+                "Failed to load resource: the server responded with a status of " in text
+                and failed_responses
+            ):
+                text = f"{text} ({failed_responses[-1]})"
+            console_errors.append(text)
 
     def _on_pageerror(err: Any) -> None:
         page_errors.append(str(err))
 
+    page.on("response", _on_response)
     page.on("console", _on_console)
     page.on("pageerror", _on_pageerror)
 

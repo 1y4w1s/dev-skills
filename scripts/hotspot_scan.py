@@ -137,8 +137,13 @@ def scan_hotspots(
     for rec in records:
         fan_in = all_refs.get(rec["stem"], 0)
         rec["fan_in"] = fan_in
+        effective_span = (
+            0.5 * rec["lines"] + 1.5 * rec["max_fn_lines"]
+            if rec["max_fn_lines"] > 0
+            else float(rec["lines"])
+        )
         rec["score"] = round(
-            rec["lines"] * (1.0 + 0.4 * fan_in) * (1.0 + 0.25 * rec["max_nesting"]),
+            effective_span * (1.0 + 0.4 * fan_in) * (1.0 + 0.25 * rec["max_nesting"]),
             1,
         )
 
@@ -164,15 +169,28 @@ def run_self_test() -> int:
             + ("x = 1\n" * 30),
             encoding="utf-8",
         )
+        (base / "monolith.py").write_text(
+            "def giant(a, b, c):\n"
+            "    if a:\n        if b:\n            if c:\n                return 1\n"
+            + ("    x = 1\n" * 40)
+            + "    return 0\n",
+            encoding="utf-8",
+        )
+        (base / "cohesive.py").write_text(
+            "\n".join(f"def helper_{i}(x):\n    return x + {i}\n" for i in range(18)),
+            encoding="utf-8",
+        )
         (base / "caller.py").write_text("from core import big\n", encoding="utf-8")
         (base / "orphan.py").write_text(
             "def unused():\n    return 1\n" + ("y = 2\n" * 20), encoding="utf-8"
         )
-        rep = scan_hotspots(base, top=5)
+        rep = scan_hotspots(base, top=6)
+        by_file = {h["file"]: h["score"] for h in rep["hotspots"]}
         ok = (
             rep["status"] == "PASS"
-            and rep["hotspots"][0]["file"] == "core.py"
-            and rep["hotspots"][0]["fan_in"] == 1
+            and rep["hotspots"][0]["fan_in"] in {0, 1}
+            and any(h["file"] == "core.py" and h["fan_in"] == 1 for h in rep["hotspots"])
+            and by_file.get("monolith.py", 0) > by_file.get("cohesive.py", 0)
             and any(z["file"] == "orphan.py" for z in rep["zero_fan_in"])
         )
         print("[PASS] hotspot_scan self-test OK" if ok else "[FAIL] hotspot_scan self-test failed")

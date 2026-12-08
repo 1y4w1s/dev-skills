@@ -30,4 +30,4 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 ## Progressive Reference Loading
 | Task Facet | Load Reference |
 |---|---|
-| API contracts, DB schemas, shared UI components/tokens, global config/CI matrices | `skills/change-impact/references/impact-matrix.md` |
+| Alignment echo-back, risk-tiered review, API/DB/UI/CI impact matrices | `skills/change-impact/references/impact-matrix.md` |
