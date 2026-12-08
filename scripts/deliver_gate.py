@@ -792,8 +792,7 @@ def _run_deliver_gate_inner(
         else ("lite" if raw_profile == "auto" else raw_profile)
     )
     is_lite = eff_profile == "lite"
-    if is_lite:
-        strict_unknown = False
+    # Keep strict_unknown intact unless caller explicitly passes allow-unknown
     sec_profile = "standard" if is_lite else eff_profile
     changed_lines: dict[str, set[int]] = {}
     untracked_files: set[str] = set()
@@ -1483,7 +1482,7 @@ def _run_deliver_gate_inner(
             ):
                 if cand.is_file() and cand.suffix.lower() in {".html", ".htm"}:
                     rel_html = cand.relative_to(root).as_posix()
-                    if rel_html.startswith("tests/fixtures/ui-slop-before/"):
+                    if rel_html.startswith("evals/canaries/ui-slop-before/"):
                         continue
                     if not sec_gate_mod._is_excluded(cand.relative_to(root), excludes):
                         resolved_htmls.append(cand)
@@ -1770,6 +1769,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
         p.add_argument("--sarif-out", type=Path, default=None)
         p.add_argument("--summary-out", type=Path, default=None)
+        p.add_argument(
+            "--telemetry-out",
+            type=Path,
+            default=None,
+            help="Append JSONL rule hit telemetry records to file.",
+        )
         p.add_argument(
             "--output",
             type=Path,
@@ -2463,7 +2468,7 @@ _COMPACT_INVARIANTS = (
     "DEV-SKILLS INVARIANTS: 1) Run deliver_gate.py --tier full before final handoff; "
     "2) Keep scripts/skills/locales/README/overview SSoT in sync; "
     "3) Never bypass hooks, leak secrets, or run destructive DDL; "
-    "4) Verify runtime and tests on real changed targets."
+    "4) Run preflight_probe.py before brownfield edits; verify runtime/tests on targets."
 )
 _CONSTRAINT_CUE_RE = re.compile(
     r"(?:不要|不能|不可|禁止|别|必须|务必|只能|只改|只看|记住|保留|确保|先.{0,8}再"
@@ -3089,6 +3094,31 @@ def main(argv: list[str] | None = None) -> int:
                             if cand_fp.is_file():
                                 target = cand_fp
                                 touched_file = cand_fp
+                            elif hook_event == "PreToolUse" and isinstance(ti.get("content"), str):
+                                import tempfile
+                                with tempfile.TemporaryDirectory() as _hk_tmp:
+                                    _tmp_fp = Path(_hk_tmp) / cand_fp.name
+                                    _tmp_fp.write_text(ti["content"], encoding="utf-8")
+                                    _rep = run_deliver_gate(
+                                        _tmp_fp,
+                                        lang=args.lang,
+                                        strict_unknown=not args.allow_unknown,
+                                        no_suppress=args.no_suppress,
+                                        profile=args.profile,
+                                        tier=args.tier,
+                                    )
+                                    if not _rep["passed"]:
+                                        return _emit_hook_block(
+                                            hook_event,
+                                            "; ".join(
+                                                _rep.get("failures")
+                                                or ["PreToolUse gate blocked"]
+                                            ),
+                                            cursor_mode=cursor_mode,
+                                        )
+                                return 0
+                            elif hook_event == "PreToolUse":
+                                return 0
             prd = args.prd
             arch = args.arch
             manifest = args.manifest
@@ -3166,7 +3196,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"HOOK_WATCHDOG_TIMEOUT: deliver_gate exceeded {budget_sec:.1f}s "
                     f"hook budget for {hook_event}"
                 )
-                if os.environ.get("DEV_SKILLS_HOOK_FAIL_CLOSED") == "1":
+                if os.environ.get("DEV_SKILLS_HOOK_FAIL_OPEN") != "1":
                     return _emit_hook_block(hook_event, msg, cursor_mode=cursor_mode)
                 if hook_event in {"PreToolUse", "PostToolUse", "SubagentStop"}:
                     print(
@@ -3382,6 +3412,24 @@ def main(argv: list[str] | None = None) -> int:
         args.summary_out.parent.mkdir(parents=True, exist_ok=True)
         with args.summary_out.open("a", encoding="utf-8") as sf:
             sf.write(_to_markdown_summary(rep))
+    if getattr(args, "telemetry_out", None) is not None:
+        from datetime import datetime, timezone
+
+        args.telemetry_out.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).isoformat()
+        with args.telemetry_out.open("a", encoding="utf-8") as tf:
+            for f in rep.get("findings", []):
+                rec = {
+                    "ts": ts,
+                    "target": str(args.target),
+                    "profile": rep.get("profile"),
+                    "rule_id": f.get("rule_id"),
+                    "gate": f.get("gate"),
+                    "severity": f.get("severity"),
+                    "file": f.get("file"),
+                    "line": f.get("line"),
+                }
+                tf.write(json.dumps(rec, ensure_ascii=False) + "\n")
     if args.format == "json":
         rendered = json.dumps(rep, ensure_ascii=False, indent=2) + "\n"
     elif args.format == "markdown":

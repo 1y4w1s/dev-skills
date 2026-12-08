@@ -1283,21 +1283,21 @@ class TestDeliverGate(unittest.TestCase):
                     redirect_stdout(buf := io.StringIO()),
                 ):
                     rc = deliver_gate.main(["hook"])
-                self.assertEqual(rc, 0)
+                self.assertEqual(rc, 2)
                 self.assertIn("HOOK_WATCHDOG_TIMEOUT", buf.getvalue())
 
                 with (
                     patch.object(deliver_gate, "run_deliver_gate", side_effect=_slow_gate),
                     patch.dict(
                         "os.environ",
-                        {"DEV_SKILLS_HOOK_TIMEOUT_SEC": "0.05", "DEV_SKILLS_HOOK_FAIL_CLOSED": "1"},
+                        {"DEV_SKILLS_HOOK_TIMEOUT_SEC": "0.05", "DEV_SKILLS_HOOK_FAIL_OPEN": "1"},
                     ),
                     patch.object(sys, "stdin", io.StringIO(json.dumps(ev))),
-                    redirect_stdout(buf_fc := io.StringIO()),
+                    redirect_stdout(buf_fo := io.StringIO()),
                 ):
-                    rc_fc = deliver_gate.main(["hook"])
-                self.assertEqual(rc_fc, 2)
-                self.assertIn("HOOK_WATCHDOG_TIMEOUT", buf_fc.getvalue())
+                    rc_fo = deliver_gate.main(["hook"])
+                self.assertEqual(rc_fo, 0)
+                self.assertIn("HOOK_WATCHDOG_TIMEOUT", buf_fo.getvalue())
             finally:
                 release_gate.set()
 
@@ -1688,6 +1688,66 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(rep["status"], "PASS", rep)
             self.assertEqual(rep["findings"], [])
             self.assertEqual(rep["failures"], [])
+
+
+    def test_pre_tool_use_write_completes_under_3s_and_blocks_bad_content(self) -> None:
+        import time
+
+        payload_ok = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(ROOT / "scripts" / "nonexistent_probe_new.py"),
+                    "content": "def ok(x: int) -> int:\n    return x + 1\n",
+                },
+            }
+        )
+        t0 = time.monotonic()
+        with patch.object(sys, "stdin", io.StringIO(payload_ok)):
+            rc_ok = deliver_gate.main(["hook", str(ROOT)])
+        elapsed = time.monotonic() - t0
+        self.assertEqual(rc_ok, 0)
+        self.assertLess(elapsed, 3.0)
+
+        payload_bad = json.dumps(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(ROOT / "scripts" / "nonexistent_probe_bad.py"),
+                    "content": "import requests\nrequests.get(url)\n",
+                },
+            }
+        )
+        with patch.object(sys, "stdin", io.StringIO(payload_bad)):
+            rc_bad = deliver_gate.main(["hook", str(ROOT)])
+        self.assertEqual(rc_bad, 2)
+
+    def test_check_telemetry_out_appends_jsonl_hits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "bad.py").write_text("import pickle\npickle.loads(b'x')\n", encoding="utf-8")
+            tel = base / "hits.jsonl"
+            with redirect_stdout(io.StringIO()):
+                rc = deliver_gate.main(
+                    [
+                        "check",
+                        str(base),
+                        "--profile",
+                        "lite",
+                        "--no-baseline",
+                        "--telemetry-out",
+                        str(tel),
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            lines = [
+                json.loads(ln)
+                for ln in tel.read_text(encoding="utf-8").splitlines()
+                if ln.strip()
+            ]
+            self.assertTrue(any(r["rule_id"] == "SEC_APP_UNSAFE_DESER_OR_EVAL" for r in lines))
 
 
 if __name__ == "__main__":

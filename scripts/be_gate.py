@@ -1764,7 +1764,8 @@ def _scan_js_ts_file(
             b_end += 1
         loop_body = cleaned[b_start : b_end + 1]
         m_io = js_io_re.search(loop_body)
-        if m_io:
+        is_seed = bool(re.search(r"(?:^|/)(?:setup|seed|migrate|migrations?)\.", rel_str, re.I))
+        if m_io and not (is_seed and any(k in m_io.group(0) for k in ("db.", "prisma.", "pool."))):
             line_no = cleaned[: b_start + m_io.start()].count("\n") + 1
             findings.append(
                 Finding(

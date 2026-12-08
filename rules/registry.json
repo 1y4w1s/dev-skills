@@ -1,0 +1,1275 @@
+{
+  "version": 1,
+  "total_rules": 112,
+  "rules": [
+    {
+      "id": "BROKEN_LINK",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#broken_link"
+    },
+    {
+      "id": "BROKEN_SOURCE_FILE",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#broken_source_file"
+    },
+    {
+      "id": "CHRONICLE_LOG",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#chronicle_log"
+    },
+    {
+      "id": "DOC_BROKEN_SYMBOL_REF",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#doc_broken_symbol_ref"
+    },
+    {
+      "id": "DOC_DECODE_ERROR",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#doc_decode_error"
+    },
+    {
+      "id": "DOC_PROFILE_MISSING",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#doc_profile_missing"
+    },
+    {
+      "id": "FRONTMATTER_MISSING",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#frontmatter_missing"
+    },
+    {
+      "id": "INDEX_MISSING",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#index_missing"
+    },
+    {
+      "id": "INDEX_TOO_LONG",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#index_too_long"
+    },
+    {
+      "id": "INVALID_DOC_TYPE",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#invalid_doc_type"
+    },
+    {
+      "id": "INVALID_STATUS",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#invalid_status"
+    },
+    {
+      "id": "ORPHAN_DOC",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#orphan_doc"
+    },
+    {
+      "id": "PLACEHOLDER_LEFT",
+      "gate": "doc_gate",
+      "domain": "docs",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#placeholder_left"
+    },
+    {
+      "id": "UI_DANGEROUS_HTML_SINK",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-79"
+      ],
+      "help_uri": "docs/rules.md#ui_dangerous_html_sink"
+    },
+    {
+      "id": "UI_DANGER_AUTOFOCUS",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_danger_autofocus"
+    },
+    {
+      "id": "UI_DECODE_ERROR",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_decode_error"
+    },
+    {
+      "id": "UI_DIV_CLICK_NO_SEMANTICS",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_div_click_no_semantics"
+    },
+    {
+      "id": "UI_EXTERNAL_CSS_IMPORT",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_external_css_import"
+    },
+    {
+      "id": "UI_GIANT_COMPONENT_OR_MIXED_CONCERNS",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_giant_component_or_mixed_concerns"
+    },
+    {
+      "id": "UI_IMG_MISSING_ALT",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_img_missing_alt"
+    },
+    {
+      "id": "UI_JAVASCRIPT_HREF",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-79"
+      ],
+      "help_uri": "docs/rules.md#ui_javascript_href"
+    },
+    {
+      "id": "UI_LAZY_HIGH_PRIORITY_CONFLICT",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_lazy_high_priority_conflict"
+    },
+    {
+      "id": "UI_MICRO_SLOP_BORDER",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_micro_slop_border"
+    },
+    {
+      "id": "UI_NONDETERMINISTIC_RENDER",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_nondeterministic_render"
+    },
+    {
+      "id": "UI_OFF_SCALE_SPACING",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_off_scale_spacing"
+    },
+    {
+      "id": "UI_REFLOW_ANIMATION",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_reflow_animation"
+    },
+    {
+      "id": "UI_SCALE_ZERO",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_scale_zero"
+    },
+    {
+      "id": "UI_TRANSITION_ALL",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_transition_all"
+    },
+    {
+      "id": "UI_TW_ESCAPED_CLASS_LITERAL",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_tw_escaped_class_literal"
+    },
+    {
+      "id": "UI_UNSAFE_NOWRAP",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_unsafe_nowrap"
+    },
+    {
+      "id": "UI_UNSAFE_TARGET_BLANK",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_unsafe_target_blank"
+    },
+    {
+      "id": "UI_ZOOM_DISABLED_VIEWPORT",
+      "gate": "ui_gate",
+      "domain": "frontend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_zoom_disabled_viewport"
+    },
+    {
+      "id": "BE_AUTH_DEV_BYPASS",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_auth_dev_bypass"
+    },
+    {
+      "id": "BE_BARE_OR_SILENT_EXCEPT",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_bare_or_silent_except"
+    },
+    {
+      "id": "BE_COMMENTED_DEAD_CODE",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_commented_dead_code"
+    },
+    {
+      "id": "BE_FOREACH_ASYNC",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_foreach_async"
+    },
+    {
+      "id": "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_go_unhandled_err_or_goroutine"
+    },
+    {
+      "id": "BE_HARDCODED_SECRET_FALLBACK",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_hardcoded_secret_fallback"
+    },
+    {
+      "id": "BE_HIGH_COMPLEXITY_OR_DEEP_NESTING",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_high_complexity_or_deep_nesting"
+    },
+    {
+      "id": "BE_HTTP_MISSING_TIMEOUT",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_http_missing_timeout"
+    },
+    {
+      "id": "BE_MUTABLE_DEFAULT_ARG",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_mutable_default_arg"
+    },
+    {
+      "id": "BE_N_PLUS_ONE_LOOP_IO",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_n_plus_one_loop_io"
+    },
+    {
+      "id": "BE_PROD_LOCALHOST_OR_LOOPBACK",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_prod_localhost_or_loopback"
+    },
+    {
+      "id": "BE_PROD_MOCK_OR_FIXTURE_IMPORT",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_prod_mock_or_fixture_import"
+    },
+    {
+      "id": "BE_PROD_TEST_MODE_BRANCH",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_prod_test_mode_branch"
+    },
+    {
+      "id": "BE_RUST_UNWRAP_IN_PROD",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_rust_unwrap_in_prod"
+    },
+    {
+      "id": "BE_SILENT_EXCEPTION_FALLBACK",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_silent_exception_fallback"
+    },
+    {
+      "id": "BE_SUBPROCESS_SHELL_TRUE",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-78"
+      ],
+      "help_uri": "docs/rules.md#be_subprocess_shell_true"
+    },
+    {
+      "id": "BE_UNCLOSED_RESOURCE_OR_LEAK",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_unclosed_resource_or_leak"
+    },
+    {
+      "id": "SEC_AGENT_CONFIG_LEAK",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_agent_config_leak"
+    },
+    {
+      "id": "SEC_AGENT_WEAK_ALLOWLIST",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_agent_weak_allowlist"
+    },
+    {
+      "id": "SEC_AI_AUTONOMOUS_CONFIG_WRITE",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_ai_autonomous_config_write"
+    },
+    {
+      "id": "SEC_APP_BOLA_MISSING_AUTHZ",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-639"
+      ],
+      "help_uri": "docs/rules.md#sec_app_bola_missing_authz"
+    },
+    {
+      "id": "SEC_APP_CRYPTO_JWT_CORS",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-327",
+        "CWE-347",
+        "CWE-942"
+      ],
+      "help_uri": "docs/rules.md#sec_app_crypto_jwt_cors"
+    },
+    {
+      "id": "SEC_APP_INJECTION_SQL_OR_CMD",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-78",
+        "CWE-89"
+      ],
+      "help_uri": "docs/rules.md#sec_app_injection_sql_or_cmd"
+    },
+    {
+      "id": "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-22"
+      ],
+      "help_uri": "docs/rules.md#sec_app_path_traversal_or_extract"
+    },
+    {
+      "id": "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-918",
+        "CWE-601"
+      ],
+      "help_uri": "docs/rules.md#sec_app_ssrf_redirect_or_unvalidated"
+    },
+    {
+      "id": "SEC_APP_UNSAFE_DESER_OR_EVAL",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-502",
+        "CWE-94"
+      ],
+      "help_uri": "docs/rules.md#sec_app_unsafe_deser_or_eval"
+    },
+    {
+      "id": "SEC_CLIENT_BUNDLE_SECRET",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-798"
+      ],
+      "help_uri": "docs/rules.md#sec_client_bundle_secret"
+    },
+    {
+      "id": "SEC_DECODE_ERROR",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_decode_error"
+    },
+    {
+      "id": "SEC_GHA_BROAD_PERMISSIONS",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_gha_broad_permissions"
+    },
+    {
+      "id": "SEC_GHA_EXFIL_OR_PIPE_SH",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_gha_exfil_or_pipe_sh"
+    },
+    {
+      "id": "SEC_GHA_PR_TARGET_CHECKOUT",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-829"
+      ],
+      "help_uri": "docs/rules.md#sec_gha_pr_target_checkout"
+    },
+    {
+      "id": "SEC_GHA_SCRIPT_INJECTION",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-94"
+      ],
+      "help_uri": "docs/rules.md#sec_gha_script_injection"
+    },
+    {
+      "id": "SEC_GHA_UNPINNED_ACTION",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-829"
+      ],
+      "help_uri": "docs/rules.md#sec_gha_unpinned_action"
+    },
+    {
+      "id": "SEC_GHA_UNSAFE_ENV_WRITE",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_gha_unsafe_env_write"
+    },
+    {
+      "id": "SEC_MCP_UNPINNED_OR_PLAINTEXT_SECRET",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-798"
+      ],
+      "help_uri": "docs/rules.md#sec_mcp_unpinned_or_plaintext_secret"
+    },
+    {
+      "id": "SEC_MCP_UNSAFE_BIND_OR_OPEN",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-668"
+      ],
+      "help_uri": "docs/rules.md#sec_mcp_unsafe_bind_or_open"
+    },
+    {
+      "id": "SEC_SECRET_LITERAL",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [
+        "CWE-798"
+      ],
+      "help_uri": "docs/rules.md#sec_secret_literal"
+    },
+    {
+      "id": "SEC_SKILL_INJECTION_OR_EXFIL",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_skill_injection_or_exfil"
+    },
+    {
+      "id": "SEC_SUP_NPM_UNSAFE_INSTALL",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_sup_npm_unsafe_install"
+    },
+    {
+      "id": "SEC_SUP_PY_INDEX_OR_PTH",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#sec_sup_py_index_or_pth"
+    },
+    {
+      "id": "DB_CREATE_INDEX_NOT_CONCURRENT",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_create_index_not_concurrent"
+    },
+    {
+      "id": "DB_DDL_MISSING_LOCK_TIMEOUT",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_ddl_missing_lock_timeout"
+    },
+    {
+      "id": "DB_DECODE_ERROR",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_decode_error"
+    },
+    {
+      "id": "DB_DESTRUCTIVE_DDL",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_destructive_ddl"
+    },
+    {
+      "id": "DB_FLOAT_MONEY_COLUMN",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_float_money_column"
+    },
+    {
+      "id": "DB_NOT_NULL_WITHOUT_DEFAULT",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_not_null_without_default"
+    },
+    {
+      "id": "DB_SELECT_STAR",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_select_star"
+    },
+    {
+      "id": "DB_UNSAFE_DML_NO_WHERE",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_unsafe_dml_no_where"
+    },
+    {
+      "id": "DB_UNSAFE_RLS_OR_DROP_ALL",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_unsafe_rls_or_drop_all"
+    },
+    {
+      "id": "TEST_CONDITIONAL_ASSERT",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_conditional_assert"
+    },
+    {
+      "id": "TEST_DECODE_ERROR",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_decode_error"
+    },
+    {
+      "id": "TEST_NO_ASSERTION",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_no_assertion"
+    },
+    {
+      "id": "TEST_OVERMOCKED_CORE",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_overmocked_core"
+    },
+    {
+      "id": "TEST_PROCESS_EXIT",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_process_exit"
+    },
+    {
+      "id": "TEST_REAL_ENV_LEAK",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_real_env_leak"
+    },
+    {
+      "id": "TEST_SLEEP_WAIT",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_sleep_wait"
+    },
+    {
+      "id": "TEST_TRIVIAL_ASSERT",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_trivial_assert"
+    },
+    {
+      "id": "TEST_UNREASONED_SKIP",
+      "gate": "test_gate",
+      "domain": "testing",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#test_unreasoned_skip"
+    },
+    {
+      "id": "AI_CALL_MISSING_MAX_TOKENS",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_call_missing_max_tokens"
+    },
+    {
+      "id": "AI_CALL_MISSING_TIMEOUT",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_call_missing_timeout"
+    },
+    {
+      "id": "AI_DECODE_ERROR",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_decode_error"
+    },
+    {
+      "id": "AI_PROMPT_FSTRING_INJECTION",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_prompt_fstring_injection"
+    },
+    {
+      "id": "AI_RAW_JSON_LOADS_LLM",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_raw_json_loads_llm"
+    },
+    {
+      "id": "AI_UNBOUNDED_AGENT_LOOP",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_unbounded_agent_loop"
+    },
+    {
+      "id": "AI_UNPINNED_AI_SDK_DEP",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_unpinned_ai_sdk_dep"
+    },
+    {
+      "id": "AI_VECTOR_MISSING_FILTER",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ai_vector_missing_filter"
+    },
+    {
+      "id": "REL_CHANGELOG_INVALID_FORMAT",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_changelog_invalid_format"
+    },
+    {
+      "id": "REL_COMPOSE_MUTABLE_IMAGE",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_compose_mutable_image"
+    },
+    {
+      "id": "REL_DECODE_ERROR",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_decode_error"
+    },
+    {
+      "id": "REL_DOCKER_LATEST_OR_UNTAGGED",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_docker_latest_or_untagged"
+    },
+    {
+      "id": "REL_DOCKER_SHELL_CMD_ENTRYPOINT",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_docker_shell_cmd_entrypoint"
+    },
+    {
+      "id": "REL_GHA_SHALLOW_OR_MISSING_TOKEN",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_gha_shallow_or_missing_token"
+    },
+    {
+      "id": "REL_HARDCODED_READY_OK",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_hardcoded_ready_ok"
+    },
+    {
+      "id": "REL_K8S_MISSING_READINESS",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_k8s_missing_readiness"
+    },
+    {
+      "id": "REL_LOCKFILE_OUT_OF_SYNC",
+      "gate": "rel_gate",
+      "domain": "release",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#rel_lockfile_out_of_sync"
+    },
+    {
+      "id": "CONTRACT_API_PATH_MISMATCH",
+      "gate": "contract_gate",
+      "domain": "contract",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#contract_api_path_mismatch"
+    },
+    {
+      "id": "CONTRACT_ARCH_BOUNDARY_VIOLATION",
+      "gate": "contract_gate",
+      "domain": "contract",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#contract_arch_boundary_violation"
+    },
+    {
+      "id": "CONTRACT_DECODE_ERROR",
+      "gate": "contract_gate",
+      "domain": "contract",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#contract_decode_error"
+    },
+    {
+      "id": "CONTRACT_ENV_UNDECLARED",
+      "gate": "contract_gate",
+      "domain": "contract",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#contract_env_undeclared"
+    },
+    {
+      "id": "CONTRACT_SCHEMA_FIELD_DRIFT",
+      "gate": "contract_gate",
+      "domain": "contract",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": false,
+      "cwe": [],
+      "help_uri": "docs/rules.md#contract_schema_field_drift"
+    }
+  ]
+}

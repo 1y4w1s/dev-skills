@@ -100,3 +100,10 @@ rules:
       - pattern: $STMT.executeQuery(...)
       - pattern: $STMT.execute(...)
       - pattern: Runtime.getRuntime().exec(...)
+  - id: devskills.generic.secrets.hardcoded
+    languages: [generic]
+    severity: ERROR
+    message: Hardcoded secret, token, or API key literal detected
+    metadata:
+      sec_rule_id: SEC_SECRET_LITERAL
+    pattern-regex: (?i)(?:AKIA[0-9A-Z]{16}|sk_live_[0-9A-Za-z]{16,}|ghp_[0-9A-Za-z]{20,}|Bearer\s+[A-Za-z0-9._-]{12,})

@@ -130,6 +130,7 @@
     "UI_NONDETERMINISTIC_RENDER": "JSX 渲染路径直接调用 Date.now()/new Date()/Math.random()，存在水合不一致风险",
     "UI_MICRO_SLOP_BORDER": "避免在 rounded-lg+ 大圆角卡片上叠加粗 border-l-4 强调条，改用细边框或内嵌色块",
     "UI_EXTERNAL_CSS_IMPORT": "检测到外部 CSS @import 运行时拉取，建议本地打包或核验来源",
-    "SEC_CLIENT_BUNDLE_SECRET": "客户端暴露前缀（VITE_/NEXT_PUBLIC_/PUBLIC_）或构建 define 中包含敏感密钥，会被打进前端产物"
+    "SEC_CLIENT_BUNDLE_SECRET": "客户端暴露前缀（VITE_/NEXT_PUBLIC_/PUBLIC_）或构建 define 中包含敏感密钥，会被打进前端产物",
+    "SEC_SECRET_LITERAL": "检测到硬编码密钥、API Key 或 Bearer Token 字面量"
   }
 }

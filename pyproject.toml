@@ -25,6 +25,7 @@ include = ["scripts*", "rules*", "locales*", "skills*"]
 dev-skills-gate = "scripts.deliver_gate:main"
 dev-skills-install = "scripts.install_skills:main"
 deliver-gate = "scripts.deliver_gate:main"
+dev-skills-preflight = "scripts.preflight_probe:main"
 
 [project.optional-dependencies]
 ast = [

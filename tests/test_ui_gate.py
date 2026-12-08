@@ -666,9 +666,9 @@ class TestUiGate(unittest.TestCase):
             head_blob = "\n".join(lines[:6])
             self.assertIn("Load when", head_blob, f"{rel} missing Load when header")
 
-        before_dir = ROOT / "tests" / "fixtures" / "ui-slop-before"
+        before_dir = ROOT / "evals" / "canaries" / "ui-slop-before"
         after_dir = ROOT / "tests" / "fixtures" / "ui-slop-after"
-        self.assertTrue(before_dir.is_dir(), "tests/fixtures/ui-slop-before must exist")
+        self.assertTrue(before_dir.is_dir(), "evals/canaries/ui-slop-before must exist")
         self.assertTrue(after_dir.is_dir(), "tests/fixtures/ui-slop-after must exist")
 
         buf_before = io.StringIO()
@@ -806,9 +806,9 @@ class TestUiGate(unittest.TestCase):
             json.loads((ROOT / "tests/routing_cases.json").read_text(encoding="utf-8"))["cases"]
         )
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertIn(f"{tasks_n} held-out tasks", readme_en)
-        self.assertIn(f"{tasks_n} 条独立盲测任务", readme_zh)
-        self.assertIn(f"{tasks_n} 条盲测 A/B 任务集", overview)
+        self.assertIn(f"{tasks_n} internal task checks", readme_en)
+        self.assertIn(f"{tasks_n} 条内部任务结构检查", readme_zh)
+        self.assertIn(f"{tasks_n} 条内部任务结构检查", overview)
         self.assertIn(f"{cases_n}-case table-driven routing suite", changelog)
 
     def test_skill_hygiene_no_process_chronicle_or_mega_lines(self) -> None:
@@ -1169,10 +1169,34 @@ class TestUiGate(unittest.TestCase):
             )
             self.assertEqual(list(ui_gate.check_path_report(jsx_det, lang="en").warnings), [])
         canary_rep = ui_gate.check_path_report(
-            ROOT / "tests" / "fixtures" / "ui-slop-before", lang="en"
+            ROOT / "evals" / "canaries" / "ui-slop-before", lang="en"
         )
         self.assertEqual(canary_rep.status, "FAIL")
         self.assertGreaterEqual(len(canary_rep.findings), 5)
+
+    def test_rules_registry_ssot_parity(self) -> None:
+        import json
+
+        reg = json.loads((ROOT / "rules/registry.json").read_text(encoding="utf-8"))
+        rules_md = (ROOT / "docs/rules.md").read_text(encoding="utf-8")
+        reg_ids = {r["id"] for r in reg["rules"]}
+        self.assertEqual(reg["total_rules"], len(reg["rules"]))
+        all_gate_ids = (
+            set(doc_gate.DOC_RULE_IDS)
+            | set(ui_gate.UI_RULE_IDS)
+            | set(be_gate.BE_RULE_IDS)
+            | set(sec_gate.SEC_RULE_IDS)
+            | set(db_gate.DB_RULE_IDS)
+            | set(test_gate.TEST_RULE_IDS)
+            | set(ai_gate.AI_RULE_IDS)
+            | set(rel_gate.REL_RULE_IDS)
+            | set(contract_gate.CONTRACT_RULE_IDS)
+        )
+        self.assertEqual(reg_ids, all_gate_ids)
+        for entry in reg["rules"]:
+            self.assertIn("owner", entry)
+            self.assertIn("status", entry)
+            self.assertIn(f'id="{entry["id"].lower()}"', rules_md)
 
 
 if __name__ == "__main__":

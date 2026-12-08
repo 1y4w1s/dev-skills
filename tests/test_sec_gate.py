@@ -129,6 +129,7 @@ class TestSecGate(unittest.TestCase):
                 "from fastapi.middleware.cors import CORSMiddleware\n"
                 "API_KEY = ''.join(random.choice('ab') for _ in range(8))\n"
                 "ALLOWED_TOOLS = ['*']\n"
+                "HARDCODED_TOKEN = 'sk_live_hardcoded_secret_123456'\n"
                 "def check_sig(sig: str, expected: str) -> bool:\n"
                 "    return sig == expected\n"
                 "def bad_ssrf(url: str):\n"
@@ -1757,6 +1758,47 @@ class TestSecGate(unittest.TestCase):
             hits = [f for f in rep.findings if f.rule_id == "SEC_CLIENT_BUNDLE_SECRET"]
             self.assertEqual(len(hits), 1)
             self.assertEqual(hits[0].detail, "VITE_API_SECRET")
+
+
+    def test_catches_request_join_sqlalchemy_text_and_request_ssrf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "app.py"
+            fp.write_text(
+                "import os, requests\n"
+                "from sqlalchemy import text\n"
+                "def handle(request, root, db):\n"
+                "    p = os.path.join(root, request.args['f'])\n"
+                "    db.execute(text(f'SELECT * FROM u WHERE id={request.args[\"q\"]}'))\n"
+                "    return requests.get(request.args['url'])\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            rules = {f.rule_id for f in rep.findings}
+            self.assertIn("SEC_APP_PATH_TRAVERSAL_OR_EXTRACT", rules)
+            self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
+            self.assertIn("SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED", rules)
+
+    def test_interprocedural_same_file_taint_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "app.py"
+            fp.write_text(
+                "import requests\n"
+                "from sqlalchemy import text\n"
+                "def get_url(req):\n"
+                "    return req.args['url']\n"
+                "def build_q(uid):\n"
+                "    return f'SELECT * FROM u WHERE id={uid}'\n"
+                "def handle(request, db):\n"
+                "    uid = request.args['uid']\n"
+                "    q = build_q(uid)\n"
+                "    db.execute(text(q))\n"
+                "    return requests.get(get_url(request))\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            rules = {f.rule_id for f in rep.findings}
+            self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
+            self.assertIn("SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED", rules)
 
 
 if __name__ == "__main__":

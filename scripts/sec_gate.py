@@ -43,6 +43,7 @@ SEC_RULE_IDS = (
     "SEC_AGENT_CONFIG_LEAK",
     "SEC_AGENT_WEAK_ALLOWLIST",
     "SEC_CLIENT_BUNDLE_SECRET",
+    "SEC_SECRET_LITERAL",
     "SEC_DECODE_ERROR",
 )
 
@@ -266,6 +267,87 @@ def _taint_expr_kind(node: ast.AST) -> str | None:
             return "interpolation/concat"
     if isinstance(node, ast.Call) and _dotted_name(node.func).endswith(".format"):
         return ".format()"
+    if isinstance(node, (ast.Subscript, ast.Attribute, ast.Call)):
+        try:
+            src = ast.unparse(node)
+        except Exception:
+            src = ""
+        if any(
+            tok in src
+            for tok in (
+                "request.args",
+                "request.form",
+                "request.json",
+                "request.values",
+                "request.query_params",
+                "request.cookies",
+                "request.headers",
+            )
+        ):
+            return "request_input"
+    return None
+
+
+_REQ_SOURCE_ATTRS = ("request.", "req.args", "req.form", "req.json", "req.query", "req.params")
+
+
+def _collect_taint_summaries(tree: ast.Module) -> dict[str, tuple[str, set[int]]]:
+    summaries: dict[str, tuple[str, set[int]]] = {}
+    for fn in tree.body:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = [a.arg for a in fn.args.args]
+        local_src: set[str] = set()
+        for st in fn.body:
+            if isinstance(st, ast.Assign) and st.value is not None:
+                try:
+                    src_txt = ast.unparse(st.value)
+                except Exception:
+                    src_txt = ""
+                if any(tok in src_txt for tok in _REQ_SOURCE_ATTRS):
+                    for tgt in st.targets:
+                        if isinstance(tgt, ast.Name):
+                            local_src.add(tgt.id)
+            if isinstance(st, ast.Return) and st.value is not None:
+                try:
+                    ret_txt = ast.unparse(st.value)
+                except Exception:
+                    ret_txt = ""
+                if any(tok in ret_txt for tok in _REQ_SOURCE_ATTRS) or (
+                    isinstance(st.value, ast.Name) and st.value.id in local_src
+                ):
+                    summaries[fn.name] = ("source", set())
+                    break
+                if _taint_expr_kind(st.value) is not None:
+                    used = {n.id for n in ast.walk(st.value) if isinstance(n, ast.Name)}
+                    idxs = {i for i, p in enumerate(params) if p in used}
+                    if idxs:
+                        summaries[fn.name] = ("param", idxs)
+                        break
+    return summaries
+
+
+def _call_taint_kind(
+    val: ast.AST,
+    taint_summaries: dict[str, tuple[str, set[int]]],
+    sc_taint: set[str],
+) -> str | None:
+    if not (isinstance(val, ast.Call) and isinstance(val.func, ast.Name)):
+        return None
+    sm = taint_summaries.get(val.func.id)
+    if sm is None:
+        return None
+    mode, idxs = sm
+    if mode == "source" or any(
+        i < len(val.args)
+        and (
+            (isinstance(val.args[i], ast.Name) and val.args[i].id in sc_taint)
+            or _taint_expr_kind(val.args[i]) is not None
+            or "request." in ast.unparse(val.args[i])
+        )
+        for i in idxs
+    ):
+        return f"call:{val.func.id}"
     return None
 
 
@@ -908,6 +990,7 @@ def _scan_python(
     is_setup_py = Path(rel).name == "setup.py"
     http_calls: list[tuple[int, str, dict[str, ast.AST], ast.AST | None, bool, bool, bool]] = []
     tainted_vars: set[str] = set()
+    taint_summaries = _collect_taint_summaries(tree)
     module_mcp_vars: set[str] = set()
     middleware_prefixes = (
         _collect_middleware_auth_prefixes(tree, aliases)
@@ -1374,7 +1457,9 @@ def _scan_python(
                         )
 
                 if isinstance(node, ast.AnnAssign) and node.value is not None:
-                    tk = _taint_expr_kind(node.value)
+                    tk = _taint_expr_kind(node.value) or _call_taint_kind(
+                        node.value, taint_summaries, sc_taint
+                    )
                     if tk is not None and isinstance(node.target, ast.Name):
                         sc_taint.add(node.target.id)
                         taint_traces[node.target.id] = (
@@ -1400,7 +1485,9 @@ def _scan_python(
                         taint_traces.pop(node.target.id, None)
 
                 if isinstance(node, ast.Assign):
-                    tk = _taint_expr_kind(node.value)
+                    tk = _taint_expr_kind(node.value) or _call_taint_kind(
+                        node.value, taint_summaries, sc_taint
+                    )
                     if tk is not None:
                         for tgt in node.targets:
                             if isinstance(tgt, ast.Name):
@@ -1496,7 +1583,10 @@ def _scan_python(
                 ):
                     add("SEC_APP_UNSAFE_DESER_OR_EVAL", node.lineno, f"Dynamic {fname}() call")
 
-                if fname.endswith((".execute", ".executemany")) and node.args:
+                is_sql_call = fname.endswith((".execute", ".executemany")) or (
+                    fname in {"text", "sqlalchemy.text"}
+                )
+                if is_sql_call and node.args:
                     q_arg = node.args[0]
                     taint_k = _taint_expr_kind(q_arg)
                     if taint_k == "f-string" and isinstance(q_arg, ast.JoinedStr):
@@ -1554,10 +1644,11 @@ def _scan_python(
                     )
                 elif (
                     fname == "os.path.join"
-                    and fn_path_params
                     and not fn_has_path_chk
                     and any(
-                        isinstance(a, ast.Name) and a.id in fn_path_params for a in node.args[1:]
+                        (isinstance(a, ast.Name) and (a.id in fn_path_params or a.id in sc_taint))
+                        or "request." in ast.unparse(a)
+                        for a in node.args[1:]
                     )
                 ):
                     add(
@@ -1946,7 +2037,15 @@ def _scan_python(
         if call_has_ip and has_no_redirect:
             continue
         if url_arg is not None and not _is_const_str(url_arg) and not has_true_redirect:
-            if call_has_urlparse:
+            url_tainted = (
+                (isinstance(url_arg, ast.Name) and url_arg.id in tainted_vars)
+                or (
+                    isinstance(url_arg, ast.Call)
+                    and isinstance(url_arg.func, ast.Name)
+                    and url_arg.func.id in taint_summaries
+                )
+            )
+            if call_has_urlparse or url_tainted or "request." in ast.unparse(url_arg):
                 add(
                     "SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED",
                     lineno,
@@ -3549,6 +3648,55 @@ _VITE_DEFINE_SECRET_RE = re.compile(
 )
 
 
+_KNOWN_TOKEN_RE = re.compile(
+    r"(?:\bAKIA[0-9A-Z]{16}\b|\bsk_live_[0-9A-Za-z_]{16,}\b|\bghp_[0-9A-Za-z]{20,}\b|\bgithub_pat_[0-9A-Za-z_]{20,}\b|\bxox[baprs]-[0-9A-Za-z-]{10,}\b)"
+)
+_SECRET_ASSIGN_RE = re.compile(
+    r"""(?:^|[\s{,])["']?(?:[a-z0-9_]*_)?(?:api[_-]?key|secret(?:_key)?|token|password|passwd|private[_-]?key|authorization)["']?\s*[:=]\s*['"]([^'"\n]{10,})['"]""",
+    re.IGNORECASE,
+)
+_BEARER_LITERAL_RE = re.compile(r"Bearer\s+([A-Za-z0-9._-]{12,})")
+_PLACEHOLDER_SECRET_RE = re.compile(
+    r"(?:changeme|placeholder|example|your[_-]|dummy|sample|xxxx+|\*{3,}|<[^>]+>|\$\{)",
+    re.IGNORECASE,
+)
+
+
+def _scan_secret_literals(
+    text: str, rel: str, messages: dict[str, str], *, is_single: bool = False
+) -> list[Finding]:
+    rel_l = rel.lower()
+    if not is_single and (
+        rel_l.endswith("package-lock.json")
+        or ".test." in rel_l
+        or ".spec." in rel_l
+        or Path(rel_l).name in MCP_FILENAMES
+        or any(seg in rel_l for seg in ("/tests/", "tests/", "/evals/", "locales/"))
+    ):
+        return []
+    out: list[Finding] = []
+    msg = messages.get("SEC_SECRET_LITERAL", "Hardcoded secret literal detected")
+    for idx, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "//", "/*", "*")):
+            continue
+        if _KNOWN_TOKEN_RE.search(line):
+            out.append(Finding("SEC_SECRET_LITERAL", "error", rel, idx, msg, "known token prefix"))
+            continue
+        bm = _BEARER_LITERAL_RE.search(line)
+        if bm and not _PLACEHOLDER_SECRET_RE.search(bm.group(1)):
+            out.append(
+                Finding("SEC_SECRET_LITERAL", "error", rel, idx, msg, "hardcoded Bearer token")
+            )
+            continue
+        am = _SECRET_ASSIGN_RE.search(line)
+        if am and not _PLACEHOLDER_SECRET_RE.search(am.group(1)):
+            out.append(
+                Finding("SEC_SECRET_LITERAL", "error", rel, idx, msg, "hardcoded secret")
+            )
+    return out
+
+
 def _scan_client_bundle_secrets(
     text: str, rel: str, messages: dict[str, str]
 ) -> list[Finding]:
@@ -3772,6 +3920,7 @@ def check_path_report(
                     Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_py
                 ]
             findings.extend(f_py)
+            findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
             unknowns.extend(u_py)
         elif ext in JS_TS_EXTS or ext == ".vue":
             scan_src = _extract_vue_scripts(text) if ext == ".vue" else text
@@ -3878,6 +4027,10 @@ def check_path_report(
             findings.extend(_scan_skill_markdown(text, rel, messages))
         else:
             findings.extend(_scan_other_text(text, rel, messages))
+
+        lit_exts = PY_EXTS | JS_TS_EXTS | {".vue", ".json", ".toml"}
+        if p.name.lower().startswith(".env") or ext in lit_exts:
+            findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
 
     findings, _ = gate_common.filter_suppressed_findings(
         findings, target, is_single_file=is_single, no_suppress=no_suppress
@@ -4067,6 +4220,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--write-baseline", type=Path, default=None)
     chk.add_argument("--profile", choices=["strict", "standard"], default="strict")
     chk.add_argument("--fix", action="store_true")
+    chk.add_argument("--allow-degraded", action="store_true")
     sub.add_parser("self-test", help="Run embedded sec_gate self-test.")
     return parser
 
@@ -4141,8 +4295,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(sarif, ensure_ascii=False, indent=2))
         else:
+            is_partial = status == "PASS" and rep.engine == "ast_only" and not args.allow_degraded
+            label = "PARTIAL" if is_partial else status
             print(
-                f"[{status}] sec_gate ({rep.scanned_files} file(s), "
+                f"[{label}] sec_gate ({rep.scanned_files} file(s), "
                 f"{len(findings)} finding(s), {len(rep.unknowns)} unknown(s), engine={rep.engine})"
             )
             for f in findings:

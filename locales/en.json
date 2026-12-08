@@ -125,6 +125,7 @@
     "UI_NONDETERMINISTIC_RENDER": "Non-deterministic Date.now()/new Date()/Math.random() in JSX render risks SSR/CSR hydration mismatch",
     "UI_MICRO_SLOP_BORDER": "Avoid thick border-l-4 paired with large rounded-lg+ corners; use subtle border or flat accent",
     "UI_EXTERNAL_CSS_IMPORT": "External CSS @import loads third-party stylesheet at runtime; bundle locally or verify integrity",
-    "SEC_CLIENT_BUNDLE_SECRET": "Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle"
+    "SEC_CLIENT_BUNDLE_SECRET": "Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle",
+    "SEC_SECRET_LITERAL": "Hardcoded secret, API key, or bearer token literal detected"
   }
 }

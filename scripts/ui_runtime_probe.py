@@ -148,6 +148,20 @@ DOM_AUDIT_JS = """
     }
     return res;
   };
+  const shortSel = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const id = el.id ? '#' + el.id : '';
+    const cls = typeof el.className === 'string'
+      ? el.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + c).join('')
+      : '';
+    if (id || cls) return tag + id + cls;
+    const p = el.parentElement;
+    if (p && typeof p.className === 'string') {
+      const pCls = p.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + c).join('');
+      if (pCls) return `${p.tagName.toLowerCase()}${pCls} > ${tag}`;
+    }
+    return tag;
+  };
   const overflowPx = document.documentElement.scrollWidth - document.documentElement.clientWidth;
 
   const brokenImages = [];
@@ -209,6 +223,7 @@ DOM_AUDIT_JS = """
       if (rect.width < minFloor || rect.height < minFloor || compactGapFail) {
         smallHitTargets.push({
           tag: el.tagName.toLowerCase(),
+          selector: shortSel(el),
           text: (el.textContent || '').trim().slice(0, 30),
           width: Math.round(rect.width),
           height: Math.round(rect.height),
@@ -262,6 +277,7 @@ DOM_AUDIT_JS = """
     'h1, h2, h3, h4, p, a, button, span, td, th, label, small, strong, em, code, div, li'
   );
   for (const el of queryAllDeep(contrastSel)) {
+    if (el.closest('[aria-hidden=true]')) continue;
     const tName = el.tagName.toLowerCase();
     if ((tName === 'div' || tName === 'li') && !hasDirectText(el)) continue;
     if (!el.textContent || !el.textContent.trim()) continue;
@@ -289,6 +305,7 @@ DOM_AUDIT_JS = """
     if (ratio < threshold) {
       lowContrast.push({
         tag: el.tagName.toLowerCase(),
+        selector: shortSel(el),
         text: el.textContent.trim().slice(0, 24),
         ratio: +ratio.toFixed(2),
         threshold,

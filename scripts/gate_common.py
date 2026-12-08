@@ -576,7 +576,7 @@ def findings_to_sarif(
                 "id": rid,
                 "name": rid,
                 "shortDescription": {"text": str(msg or rid)},
-                "helpUri": f"https://github.com/1y4w1s/dev-skills/blob/main/docs/INDEX.md#{rid.lower()}",
+                "helpUri": f"https://github.com/1y4w1s/dev-skills/blob/main/docs/rules.md#{rid.lower()}",
                 "properties": {"security-severity": sec_sev},
             }
         uri = str(
@@ -780,3 +780,16 @@ def scan_expiring_ignores(root: Path, *, within_days: int = 14) -> dict[str, Any
             elif delta <= within_days:
                 expiring_soon.append(rec)
     return {"expired": expired, "expiring_soon": expiring_soon, "within_days": within_days}
+
+
+def check_baseline_ratchet(old_path: Path, new_path: Path) -> tuple[bool, list[str]]:
+    old_bl = load_baseline(old_path)
+    new_bl = load_baseline(new_path)
+    added = sorted(set(new_bl) - set(old_bl))
+    increased = sorted(fp for fp in (set(new_bl) & set(old_bl)) if new_bl[fp] > old_bl[fp])
+    violations: list[str] = []
+    if added:
+        violations.append(f"new baseline fingerprints added: {len(added)}")
+    if increased:
+        violations.append(f"baseline fingerprint quotas increased: {len(increased)}")
+    return len(violations) == 0, violations
