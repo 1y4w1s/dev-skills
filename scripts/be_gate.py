@@ -2268,10 +2268,14 @@ def _scan_go_file(
                     "http.Client{} initialized without positive Timeout",
                 )
             )
-    for m_do in re.finditer(
-        r"\b([A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:?=\s*[^;\n]+\.(?:Do|Get|Post)\s*\(",
-        cleaned,
-    ):
+    go_http_call_pat = (
+        r"\b([A-Za-z_]\w*)\s*,\s*(?:err|_)\s*:?=\s*(?:"
+        r"http\.(?:Get|Post|PostForm|Head)"
+        r"|(?:[A-Za-z_]\w*(?:Client|client|Http|http)|client|cli|hc)\.(?:Do|Get|Post|PostForm|Head)"
+        + (r"|[A-Za-z_]\w*\.Do" if '"net/http"' in raw else "")
+        + r")\s*\("
+    )
+    for m_do in re.finditer(go_http_call_pat, cleaned):
         resp_var = m_do.group(1)
         fn_hdr_pos = cleaned.rfind("\nfunc ", 0, m_do.start())
         if fn_hdr_pos == -1 and cleaned.startswith("func "):

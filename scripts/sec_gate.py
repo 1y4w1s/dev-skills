@@ -3652,12 +3652,12 @@ _KNOWN_TOKEN_RE = re.compile(
     r"(?:\bAKIA[0-9A-Z]{16}\b|\bsk_live_[0-9A-Za-z_]{16,}\b|\bghp_[0-9A-Za-z]{20,}\b|\bgithub_pat_[0-9A-Za-z_]{20,}\b|\bxox[baprs]-[0-9A-Za-z-]{10,}\b)"
 )
 _SECRET_ASSIGN_RE = re.compile(
-    r"""(?:^|[\s{,])["']?(?:[a-z0-9_]*_)?(?:api[_-]?key|secret(?:_key)?|token|password|passwd|private[_-]?key|authorization)["']?\s*[:=]\s*['"]([^'"\n]{10,})['"]""",
+    r"""(?:^|[\s{,])(?:(?P<q>["'])(?:[a-z0-9_]*_)?(?:api[_-]?key|secret(?:_key)?|token|password|passwd|private[_-]?key|authorization)(?P=q)|(?:[a-z0-9_]*_)?(?:api[_-]?key|secret(?:_key)?|token|password|passwd|private[_-]?key|authorization))\s*[:=]\s*['"](?P<val>[^'"\n]{10,})['"]""",
     re.IGNORECASE,
 )
 _BEARER_LITERAL_RE = re.compile(r"Bearer\s+([A-Za-z0-9._-]{12,})")
 _PLACEHOLDER_SECRET_RE = re.compile(
-    r"(?:changeme|placeholder|example|your[_-]|dummy|sample|xxxx+|\*{3,}|<[^>]+>|\$\{)",
+    r"(?:changeme|placeholder|example|your[_-]|dummy|sample|xxxx+|\*{3,}|<[^>]+>|\$\{|\{\{[^}]+\}\})",
     re.IGNORECASE,
 )
 
@@ -3690,7 +3690,7 @@ def _scan_secret_literals(
             )
             continue
         am = _SECRET_ASSIGN_RE.search(line)
-        if am and not _PLACEHOLDER_SECRET_RE.search(am.group(1)):
+        if am and not _PLACEHOLDER_SECRET_RE.search(am.group("val")):
             out.append(
                 Finding("SEC_SECRET_LITERAL", "error", rel, idx, msg, "hardcoded secret")
             )

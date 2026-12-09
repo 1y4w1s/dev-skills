@@ -399,7 +399,8 @@ _GO_AUTHZ_REJECT_RE = re.compile(
     re.I,
 )
 _GO_IO_CALL_RE = re.compile(
-    r"\b(?:db|sql|http|client|os)\.\w+\s*\(|\.(?:Query|Exec|Do|Get|Post)\s*\("
+    r"\b(?:db|sql|tx|stmt|conn|pool|http|client|httpClient|os)\.\w+\s*\("
+    r"|\.(?:Query|QueryRow|QueryContext|QueryRowContext|Exec|ExecContext|PrepareContext)\s*\("
 )
 _RS_TYPE_RE = re.compile(r"\b(?:struct|enum|trait)\s+([A-Za-z_]\w*)\b")
 _RS_FN_RE = re.compile(
