@@ -91,7 +91,7 @@ A passing gate means static rules and probes found no violations—it does not r
 - **Active (11)**: **1. Product & PRD** · **2. UI/UX Design** · **3. System Architecture** · **4. Frontend** · **5. Backend** · **6. Database & Storage** · **7. AI/RAG** · **8. Security** · **9. QA & Testing** · **10. DevOps & Release** · **11. Docs & Knowledge Ops**
 - **Planned (0)**: None
 
-Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (112 declared rules in locales/: 13 docs + 19 UI + 17 Python backend + 23 security + 9 storage + 9 testing + 8 AI/RAG + 9 release + 5 contract) and optional Tier 1/2 probes.
+Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact` blast-radius hints) feed 11 lazy-loaded engineering domains, backed by 9 zero-dependency Python gates (123 declared rules in locales/: 13 docs + 23 UI + 22 Python backend + 23 security + 10 storage + 9 testing + 9 AI/RAG + 9 release + 5 contract) and optional Tier 1/2 probes.
 
 | Domain | Skill Path | Gate / Probe (Rules) |
 |---|---|---|

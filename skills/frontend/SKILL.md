@@ -12,11 +12,14 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
 
 ## Mandatory Engineering Invariants
 1. **Six-State Completeness**: handle `idle`, `loading`, `empty`, `partial`, `error` (recovery action), `success`.
-2. **Async Race & URL Safety**: cancel stale fetches with `AbortController`; keep filters, pagination, tabs, modal routes in URL search params.
-3. **Motion Physics**: animate compositor properties only (`transform`, `opacity`, `<=150ms` `filter: blur(2px)` per `motion-physics.md`); ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover behind `@media (hover: hover) and (pointer: fine)`.
-4. **Numeric & Layout Stability**: `tabular-nums` on counters/timers/prices (mark `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (`.table-scroll <child>`); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text.
-5. **Deterministic Gates & Reachability (Native-First)**:
-   - **Pre-Flight Reachability**: Read exact URLs from router/manifest, verify dev proxy/auth, inspect live screenshots of **every target route** past auth/connection gates before review.
+2. **Async Race & URL Safety**: cancel stale fetches via `AbortController`; keep filters/tabs/modals in URL params.
+3. **Motion Physics**: animate `transform`/`opacity`/`<=150ms` `filter: blur(2px)` only; ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover via `@media (hover: hover) and (pointer: fine)`.
+4. **Numeric & Layout Stability**: `tabular-nums` on counters/timers/prices (mark `data-numeric`/`data-counter`/`.kpi-value`/`td.num` for `ui_runtime_probe.py`); guard `nowrap` with `ellipsis` or scroll (`.table-scroll <child>`); set `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text; preserve consistent card/form/long-form alignment without hover layout shift (`>2px` y-drift) or halfscreen action evaporation.
+5. **Frontend 6-Point Self-Check**: Verify native interactive semantics (`<button>`/`<a>`), `Esc` dismissal, focus restoration/trapping, compositor-only animations, `Keep-Alive` effect cleanup (`onDeactivated`/unmount), and sanitized clipboard/paste HTML + newline preservation.
+6. **Paid / High-Risk Action 4-Layer Guard**: Guard billing/delete/submit with (a) async disabled lock, (b) explicit scope indicator, (c) sync `ref` double-click lock, (d) IME guard (`!e.isComposing && e.keyCode !== 229`) on `Enter`.
+7. **Long-Running Workspace Infrastructure**: Report real multi-stage progress and recent historical duration ranges; ban fake progress bars.
+8. **Deterministic Gates & Reachability (Native-First)**:
+   - **Pre-Flight Reachability**: Read router/manifest URLs, verify proxy/auth, inspect live screenshots of every route before review.
    - **Visual Freeze Lock**: On `Tier 1R`, follow `../ux-design/references/art-direction-and-iteration.md` §4 (reshape layout/tokens first, then update Layer 2 snapshots).
    - Run native gates (`check:architecture`, `check:contracts`, Vitest) + live browser first; use `ui_gate.py`/`ui_runtime_probe.py` for standalone HTML or when absent. Static gates check syntax/tokens/contrast only.
    - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, requires L3c review).

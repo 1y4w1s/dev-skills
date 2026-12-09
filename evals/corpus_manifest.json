@@ -3426,6 +3426,248 @@
         "password-input.tsx": "export function PasswordInput({ showPassword }: { showPassword: boolean }) {\n  return <button aria-label={showPassword ? \"Hide password\" : \"Show password\"} />;\n}\n",
         "email.tsx": "export const tmpl = { password: \"{{ password }}\" };\n"
       }
+    },
+    {
+      "case_id": "GT-295-DB-IDEMPOTENCY-TP",
+      "repo": "synthetic/db",
+      "gate": "db",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "DB_GLOBAL_IDEMPOTENCY_KEY"
+      ],
+      "files": {
+        "001_orders.sql": "CREATE TABLE orders (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL, idempotency_key TEXT UNIQUE);\n"
+      }
+    },
+    {
+      "case_id": "GT-296-DB-IDEMPOTENCY-FP",
+      "repo": "synthetic/db",
+      "gate": "db",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "001_orders.sql": "CREATE TABLE orders (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL, idempotency_key TEXT NOT NULL, UNIQUE (user_id, idempotency_key));\n"
+      }
+    },
+    {
+      "case_id": "GT-297-BE-JSONB-TP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "BE_JSONB_STRINGIFY_EQUALITY"
+      ],
+      "files": {
+        "idempotency.ts": "export function samePayload(a: unknown, b: unknown) {\n  return JSON.stringify(a) === JSON.stringify(b);\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-298-BE-JSONB-FP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "idempotency.ts": "import { isDeepStrictEqual } from \"node:util\";\nexport function samePayload(a: unknown, b: unknown) {\n  return isDeepStrictEqual(a, b);\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-299-BE-BATCH-LOOP-TP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "BE_BATCH_UNISOLATED_LOOP"
+      ],
+      "files": {
+        "worker.ts": "export async function advanceBatches(items: string[]) {\n  for (const item of items) {\n    await processSegment(item);\n  }\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-300-BE-BATCH-LOOP-FP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "worker.ts": "export async function advanceBatches(items: string[]) {\n  for (const item of items) {\n    try {\n      await processSegment(item);\n    } catch (err) {\n      console.error(err);\n    }\n  }\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-301-BE-RAW-ERROR-TP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "BE_RAW_ERROR_LEAK"
+      ],
+      "files": {
+        "route.ts": "export function handleErr(res: any, err: Error) {\n  return res.status(500).json({ error: err.message });\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-302-BE-RAW-ERROR-FP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "route.ts": "export function handleErr(res: any) {\n  return res.status(500).json({ error: \"Internal error\" });\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-303-BE-QUOTA-CONFLATE-TP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "BE_QUOTA_ERROR_CONFLATION"
+      ],
+      "files": {
+        "errors.ts": "export function mapErr(msg: string) {\n  if (msg.includes(\"insufficient_quota\")) {\n    return \"余额不足\";\n  }\n  return \"error\";\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-304-BE-QUOTA-CONFLATE-FP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "errors.ts": "export function mapErr(msg: string) {\n  if (msg.includes(\"insufficient_quota\")) {\n    return \"upstream channel unavailable\";\n  }\n  return \"error\";\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-305-BE-SUBPROC-TIMEOUT-TP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "BE_SUBPROCESS_NO_TIMEOUT"
+      ],
+      "files": {
+        "proc.py": "import subprocess\ndef run_job():\n    return subprocess.run([\"ffmpeg\", \"-version\"], check=True)\n"
+      }
+    },
+    {
+      "case_id": "GT-306-BE-SUBPROC-TIMEOUT-FP",
+      "repo": "synthetic/be",
+      "gate": "be",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "proc.py": "import subprocess\ndef run_job():\n    return subprocess.run([\"ffmpeg\", \"-version\"], check=True, timeout=15)\n"
+      }
+    },
+    {
+      "case_id": "GT-307-UI-IME-ENTER-TP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "UI_IME_ENTER_UNSAFE"
+      ],
+      "files": {
+        "PromptBox.tsx": "export function PromptBox({ onSend }: { onSend: () => void }) {\n  return <textarea onKeyDown={(e) => { if (e.key === \"Enter\") { e.preventDefault(); onSend(); } }} />;\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-308-UI-IME-ENTER-FP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "PromptBox.tsx": "export function PromptBox({ onSend }: { onSend: () => void }) {\n  return <textarea onKeyDown={(e) => { if (e.key === \"Enter\" && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }} />;\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-309-UI-KEEPALIVE-TP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "UI_KEEPALIVE_UNGATED_EFFECT"
+      ],
+      "files": {
+        "Poller.vue": "<template><KeepAlive><div /></KeepAlive></template>\n<script setup>\nonMounted(() => {\n  setInterval(() => fetch(\"/api/ping\"), 5000);\n});\n</script>\n"
+      }
+    },
+    {
+      "case_id": "GT-310-UI-KEEPALIVE-FP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "Poller.vue": "<template><KeepAlive><div /></KeepAlive></template>\n<script setup>\nlet timer = null;\nonActivated(() => { timer = setInterval(() => fetch(\"/api/ping\"), 5000); });\nonDeactivated(() => { clearInterval(timer); });\n</script>\n"
+      }
+    },
+    {
+      "case_id": "GT-311-UI-PASTE-HTML-TP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "UI_PASTE_UNSANITIZED_HTML"
+      ],
+      "files": {
+        "Editor.tsx": "export function onPaste(e: ClipboardEvent) {\n  const html = e.clipboardData?.getData(\"text/html\") ?? \"\";\n  document.execCommand(\"insertHTML\", false, html);\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-312-UI-PASTE-HTML-FP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "Editor.tsx": "import DOMPurify from \"dompurify\";\nexport function onPaste(e: ClipboardEvent) {\n  const html = e.clipboardData?.getData(\"text/html\") ?? \"\";\n  document.execCommand(\"insertHTML\", false, DOMPurify.sanitize(html));\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-313-UI-HOVER-SHIFT-TP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "UI_HOVER_LAYOUT_SHIFT"
+      ],
+      "files": {
+        "card.css": ".card:hover { border-width: 2px; padding: 12px; }\n"
+      }
+    },
+    {
+      "case_id": "GT-314-UI-HOVER-SHIFT-FP",
+      "repo": "synthetic/ui",
+      "gate": "ui",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "card.css": ".card { border: 2px solid transparent; padding: 12px; }\n.card:hover { border-color: #3b82f6; }\n"
+      }
+    },
+    {
+      "case_id": "GT-315-AI-PROMPT-DELIM-TP",
+      "repo": "synthetic/ai",
+      "gate": "ai",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "AI_PROMPT_USER_INJECTION_DELIM"
+      ],
+      "files": {
+        "prompt.py": "def build_prompt(user_input: str) -> str:\n    return f\"[Reference] {user_input}\"\n"
+      }
+    },
+    {
+      "case_id": "GT-316-AI-PROMPT-DELIM-FP",
+      "repo": "synthetic/ai",
+      "gate": "ai",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "prompt.py": "def build_prompt(user_input: str) -> str:\n    safe = escape_prompt(user_input)\n    return f\"[Reference] {safe}\"\n"
+      }
     }
   ]
 }

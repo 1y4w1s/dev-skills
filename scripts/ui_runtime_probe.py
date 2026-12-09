@@ -414,11 +414,88 @@ DOM_AUDIT_JS = """
     else seenDomIds.add(idv);
   }
 
+  const isShown = (cs) => (
+    cs.display !== 'none' && cs.visibility !== 'hidden' && parseFloat(cs.opacity) !== 0
+  );
+  const hitTargetOverlap = [];
+  const interactiveEls = [];
+  const overlapSel = (
+    'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"]'
+  );
+  for (const el of queryAllDeep(overlapSel)) {
+    const cs = getComputedStyle(el);
+    if (!isShown(cs) || cs.pointerEvents === 'none') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    interactiveEls.push({ el, rect: r });
+  }
+  for (let i = 0; i < interactiveEls.length; i++) {
+    for (let j = i + 1; j < interactiveEls.length; j++) {
+      const a = interactiveEls[i], b = interactiveEls[j];
+      if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const ix = Math.max(
+        0, Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left)
+      );
+      const iy = Math.max(
+        0, Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top)
+      );
+      if (ix > 2 && iy > 2) {
+        hitTargetOverlap.push({
+          a: shortSel(a.el), b: shortSel(b.el), overlap_px: Math.round(ix * iy),
+        });
+      }
+    }
+  }
+  const visibleActions = [], seenActionKeys = new Set();
+  const actionSel = (
+    'a[href], button, input:not([type="hidden"]), select, textarea, '
+    + '[role="button"], [role="tab"]'
+  );
+  for (const el of queryAllDeep(actionSel)) {
+    const cs = getComputedStyle(el);
+    if (!isShown(cs)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const rawLbl = (
+      el.getAttribute('aria-label') || el.innerText || el.value
+      || el.getAttribute('title') || ''
+    );
+    const lbl = rawLbl.trim().replace(/\\s+/g, ' ').slice(0, 40);
+    const key = el.id
+      ? '#' + el.id
+      : (lbl ? el.tagName.toLowerCase() + ':' + lbl : shortSel(el));
+    if (!seenActionKeys.has(key)) { seenActionKeys.add(key); visibleActions.push(key); }
+  }
+  const severeTextTruncation = [];
+  const truncSel = 'h1, h2, h3, h4, p, a, button, span, td, th, label, div, li';
+  for (const el of queryAllDeep(truncSel)) {
+    const cs = getComputedStyle(el);
+    if (!isShown(cs)) continue;
+    const clipX = cs.overflowX === 'hidden' || cs.overflow === 'hidden';
+    if (cs.textOverflow !== 'ellipsis' || !clipX) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0 || el.scrollWidth <= el.clientWidth + 1) continue;
+    const txt = (el.textContent || '').trim();
+    if (txt.length <= 2) continue;
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const availW = el.clientWidth - padX;
+    if (availW <= 0 || !colorCtx) continue;
+    colorCtx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const minW = colorCtx.measureText(txt.slice(0, 2)).width + colorCtx.measureText('...').width;
+    if (availW <= minW) {
+      severeTextTruncation.push({
+        selector: shortSel(el), text: txt.slice(0, 24), clientWidth: Math.round(el.clientWidth),
+      });
+    }
+  }
   return {
     horizontal_overflow_px: overflowPx,
     broken_images: brokenImages,
     distorted_images: distortedImages,
     small_hit_targets: smallHitTargets,
+    hit_target_overlap: hitTargetOverlap.slice(0, 20),
+    visible_actions: visibleActions.slice(0, 200),
+    severe_text_truncation: severeTextTruncation.slice(0, 20),
     missing_tabular_nums: missingTabularNums,
     low_contrast: lowContrast.slice(0, 20),
     skipped_contrast_count: skippedContrastCount,
@@ -488,6 +565,7 @@ def _attach_error_listeners(
     page: Any,
     console_errors: list[str],
     page_errors: list[str],
+    network_errors: list[str] | None = None,
 ) -> None:
     failed_responses: list[str] = []
 
@@ -497,11 +575,25 @@ def _attach_error_listeners(
             req = getattr(resp, "request", None)
             method = getattr(req, "method", "GET") if req is not None else "GET"
             url = _normalize_failed_response_target(str(getattr(resp, "url", "") or ""))
-            failed_responses.append(f"{status} {method} {url}".strip())
+            entry = f"{status} {method} {url}".strip()
+            failed_responses.append(entry)
+            if status == 410 and network_errors is not None:
+                network_errors.append(entry)
+
+    def _on_requestfailed(req: Any) -> None:
+        fail = getattr(req, "failure", None)
+        fail_txt = str(fail.information if hasattr(fail, "information") else fail or "")
+        if "ERR_ABORTED" in fail_txt.upper():
+            return
+        if fail_txt and network_errors is not None:
+            url = _normalize_failed_response_target(str(getattr(req, "url", "") or ""))
+            network_errors.append(f"{fail_txt} {url}".strip())
 
     def _on_console(msg: Any) -> None:
         if msg.type == "error":
             text = msg.text
+            if "ERR_ABORTED" in text.upper():
+                return
             if (
                 "Failed to load resource: the server responded with a status of " in text
                 and failed_responses
@@ -513,6 +605,7 @@ def _attach_error_listeners(
         page_errors.append(str(err))
 
     page.on("response", _on_response)
+    page.on("requestfailed", _on_requestfailed)
     page.on("console", _on_console)
     page.on("pageerror", _on_pageerror)
 
@@ -644,6 +737,25 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                 continue
             if hasattr(loc, "evaluate"):
                 loc.evaluate("function(el){el.scrollIntoView({block:'center',behavior:'instant'})}")
+            if hasattr(loc, "hover") and hasattr(loc, "bounding_box"):
+                bb_before = loc.bounding_box()
+                loc.hover(timeout=1500)
+                bb_after = loc.bounding_box()
+                if (
+                    isinstance(bb_before, dict)
+                    and isinstance(bb_after, dict)
+                    and "y" in bb_before
+                    and "y" in bb_after
+                ):
+                    dy = abs(float(bb_after["y"]) - float(bb_before["y"]))
+                    if dy > 2.0:
+                        issues.append(
+                            {
+                                "kind": "hover_layout_shift",
+                                "button": label[:24],
+                                "shift_y_px": round(dy, 2),
+                            }
+                        )
             loc.click(timeout=3000)
             clicked += 1
             if hasattr(page, "wait_for_timeout"):
@@ -724,6 +836,7 @@ def probe_target(
     compact_waivers: list[str] | None = None,
     stress: bool = False,
     screenshot_dir: Path | None = None,
+    theme: str = "default",
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     eff_waivers = compact_waivers if compact_waivers is not None else _load_compact_waivers(target)
@@ -754,17 +867,28 @@ def probe_target(
                 "reason": f"Headless Chromium launch failed: {exc}",
                 "viewports": [],
             }
+        schemes = (
+            ["light", "dark"]
+            if theme == "both"
+            else ([theme] if theme in ("light", "dark") else [None])
+        )
         try:
-            for vp in VIEWPORT_MATRIX:
-                context = browser.new_context(
-                    viewport={"width": vp["width"], "height": vp["height"]},
-                    reduced_motion=vp["reduced_motion"],
-                )
+            for scheme in schemes:
+              desk_actions: list[str] | None = None
+              for vp in VIEWPORT_MATRIX:
+                ctx_kw: dict[str, Any] = {
+                    "viewport": {"width": vp["width"], "height": vp["height"]},
+                    "reduced_motion": vp["reduced_motion"],
+                }
+                if scheme is not None:
+                    ctx_kw["color_scheme"] = scheme
+                context = browser.new_context(**ctx_kw)
                 try:
                     page = context.new_page()
                     console_errors: list[str] = []
                     page_errors: list[str] = []
-                    _attach_error_listeners(page, console_errors, page_errors)
+                    network_errors: list[str] = []
+                    _attach_error_listeners(page, console_errors, page_errors, network_errors)
                     page.goto(url, wait_until="load")
                     if hasattr(page, "wait_for_load_state"):
                         try:
@@ -858,14 +982,25 @@ def probe_target(
                 finally:
                     context.close()
 
+                vis_actions = list(dom_metrics.get("visible_actions") or [])
+                if vp["name"] == "desktop_1440x900":
+                    desk_actions = vis_actions
+                halfscreen_evaporated: list[str] = []
+                if vp["name"] == "halfscreen_820x900" and desk_actions is not None:
+                    half_set = set(vis_actions)
+                    halfscreen_evaporated = [a for a in desk_actions if a not in half_set]
                 reduced_violations = dom_metrics.get("active_motion_under_reduced_motion", [])
                 vp_failed = (
                     bool(console_errors)
                     or bool(page_errors)
+                    or bool(network_errors)
                     or dom_metrics["horizontal_overflow_px"] > 0
                     or bool(dom_metrics["broken_images"])
                     or bool(dom_metrics["distorted_images"])
                     or bool(dom_metrics["small_hit_targets"])
+                    or bool(dom_metrics.get("hit_target_overlap"))
+                    or bool(dom_metrics.get("severe_text_truncation"))
+                    or bool(halfscreen_evaporated)
                     or bool(dom_metrics["missing_tabular_nums"])
                     or bool(dom_metrics["low_contrast"])
                     or bool(dom_metrics.get("missing_accessible_names"))
@@ -877,12 +1012,20 @@ def probe_target(
                 )
                 if vp_failed:
                     any_fail = True
+                vp_label = (
+                    f"{vp['name']}_{scheme}"
+                    if scheme is not None and theme == "both"
+                    else vp["name"]
+                )
                 results.append(
                     {
-                        "viewport": vp["name"],
+                        "viewport": vp_label,
+                        "theme": scheme,
                         "passed": not vp_failed,
                         "console_errors": console_errors,
                         "page_errors": page_errors,
+                        "network_errors": network_errors,
+                        "halfscreen_action_evaporated": halfscreen_evaporated,
                         "interaction_issues": interaction_issues,
                         "cls_score": cls_score,
                         "stress_overflow_px": stress_overflow_px,
@@ -974,6 +1117,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Comma-separated list of additional routes/URLs to probe in the same run.",
     )
+    parser.add_argument(
+        "--theme",
+        choices=["default", "light", "dark", "both"],
+        default="default",
+        help="Color scheme traversal mode (default, light, dark, or both).",
+    )
     return parser
 
 
@@ -1047,6 +1196,10 @@ def _compare_against_baseline(
         "broken_images",
         "distorted_images",
         "small_hit_targets",
+        "hit_target_overlap",
+        "severe_text_truncation",
+        "halfscreen_action_evaporated",
+        "network_errors",
         "missing_tabular_nums",
         "low_contrast",
         "missing_accessible_names",
@@ -1088,6 +1241,7 @@ def main(
                 interact=args.interact,
                 stress=args.stress,
                 screenshot_dir=args.screenshot,
+                theme=args.theme,
             )
             for t in targets
         ]

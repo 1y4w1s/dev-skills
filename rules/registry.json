@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total_rules": 112,
+  "total_rules": 123,
   "rules": [
     {
       "id": "BROKEN_LINK",
@@ -1270,6 +1270,141 @@
       "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#contract_schema_field_drift"
+    },
+    {
+      "id": "DB_GLOBAL_IDEMPOTENCY_KEY",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-284"
+      ],
+      "help_uri": "docs/rules.md#db_global_idempotency_key"
+    },
+    {
+      "id": "BE_JSONB_STRINGIFY_EQUALITY",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_jsonb_stringify_equality"
+    },
+    {
+      "id": "BE_BATCH_UNISOLATED_LOOP",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-755"
+      ],
+      "help_uri": "docs/rules.md#be_batch_unisolated_loop"
+    },
+    {
+      "id": "BE_RAW_ERROR_LEAK",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-209"
+      ],
+      "help_uri": "docs/rules.md#be_raw_error_leak"
+    },
+    {
+      "id": "BE_QUOTA_ERROR_CONFLATION",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#be_quota_error_conflation"
+    },
+    {
+      "id": "BE_SUBPROCESS_NO_TIMEOUT",
+      "gate": "be_gate",
+      "domain": "backend",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-400"
+      ],
+      "help_uri": "docs/rules.md#be_subprocess_no_timeout"
+    },
+    {
+      "id": "UI_IME_ENTER_UNSAFE",
+      "gate": "ui_gate",
+      "domain": "ui",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_ime_enter_unsafe"
+    },
+    {
+      "id": "UI_KEEPALIVE_UNGATED_EFFECT",
+      "gate": "ui_gate",
+      "domain": "ui",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-401"
+      ],
+      "help_uri": "docs/rules.md#ui_keepalive_ungated_effect"
+    },
+    {
+      "id": "UI_PASTE_UNSANITIZED_HTML",
+      "gate": "ui_gate",
+      "domain": "ui",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-79"
+      ],
+      "help_uri": "docs/rules.md#ui_paste_unsanitized_html"
+    },
+    {
+      "id": "UI_HOVER_LAYOUT_SHIFT",
+      "gate": "ui_gate",
+      "domain": "ui",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_hover_layout_shift"
+    },
+    {
+      "id": "AI_PROMPT_USER_INJECTION_DELIM",
+      "gate": "ai_gate",
+      "domain": "ai",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-77"
+      ],
+      "help_uri": "docs/rules.md#ai_prompt_user_injection_delim"
     }
   ]
 }

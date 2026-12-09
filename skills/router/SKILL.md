@@ -53,3 +53,8 @@ description: Master automatic router for dev-skills. Classifies engineering task
 - **Scale-Matched**: Q&A or localized edit skips discovery/PRD/arch and `docs-orchestrator`+`reviewer`.
 - **Opt-In Docs**: Never force `INDEX.md`, `failures.md`, or `doc_gate` without `docs/INDEX.md`.
 - **Honest Claims**: Report `Verified` vs `Implemented` vs `Unverified`; `gate PASS != E2E verified`.
+- **MVP Complexity Valve**: Validate core value with single-node primitives before distributed queues, sync engines, or multi-layer caches.
+- **Visual Baseline Lock**: Reuse existing token matrix, surface hierarchy, and layout invariants; never restyle unrequested surfaces.
+- **3-Way Feedback Triage**: Triage findings as `Real Defect` (fix), `Intentional Design` (preserve + doc), or `Owner Decision` (`OQ-xx`).
+- **Authoritative Spec Lock**: Lock latest approved PRD/ADR/spec as single contract; reconcile conflicting drafts before coding.
+- **Swarm File Ownership**: Partition concurrent agents by disjoint files/dirs; route shared files (`INDEX.md`, `registry.json`) via one coordinator.

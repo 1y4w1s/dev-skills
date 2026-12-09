@@ -19,5 +19,7 @@ description: DevOps and release engineering skill covering SemVer 2.0.0, Keep a 
 | Static checks, rel_gate.py traps & L3C-REL-01..06 | `skills/release/references/static-gates-and-review.md` |
 
 ## Deterministic Gate & Independent Review
+- **Mandatory Live Upstream Smoke**: Before shipping any release touching external model/payment/gateway integrations, require at least 1 real end-to-end smoke run validating required fields, active channel status, and live response keys (mock-only passes are insufficient).
 - Run `python scripts/rel_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
+- **No-Python Fallback**: When `rel_gate.py` / `deliver_gate.py` cannot run on the host, execute the gate inside a container or manually verify SemVer, CHANGELOG, probe honesty, and live smoke evidence.
 - Complete independent `L3C-REL-01..06` review (`Writer != Reviewer`) and disclose any unverified live canary or cross-OS matrix gaps explicitly.

@@ -91,7 +91,7 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 - **已上线（Active · 11）**：**1. 产品/PRD** · **2. UI/UX 设计** · **3. 系统架构** · **4. 前端工程** · **5. 后端与并发** · **6. 数据与存储** · **7. AI/RAG 工程** · **8. 安全防线** · **9. 测试/测开** · **10. DevOps 与发布** · **11. 文档与知识治理**
 - **规划中（Planned · 0）**：无
 
-工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（locales/ 共 112 条已声明规则：13 条文档 + 19 条 UI + 17 条后端 + 23 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约）与 Tier 1/2 外部探针。
+工作流分成三段：前置分流（连续失败 2 次强制止损的 `systematic-debugging`、高危改动提示的 `change-impact`）→ 11 个按需加载的工程域 Skill → 9 个零依赖 Python 门禁（locales/ 共 123 条已声明规则：13 条文档 + 23 条 UI + 22 条后端 + 23 条安全 + 10 条存储 + 9 条测试 + 9 条 AI/RAG + 9 条发布 + 5 条契约）与 Tier 1/2 外部探针。
 
 | 领域 / 作用 | Skill 目录 | 对应门禁脚本（规则数） |
 |---|---|---|

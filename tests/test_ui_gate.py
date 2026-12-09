@@ -204,6 +204,10 @@ class TestUiGate(unittest.TestCase):
                     "UI_NONDETERMINISTIC_RENDER",
                     "UI_MICRO_SLOP_BORDER",
                     "UI_EXTERNAL_CSS_IMPORT",
+                    "UI_IME_ENTER_UNSAFE",
+                    "UI_KEEPALIVE_UNGATED_EFFECT",
+                    "UI_PASTE_UNSANITIZED_HTML",
+                    "UI_HOVER_LAYOUT_SHIFT",
                 },
             )
             details = {f.detail for f in findings}

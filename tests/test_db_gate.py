@@ -28,7 +28,11 @@ class TestDbGate(unittest.TestCase):
             p.write_text(bad_sql, encoding="utf-8")
             rep = db_gate.check_path_report(p, lang="en")
             self.assertEqual(rep.status, "FAIL")
-            expected = set(db_gate.DB_RULE_IDS) - {"DB_DECODE_ERROR", "DB_UNSAFE_RLS_OR_DROP_ALL"}
+            expected = set(db_gate.DB_RULE_IDS) - {
+                "DB_DECODE_ERROR",
+                "DB_UNSAFE_RLS_OR_DROP_ALL",
+                "DB_GLOBAL_IDEMPOTENCY_KEY",
+            }
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
 
     def test_clean_migration_and_sqlite_exemptions(self) -> None:

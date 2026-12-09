@@ -50,6 +50,11 @@ class TestBeGate(unittest.TestCase):
                     "BE_PROD_LOCALHOST_OR_LOOPBACK",
                     "BE_SILENT_EXCEPTION_FALLBACK",
                     "BE_AUTH_DEV_BYPASS",
+                    "BE_JSONB_STRINGIFY_EQUALITY",
+                    "BE_BATCH_UNISOLATED_LOOP",
+                    "BE_RAW_ERROR_LEAK",
+                    "BE_QUOTA_ERROR_CONFLATION",
+                    "BE_SUBPROCESS_NO_TIMEOUT",
                 },
             )
 

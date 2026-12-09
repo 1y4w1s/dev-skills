@@ -20,6 +20,7 @@ DB_RULE_IDS = (
     "DB_FLOAT_MONEY_COLUMN",
     "DB_SELECT_STAR",
     "DB_UNSAFE_RLS_OR_DROP_ALL",
+    "DB_GLOBAL_IDEMPOTENCY_KEY",
     "DB_DECODE_ERROR",
 )
 
@@ -275,9 +276,7 @@ def _scan_sql_file(
     findings: list[Finding] = []
     warnings: list[Finding] = []
     rel_low = f"/{rel_str.lower()}"
-    is_sqlite = "/sqlite/" in rel_low or any(
-        re.match(r"^PRAGMA\b", st, re.I) for _, st in stmts
-    )
+    is_sqlite = "/sqlite/" in rel_low or any(re.match(r"^PRAGMA\b", st, re.I) for _, st in stmts)
     is_mysql = "/mysql/" in rel_low or any(
         re.search(r"\b(?:ENGINE\s*=|AUTO_INCREMENT)\b", st, re.I) for _, st in stmts
     )
@@ -339,6 +338,56 @@ def _scan_sql_file(
                                     f"{cm.group(1)} {cm.group(2)}",
                                 )
                             )
+                        if re.match(
+                            r'^\s*[`"]?idempotency_(?:key|token)[`"]?\b[^,]*\bUNIQUE\b',
+                            col_line,
+                            re.I,
+                        ):
+                            findings.append(
+                                Finding(
+                                    "DB_GLOBAL_IDEMPOTENCY_KEY",
+                                    "error",
+                                    rel_str,
+                                    line_no + stmt[:paren_idx].count("\n") + col_ln_off,
+                                    messages["DB_GLOBAL_IDEMPOTENCY_KEY"],
+                                    "inline UNIQUE on idempotency key without tenant/user scope",
+                                )
+                            )
+                if re.search(
+                    r'\bUNIQUE\s*\(\s*[`"]?idempotency_(?:key|token)[`"]?\s*\)',
+                    low,
+                    re.I,
+                ):
+                    findings.append(
+                        Finding(
+                            "DB_GLOBAL_IDEMPOTENCY_KEY",
+                            "error",
+                            rel_str,
+                            line_no,
+                            messages["DB_GLOBAL_IDEMPOTENCY_KEY"],
+                            "UNIQUE(idempotency_key) without user/tenant scope",
+                        )
+                    )
+
+        if re.match(
+            r"^(?:CREATE\s+UNIQUE\s+INDEX|ALTER\s+TABLE\b.*\bADD\s+(?:CONSTRAINT\s+\S+\s+)?UNIQUE)\b",
+            low,
+            re.I,
+        ) and re.search(
+            r'\(\s*[`"]?idempotency_(?:key|token)[`"]?\s*\)',
+            low,
+            re.I,
+        ):
+            findings.append(
+                Finding(
+                    "DB_GLOBAL_IDEMPOTENCY_KEY",
+                    "error",
+                    rel_str,
+                    line_no,
+                    messages["DB_GLOBAL_IDEMPOTENCY_KEY"],
+                    "global UNIQUE index/constraint on idempotency_key without user/tenant scope",
+                )
+            )
 
         if re.search(
             r"^DROP\s+(?:TABLE|DATABASE|SCHEMA)\b|^TRUNCATE\b",
@@ -477,9 +526,7 @@ def _scan_sql_file(
                     )
                 )
 
-    for m_pol in re.finditer(
-        r"\bCREATE\s+POLICY\b[^;]*\bUSING\s*\(\s*true\s*\)", cleaned, re.I
-    ):
+    for m_pol in re.finditer(r"\bCREATE\s+POLICY\b[^;]*\bUSING\s*\(\s*true\s*\)", cleaned, re.I):
         findings.append(
             Finding(
                 "DB_UNSAFE_RLS_OR_DROP_ALL",

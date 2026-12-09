@@ -21,6 +21,7 @@ AI_RULE_IDS = (
     "AI_PROMPT_FSTRING_INJECTION",
     "AI_VECTOR_MISSING_FILTER",
     "AI_UNPINNED_AI_SDK_DEP",
+    "AI_PROMPT_USER_INJECTION_DELIM",
     "AI_DECODE_ERROR",
 )
 
@@ -105,6 +106,15 @@ def _is_dynamic_prompt(expr: ast.AST) -> bool:
 LLM_HINT_RE = re.compile(
     r"\b(?:openai|anthropic|langchain|litellm|qdrant_client|chromadb|pinecone)\b", re.I
 )
+_PROMPT_DELIM_RE = re.compile(
+    r"(\[[A-Za-z0-9_\u4e00-\u9fff]+\]|\{\{[^}]+\}\}|@[A-Za-z0-9_\u4e00-\u9fff]+|<(?:system|context|instructions?)>|###\s)"
+)
+_USER_PROMPT_VAR_RE = re.compile(
+    r"\b(?:user_input|userInput|user_prompt|userPrompt|user_query|userQuery|prompt_text|promptText|raw_input|rawInput|input_text|inputText|target)\b"
+)
+_PROMPT_SANITIZE_RE = re.compile(
+    r"\b(?:escape_prompt|sanitize_prompt|strip_delimiters|escape_delimiters|escapePrompt|sanitizePrompt|stripDelimiters|sanitizeInput|replace)\b"
+)
 LLM_VAR_RE = re.compile(
     r"(?:choices|message\.content|\.content\[|llm_|completion|model_output|ai_resp)", re.I
 )
@@ -133,6 +143,7 @@ def _is_empty_filter(val: ast.AST | None) -> bool:
 
 def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
+    py_lines = raw.splitlines()
     tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
     has_llm_sdk = bool(LLM_HINT_RE.search(raw))
@@ -296,6 +307,33 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
                             cname,
                         )
                     )
+        if isinstance(node, ast.JoinedStr):
+            static_txt = " ".join(
+                v.value
+                for v in node.values
+                if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            )
+            if _PROMPT_DELIM_RE.search(static_txt):
+                fv_srcs = [
+                    ast.unparse(v.value) for v in node.values if isinstance(v, ast.FormattedValue)
+                ]
+                if any(_USER_PROMPT_VAR_RE.search(fv) for fv in fv_srcs):
+                    ctx_win = NL.join(
+                        py_lines[max(0, node.lineno - 10) : min(len(py_lines), node.lineno + 3)]
+                    )
+                    if not _PROMPT_SANITIZE_RE.search(ctx_win) and not any(
+                        _PROMPT_SANITIZE_RE.search(fv) for fv in fv_srcs
+                    ):
+                        findings.append(
+                            Finding(
+                                "AI_PROMPT_USER_INJECTION_DELIM",
+                                "error",
+                                rel_str,
+                                node.lineno,
+                                msgs["AI_PROMPT_USER_INJECTION_DELIM"],
+                                "unescaped user input in delimiter-structured prompt",
+                            )
+                        )
     return findings
 
 
@@ -332,6 +370,29 @@ def _scan_js(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
                         "JSON.parse on LLM output",
                     )
                 )
+        if (
+            "`" in line
+            and "${" in line
+            and _PROMPT_DELIM_RE.search(line)
+            and _USER_PROMPT_VAR_RE.search(line)
+        ):
+            if re.search(
+                r"prompt|template|instruction|content|message",
+                NL.join(lines[max(0, idx - 3) : idx]),
+                re.I,
+            ):
+                ctx_win = NL.join(lines[max(0, idx - 10) : min(len(lines), idx + 2)])
+                if not _PROMPT_SANITIZE_RE.search(ctx_win):
+                    findings.append(
+                        Finding(
+                            "AI_PROMPT_USER_INJECTION_DELIM",
+                            "error",
+                            rel_str,
+                            idx,
+                            msgs["AI_PROMPT_USER_INJECTION_DELIM"],
+                            "unescaped user input in JS/TS delimiter-structured prompt",
+                        )
+                    )
     return findings
 
 

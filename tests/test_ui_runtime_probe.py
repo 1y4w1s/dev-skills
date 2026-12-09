@@ -483,5 +483,147 @@ class TestUiRuntimeProbe(unittest.TestCase):
             self.assertTrue((shot_dir / 'mobile_375x812.png').is_file())
 
 
+    def test_halfscreen_action_evaporated_detected(self) -> None:
+        class _HalfPage(_FakePage):
+            def __init__(self, width: int) -> None:
+                actions = ["button:Save", "button:Export"] if width >= 1440 else ["button:Save"]
+                super().__init__({**CLEAN_METRICS, "visible_actions": actions})
+
+        class _HalfBrowser(_FakeBrowser):
+            def new_context(self, **kwargs: Any) -> _FakeContext:
+                w = int((kwargs.get("viewport") or {}).get("width", 1440))
+                ctx = _FakeContext(CLEAN_METRICS)
+                ctx.new_page = lambda: _HalfPage(w)  # type: ignore[method-assign]
+                return ctx
+
+        class _HalfPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _HalfBrowser(CLEAN_METRICS))
+                        return type("P", (), {"chromium": type("Ch", (), {"launch": lnch})})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(str(html), playwright_loader=lambda: _HalfPW())
+            self.assertEqual(rep["status"], "FAIL")
+            half = next(v for v in rep["viewports"] if v["viewport"] == "halfscreen_820x900")
+            self.assertEqual(half["halfscreen_action_evaporated"], ["button:Export"])
+
+    def test_hover_layout_shift_detected(self) -> None:
+        class _ShiftBtn:
+            def __init__(self) -> None:
+                self._hovered = False
+            def is_enabled(self) -> bool: return True
+            def inner_text(self, timeout: int = 300) -> str: return "Menu"
+            def get_attribute(self, _n: str) -> str | None: return None
+            def bounding_box(self) -> dict[str, float]:
+                y = 28.0 if self._hovered else 20.0
+                return {"x": 10.0, "y": y, "width": 80.0, "height": 32.0}
+            def hover(self, timeout: int = 1500) -> None:
+                self._hovered = True
+            def click(self, timeout: int = 3000) -> None: return None
+
+        class _Loc:
+            def count(self) -> int: return 1
+            def nth(self, _i: int) -> _ShiftBtn: return _ShiftBtn()
+
+        class _Kbd:
+            def press(self, _k: str) -> None: return None
+
+        class _Page:
+            def __init__(self) -> None:
+                self.keyboard = _Kbd()
+            def locator(self, _s: str) -> _Loc: return _Loc()
+            def evaluate(self, _js: str) -> dict[str, Any]:
+                return {"overflow": 0, "hasModal": False, "modalFocusOk": True}
+
+        issues = ui_runtime_probe._run_safe_interaction_probe(_Page())
+        shifts = [i for i in issues if i.get("kind") == "hover_layout_shift"]
+        self.assertEqual(len(shifts), 1)
+        self.assertGreater(shifts[0]["shift_y_px"], 2.0)
+
+    def test_hit_target_overlap_and_severe_truncation_trigger_fail(self) -> None:
+        bad = {
+            **CLEAN_METRICS,
+            "hit_target_overlap": [{"a": "#btn1", "b": "#btn2", "overlap_px": 120}],
+            "severe_text_truncation": [{"selector": ".lbl", "text": "Long", "clientWidth": 12}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(
+                str(html), playwright_loader=lambda: _FakePlaywrightModule(bad)
+            )
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertFalse(rep["passed"])
+
+    def test_theme_both_runs_light_and_dark_schemes(self) -> None:
+        seen_schemes: list[str | None] = []
+
+        class _ThemeBrowser(_FakeBrowser):
+            def new_context(self, **kwargs: Any) -> _FakeContext:
+                seen_schemes.append(kwargs.get("color_scheme"))
+                return super().new_context(**kwargs)
+
+        class _ThemePW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        lnch = staticmethod(lambda **_k: _ThemeBrowser(CLEAN_METRICS))
+                        return type("P", (), {"chromium": type("Ch", (), {"launch": lnch})})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(
+                str(html), playwright_loader=lambda: _ThemePW(), theme="both"
+            )
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(seen_schemes.count("light"), 5)
+            self.assertEqual(seen_schemes.count("dark"), 5)
+            self.assertEqual(len(rep["viewports"]), 10)
+
+    def test_network_410_fails_while_err_aborted_ignored(self) -> None:
+        class _Resp:
+            def __init__(self, status: int, url: str) -> None:
+                self.status = status
+                self.url = url
+                self.request = type("Req", (), {"method": "GET"})()
+
+        class _ReqFail:
+            def __init__(self, info: str, url: str) -> None:
+                self.failure = type("Fail", (), {"information": info})()
+                self.url = url
+
+        class _NetPage:
+            def __init__(self) -> None:
+                self._h: dict[str, list[Any]] = {}
+            def on(self, ev: str, fn: Any) -> None:
+                self._h.setdefault(ev, []).append(fn)
+
+        p1_page = _NetPage()
+        c1, pe1, n1 = [], [], []
+        ui_runtime_probe._attach_error_listeners(p1_page, c1, pe1, n1)
+        for fn in p1_page._h.get("requestfailed", []):
+            fn(_ReqFail("net::ERR_ABORTED", "http://127.0.0.1/route-cancel"))
+        for fn in p1_page._h.get("console", []):
+            fn(_FakeConsoleMsg("error", "Failed to load resource: net::ERR_ABORTED"))
+        self.assertEqual(n1, [])
+        self.assertEqual(c1, [])
+
+        p2_page = _NetPage()
+        c2, pe2, n2 = [], [], []
+        ui_runtime_probe._attach_error_listeners(p2_page, c2, pe2, n2)
+        for fn in p2_page._h.get("response", []):
+            fn(_Resp(410, "http://127.0.0.1/api/gone"))
+        self.assertEqual(n2, ["410 GET /api/gone"])
+
+
 if __name__ == "__main__":
     unittest.main()

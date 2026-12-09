@@ -126,6 +126,17 @@
     "UI_MICRO_SLOP_BORDER": "Avoid thick border-l-4 paired with large rounded-lg+ corners; use subtle border or flat accent",
     "UI_EXTERNAL_CSS_IMPORT": "External CSS @import loads third-party stylesheet at runtime; bundle locally or verify integrity",
     "SEC_CLIENT_BUNDLE_SECRET": "Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle",
-    "SEC_SECRET_LITERAL": "Hardcoded secret, API key, or bearer token literal detected"
+    "SEC_SECRET_LITERAL": "Hardcoded secret, API key, or bearer token literal detected",
+    "DB_GLOBAL_IDEMPOTENCY_KEY": "Idempotency key UNIQUE constraint lacks tenant/user scope; scope it with user_id/tenant_id",
+    "BE_JSONB_STRINGIFY_EQUALITY": "JSON.stringify equality fails on JSONB key-order normalization; use deep equality",
+    "BE_BATCH_UNISOLATED_LOOP": "Worker/batch loop executes async I/O without per-item try/catch isolation",
+    "BE_RAW_ERROR_LEAK": "Raw internal error message or stack trace leaked in HTTP response",
+    "BE_QUOTA_ERROR_CONFLATION": "Upstream quota/balance error mapped directly to user balance without channel/provider distinction",
+    "BE_SUBPROCESS_NO_TIMEOUT": "Subprocess invocation missing timeout; hung child process can stall worker",
+    "UI_IME_ENTER_UNSAFE": "Enter key handler triggers submit/action without IME isComposing/keyCode 229 guard",
+    "UI_KEEPALIVE_UNGATED_EFFECT": "KeepAlive component effect/listener lacks deactivation or cleanup guard",
+    "UI_PASTE_UNSANITIZED_HTML": "Clipboard HTML inserted into DOM without sanitization",
+    "UI_HOVER_LAYOUT_SHIFT": "Hover style mutates layout geometry (border-width, padding, margin, font-size, width/height)",
+    "AI_PROMPT_USER_INJECTION_DELIM": "Unescaped user input interpolated into delimiter-structured prompt template"
   }
 }

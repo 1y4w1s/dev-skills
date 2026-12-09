@@ -25,4 +25,4 @@
 - [ADR-001：零第三方依赖标准库门禁](decisions/001-zero-dep-gates.md) — 核心门禁采用零依赖 Python 标准库实现的技术决策。
 - [ADR-002：共享扫描上下文与可选语义 Provider 策略边界](decisions/002-semantic-providers-and-scan-context.md) — `ScanContext` 进程内共享、回滚开关与可选语义前端降级策略。
 - [research/ablation-30-ledger.md](research/ablation-30-ledger.md) — 32 用例跨语言内部对照账本（非独立留出集）
-| [rules.md](rules.md) | Rule reference & SARIF anchor index (`112` rules) | `locales/*.json` |
+| [rules.md](rules.md) | Rule reference & SARIF anchor index (`123` rules) | `locales/*.json` |

@@ -32,6 +32,11 @@ BE_RULE_IDS = (
     "BE_PROD_LOCALHOST_OR_LOOPBACK",
     "BE_SILENT_EXCEPTION_FALLBACK",
     "BE_AUTH_DEV_BYPASS",
+    "BE_JSONB_STRINGIFY_EQUALITY",
+    "BE_BATCH_UNISOLATED_LOOP",
+    "BE_RAW_ERROR_LEAK",
+    "BE_QUOTA_ERROR_CONFLATION",
+    "BE_SUBPROCESS_NO_TIMEOUT",
 )
 
 HTTP_VERBS = {
@@ -668,6 +673,58 @@ def _is_io_auth_exception(exc_node: ast.expr | None, aliases: dict[str, str]) ->
     return False
 
 
+def _scan_py_batch_and_error_leaks(
+    tree: ast.AST,
+    source: str,
+    rel_str: str,
+    messages: dict[str, str],
+    findings: list[Finding],
+) -> None:
+    batch_fn_re = re.compile(
+        r"(?:worker|poll|advance|process_?batch|run_?batch|sweep|drain|tick)", re.I
+    )
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and batch_fn_re.search(fn.name):
+            for st in fn.body:
+                if isinstance(st, (ast.For, ast.AsyncFor)):
+                    has_try = any(isinstance(n, ast.Try) for n in ast.walk(st))
+                    has_io = any(
+                        isinstance(n, ast.Await)
+                        or (
+                            isinstance(n, ast.Call)
+                            and isinstance(n.func, ast.Attribute)
+                            and n.func.attr in {"execute", "query", "post", "get"}
+                        )
+                        for n in ast.walk(st)
+                    )
+                    if has_io and not has_try:
+                        findings.append(
+                            Finding(
+                                "BE_BATCH_UNISOLATED_LOOP",
+                                "error",
+                                rel_str,
+                                st.lineno,
+                                messages["BE_BATCH_UNISOLATED_LOOP"],
+                                f"unisolated batch loop in {fn.name}",
+                            )
+                        )
+    for idx, line in enumerate(source.splitlines(), 1):
+        if re.search(
+            r"(?:HTTPException\s*\([^)]*detail\s*=\s*str\(|JSONResponse\s*\([^)]*(?:str\(|traceback\.format_exc))",
+            line,
+        ):
+            findings.append(
+                Finding(
+                    "BE_RAW_ERROR_LEAK",
+                    "error",
+                    rel_str,
+                    idx,
+                    messages["BE_RAW_ERROR_LEAK"],
+                    "raw exception detail returned in HTTP response",
+                )
+            )
+
+
 def _scan_py_prod_boundary(
     tree: ast.Module,
     source: str,
@@ -804,6 +861,7 @@ def _scan_python_file(
     if not is_test:
         _scan_py_resource_leaks(tree.body, aliases, rel_str, messages, findings)
         _scan_py_prod_boundary(tree, source, rel_str, aliases, messages, findings)
+        _scan_py_batch_and_error_leaks(tree, source, rel_str, messages, findings)
 
     def _walk_scope_stmts(
         stmts_in: list[ast.stmt],
@@ -1233,6 +1291,26 @@ def _scan_python_file(
                                         f"{dotted}(..., shell=<dynamic>)",
                                     )
                                 )
+                        if (
+                            dotted.split(".")[-1] != "Popen"
+                            and not has_kwargs
+                            and not any(kw.arg == "timeout" for kw in node.keywords)
+                            and re.search(
+                                r"\b(?:ffmpeg|ffprobe|gs|soffice|pdftoppm|convert|curl|wget|playwright|chromium|tar|unzip|zip)\b",
+                                ast.unparse(node),
+                                re.I,
+                            )
+                        ):
+                            findings.append(
+                                Finding(
+                                    "BE_SUBPROCESS_NO_TIMEOUT",
+                                    "error",
+                                    rel_str,
+                                    node.lineno,
+                                    messages["BE_SUBPROCESS_NO_TIMEOUT"],
+                                    f"{dotted}(...) missing timeout",
+                                )
+                            )
                         elif has_kwargs:
                             unknowns.append(
                                 UnknownItem(
@@ -1948,6 +2026,100 @@ def _scan_js_ts_file(
                 "NODE_TLS_REJECT_UNAUTHORIZED=0",
             )
         )
+    for m_jb in re.finditer(
+        r"JSON\.stringify\s*\([^)]+\)\s*(?:===|!==|==|!=)\s*JSON\.stringify\s*\([^)]+\)", cleaned
+    ):
+        findings.append(
+            Finding(
+                "BE_JSONB_STRINGIFY_EQUALITY",
+                "error",
+                rel_str,
+                cleaned[: m_jb.start()].count("\n") + 1,
+                messages["BE_JSONB_STRINGIFY_EQUALITY"],
+                "JSON.stringify equality comparison",
+            )
+        )
+    for m_sp in re.finditer(r"\b(?:execFile|execFileSync|spawnSync)\s*\(", cleaned):
+        st = m_sp.end() - 1
+        dp = 0
+        en = st
+        while en < len(cleaned):
+            if cleaned[en] == "(":
+                dp += 1
+            elif cleaned[en] == ")":
+                dp -= 1
+                if dp == 0:
+                    break
+            en += 1
+        if not re.search(r"\btimeout\s*:", cleaned[st : en + 1]):
+            findings.append(
+                Finding(
+                    "BE_SUBPROCESS_NO_TIMEOUT",
+                    "error",
+                    rel_str,
+                    cleaned[: m_sp.start()].count("\n") + 1,
+                    messages["BE_SUBPROCESS_NO_TIMEOUT"],
+                    "child_process call missing timeout option",
+                )
+            )
+    for m_bf in re.finditer(
+        r"(?:async\s+function|function)\s+(?:advance|poll|worker|processBatch|runBatch|sweep|drain|tick)\w*\s*\(",
+        cleaned,
+        re.I,
+    ):
+        win = cleaned[m_bf.end() : m_bf.end() + 1800]
+        m_lp = re.search(r"\bfor\s*(?:await\s*)?\([^)]+\)\s*\{", win)
+        if m_lp:
+            lp_body = win[m_lp.end() : m_lp.end() + 900]
+            if re.search(r"\bawait\s+", lp_body) and not re.search(r"\btry\s*\{", lp_body):
+                findings.append(
+                    Finding(
+                        "BE_BATCH_UNISOLATED_LOOP",
+                        "error",
+                        rel_str,
+                        cleaned[: m_bf.start() + m_lp.start()].count("\n") + 1,
+                        messages["BE_BATCH_UNISOLATED_LOOP"],
+                        "worker/batch loop without per-item try/catch",
+                    )
+                )
+    for m_rl in re.finditer(
+        r"(?:res\.(?:status\(\d+\)\.)?(?:json|send)|NextResponse\.json|Response\.json)\s*\([^;\n]{0,200}(?:err\.message|error\.message|err\.stack|error\.stack|String\(err\)|String\(error\))",
+        cleaned,
+    ):
+        pre_rl = cleaned[max(0, m_rl.start() - 260) : m_rl.start()]
+        if not re.search(r"NODE_ENV", pre_rl):
+            findings.append(
+                Finding(
+                    "BE_RAW_ERROR_LEAK",
+                    "error",
+                    rel_str,
+                    cleaned[: m_rl.start()].count("\n") + 1,
+                    messages["BE_RAW_ERROR_LEAK"],
+                    "raw internal error exposed in HTTP response",
+                )
+            )
+    for m_qc in re.finditer(r"(?:quota|balance|insufficient)[A-Za-z0-9_]*", raw, re.I):
+        seg = raw[m_qc.start() : min(len(raw), m_qc.start() + 320)]
+        if (
+            re.search(
+                r"(?:includes|test|match)\s*\(",
+                raw[max(0, m_qc.start() - 80) : m_qc.start() + 60],
+            )
+            and re.search(
+                "(?:\u4f59\u989d\u4e0d\u8db3|insufficient_balance|USER_QUOTA|user_balance)", seg
+            )
+            and not re.search(r"\b(?:upstream|channel|provider|sub_?key)\b", seg, re.I)
+        ):
+            findings.append(
+                Finding(
+                    "BE_QUOTA_ERROR_CONFLATION",
+                    "error",
+                    rel_str,
+                    raw[: m_qc.start()].count("\n") + 1,
+                    messages["BE_QUOTA_ERROR_CONFLATION"],
+                    "upstream quota/balance error mapped directly to user balance",
+                )
+            )
     return findings, []
 
 
@@ -2172,10 +2344,7 @@ def _is_zero_go_timeout(tval: str, zero_consts: set[str]) -> bool:
         or re.match(r"^0+(?:\.0+)?\s*\*", s)
         or re.search(r"\*\s*0+(?:\.0+)?\b", s)
         or s in zero_consts
-        or any(
-            re.search(rf"(?:^|\*)\s*{re.escape(zc)}\s*(?:\*|$)", s)
-            for zc in zero_consts
-        )
+        or any(re.search(rf"(?:^|\*)\s*{re.escape(zc)}\s*(?:\*|$)", s) for zc in zero_consts)
     )
 
 
@@ -2289,9 +2458,7 @@ def _scan_go_file(
         else:
             scope = cleaned[m_do.end() :]
         aliases = {resp_var}
-        for am in re.finditer(
-            rf"\b([A-Za-z_]\w*)\s*:?=\s*{re.escape(resp_var)}\b", scope
-        ):
+        for am in re.finditer(rf"\b([A-Za-z_]\w*)\s*:?=\s*{re.escape(resp_var)}\b", scope):
             aliases.add(am.group(1))
         alias_pat = "|".join(re.escape(a) for a in aliases)
         if not re.search(rf"\b(?:{alias_pat})\.Body\.Close\s*\(", scope):
@@ -2646,10 +2813,7 @@ def _scan_rust_file(
 
 def _find_enclosing_java_method_open(cleaned: str, pos: int) -> int:
     ctrl_kw = {"if", "for", "while", "switch", "catch", "synchronized"}
-    cands = [
-        m.end() - 1
-        for m in re.finditer(r"\)\s*(?:throws\s+[\w.,\s]+)?\{", cleaned[:pos])
-    ]
+    cands = [m.end() - 1 for m in re.finditer(r"\)\s*(?:throws\s+[\w.,\s]+)?\{", cleaned[:pos])]
     for open_idx in reversed(cands):
         close_p = cleaned.rfind(")", 0, open_idx)
         if close_p == -1:
@@ -2740,8 +2904,7 @@ def _scan_java_file(
                     )
                     break
     try_hdr_spans = [
-        _extract_paren_span(cleaned, mt.end() - 1)
-        for mt in re.finditer(r"\btry\s*\(", cleaned)
+        _extract_paren_span(cleaned, mt.end() - 1) for mt in re.finditer(r"\btry\s*\(", cleaned)
     ]
     class_spans: list[tuple[int, int, bool]] = []
     for mc in re.finditer(r"\bclass\s+[A-Za-z_]\w*[^{]*\{", cleaned):
@@ -2990,8 +3153,7 @@ def check_path_report(
         idx_obj = None
     if idx_obj is not None:
         io_by_lang: dict[str, frozenset[str]] = {
-            lg: idx_obj.io_helpers_for_lang(lg)
-            for lg in ("python", "js_ts", "go", "rust", "java")
+            lg: idx_obj.io_helpers_for_lang(lg) for lg in ("python", "js_ts", "go", "rust", "java")
         }
     else:
         io_by_lang = {}

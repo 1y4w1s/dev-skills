@@ -63,6 +63,31 @@ UI_RULE_IDS = (
     "UI_NONDETERMINISTIC_RENDER",
     "UI_MICRO_SLOP_BORDER",
     "UI_EXTERNAL_CSS_IMPORT",
+    "UI_IME_ENTER_UNSAFE",
+    "UI_KEEPALIVE_UNGATED_EFFECT",
+    "UI_PASTE_UNSANITIZED_HTML",
+    "UI_HOVER_LAYOUT_SHIFT",
+)
+
+_HOVER_SHIFT_CSS_PROPS = {
+    "border-width",
+    "padding",
+    "padding-left",
+    "padding-right",
+    "padding-top",
+    "padding-bottom",
+    "margin",
+    "margin-left",
+    "margin-right",
+    "margin-top",
+    "margin-bottom",
+    "font-weight",
+    "font-size",
+    "width",
+    "height",
+}
+_HOVER_SHIFT_TW_RE = re.compile(
+    r"^(?:border-(?:0|2|4|8|\[)|p[xytrbl]?-|m[xytrbl]?-|font-(?:bold|semibold|medium|extrabold)|text-(?:xs|sm|base|lg|xl|2xl)|w-|h-)"
 )
 
 REFLOW_PROPS = {
@@ -557,9 +582,8 @@ def _unescape_css(text: str) -> str:
     out = re.sub(r"\\([0-9a-fA-F]{1,6})\s?", lambda m: chr(int(m.group(1), 16)), text)
     return re.sub(r"\\([^\n])", r"\1", out)
 
-def _tw_has_zero_duration(
-    tokens: list[str], target_variants: tuple[str, ...] = ()
-) -> bool:
+
+def _tw_has_zero_duration(tokens: list[str], target_variants: tuple[str, ...] = ()) -> bool:
     for tok in tokens:
         variants, base_tok = _split_tw_variants(tok)
         if variants and tuple(variants) != target_variants:
@@ -618,6 +642,17 @@ def _check_css_text(
             prop = _unescape_css(prop_raw).lower()
             val = _unescape_css(val_raw)
             val_lower = val.lower()
+            if ":hover" in selector.lower() and prop in _HOVER_SHIFT_CSS_PROPS:
+                findings.append(
+                    UiFinding(
+                        "UI_HOVER_LAYOUT_SHIFT",
+                        "error",
+                        rel_file,
+                        line_no,
+                        messages.get("UI_HOVER_LAYOUT_SHIFT", "Hover rule mutates layout geometry"),
+                        f"{selector} -> {prop}: {val}",
+                    )
+                )
             if (
                 is_keyframes
                 and prop in REFLOW_PROPS
@@ -864,6 +899,17 @@ def _check_class_tokens(
         )
     for tok, (_variants, base_tok) in zip(tokens, parsed, strict=True):
         el_zero_duration = _tw_has_zero_duration(tokens, tuple(_variants))
+        if "hover" in _variants and _HOVER_SHIFT_TW_RE.match(base_tok):
+            findings.append(
+                UiFinding(
+                    "UI_HOVER_LAYOUT_SHIFT",
+                    "error",
+                    rel_file,
+                    line_no,
+                    messages.get("UI_HOVER_LAYOUT_SHIFT", "Hover utility mutates layout geometry"),
+                    tok,
+                )
+            )
         if base_tok in ("transition-all", "transition-[all]"):
             if not el_zero_duration:
                 findings.append(
@@ -1417,7 +1463,7 @@ def _extract_jsx_tags(
                 in_str = None
             i += 1
             continue
-        if ch in ("'", "\"", "`"):
+        if ch in ("'", '"', "`"):
             in_str = ch
             i += 1
             continue
@@ -1470,7 +1516,7 @@ def _extract_jsx_tags(
                             expr_str = None
                         k += 1
                         continue
-                    if c in ("'", "\"", "`"):
+                    if c in ("'", '"', "`"):
                         expr_str = c
                         k += 1
                         continue
@@ -1517,7 +1563,7 @@ def _extract_jsx_tags(
                         k += 1
                         while k < n and cleaned[k] in " 	":
                             k += 1
-                        if k < n and cleaned[k] in ("'", "\""):
+                        if k < n and cleaned[k] in ("'", '"'):
                             qv = cleaned[k]
                             k += 1
                             v_start = k
@@ -1531,9 +1577,7 @@ def _extract_jsx_tags(
                         if k < n and cleaned[k] == "{":
                             attrs[attr_name] = "{expr}"
                             capture_attr = (
-                                attr_name
-                                if attr_name in ("classname", "class", "style")
-                                else None
+                                attr_name if attr_name in ("classname", "class", "style") else None
                             )
                             capture_start = k
                             brace_depth = 1
@@ -1815,9 +1859,7 @@ def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
 _SANITIZE_GUARD_RE = re.compile(
     r"\b(?:DOMPurify\.sanitize|sanitizeHtml|sanitize)\s*\(", re.IGNORECASE
 )
-_DANGEROUS_HTML_RE = re.compile(
-    r"(?:dangerouslySetInnerHTML\b|\bv-html\b|\.innerHTML\s*=)"
-)
+_DANGEROUS_HTML_RE = re.compile(r"(?:dangerouslySetInnerHTML\b|\bv-html\b|\.innerHTML\s*=)")
 _STATIC_INNER_HTML_RE = re.compile(
     r"""\.innerHTML\s*=\s*(?:(['"])(?:\\.|(?!\1).)*\1|``)\s*(?=;|</script>|$)"""
 )
@@ -1910,6 +1952,73 @@ def _check_script_ui_lines(
                     f_tok, u_tok = _check_class_tokens(lit.split(), rel_file, idx, messages)
                     findings.extend(f_tok)
                     unknowns.extend(u_tok)
+        if re.search(
+            r"\b(?:e|ev|event|evt)\.key\s*===?\s*[\x27\x22]Enter[\x27\x22]|\bkeyCode\s*===?\s*13\b",
+            line,
+        ):
+            win = chr(10).join(lines[max(0, idx - 3) : min(len(lines), idx + 5)])
+            if re.search(
+                r"\b(?:submit|send|create|generate|confirm|search|preventDefault|handleSubmit|onSubmit|onSend)\b",
+                win,
+                re.I,
+            ) and not re.search(r"isComposing|229", win):
+                findings.append(
+                    UiFinding(
+                        "UI_IME_ENTER_UNSAFE",
+                        "error",
+                        rel_file,
+                        idx,
+                        messages.get(
+                            "UI_IME_ENTER_UNSAFE", "Enter key handler missing IME isComposing guard"
+                        ),
+                        stripped[:80],
+                    )
+                )
+        if re.search(
+            r"clipboardData\s*(?:\?\.)?\s*getData\s*\(\s*[\x27\x22]text/html[\x27\x22]", line
+        ):
+            win = chr(10).join(lines[max(0, idx - 2) : min(len(lines), idx + 10)])
+            if re.search(
+                r"(?:innerHTML|dangerouslySetInnerHTML|v-html|insertAdjacentHTML|insertHTML)", win
+            ) and not _SANITIZE_GUARD_RE.search(win):
+                findings.append(
+                    UiFinding(
+                        "UI_PASTE_UNSANITIZED_HTML",
+                        "error",
+                        rel_file,
+                        idx,
+                        messages.get(
+                            "UI_PASTE_UNSANITIZED_HTML", "Pasted HTML inserted without sanitization"
+                        ),
+                        stripped[:80],
+                    )
+                )
+    if re.search(r"\b(?:KeepAlive|onActivated|onDeactivated)\b", text) and re.search(
+        r"\b(?:onMounted|useEffect)\b", text
+    ):
+        for idx, line in enumerate(lines, start=1):
+            if re.search(
+                r"\b(?:setInterval|addEventListener|requestAnimationFrame|new\s+WebSocket|new\s+EventSource)\b",
+                line,
+            ):
+                if not re.search(
+                    r"\b(?:onDeactivated|clearInterval|removeEventListener|cancelAnimationFrame|\.close\()",
+                    text,
+                ):
+                    findings.append(
+                        UiFinding(
+                            "UI_KEEPALIVE_UNGATED_EFFECT",
+                            "error",
+                            rel_file,
+                            idx,
+                            messages.get(
+                                "UI_KEEPALIVE_UNGATED_EFFECT",
+                                "KeepAlive effect lacks deactivation/cleanup guard",
+                            ),
+                            line.strip()[:80],
+                        )
+                    )
+                    break
     return findings, unknowns
 
 

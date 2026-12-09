@@ -88,7 +88,7 @@ source_files:
 | `scripts/deliver_gate.py` | 统一交付卡口（实现 `CAP-01`、`CAP-02`、`CAP-03`、`CAP-04`、`CAP-05`、`BND-01`）：编排 `doc_gate`/`ui_gate`/`be_gate`/`sec_gate`/`handoff_gate` 与 `Stop`/`PreToolUse`/`SessionStart`/`UserPromptSubmit` Hook | 支持 `--exclude`、防死循环、只读工具自动放行、用户输入约束自动锁存与压缩后重注，以及事件驱动 `SCENARIO_HINT` 注入 |
 | `scripts/eval_corpus.py` | 外部开源仓并发评测与语料回归器（合成负样本、时间切片 CVE、双向蜕变测试、13 仓 `ThreadPoolExecutor`） | 支持 `--mode negatives/cve/metamorphic/external` |
 | `evals/` | 35 条内部任务结构检查与离线评分器（`validate`、`prepare`、`grade`） | 覆盖 11 个活跃域与 3 个上漏斗工作流，零外网 API 依赖，对照组结构检查脚本 |
-| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 112 条已声明静态门禁规则（13 条文档 + 19 条 UI + 17 条后端 + 23 条安全 + 9 条存储 + 9 条测试 + 8 条 AI/RAG + 9 条发布 + 5 条契约） | 单测强制校验双语键集合 100% 一致 |
+| `locales/*.json` | 多语言规则包（`zh-CN`、`en`），覆盖全部 123 条已声明静态门禁规则（13 条文档 + 23 条 UI + 22 条后端 + 23 条安全 + 10 条存储 + 9 条测试 + 9 条 AI/RAG + 9 条发布 + 5 条契约） | 单测强制校验双语键集合 100% 一致 |
 | `skills/docs-*` | 文档治理套件（初始化、主控、写作、统一独立复审出口、全库只读体检），支持新文档预登记防孤儿死锁、完整 `status` 生命周期与轻量改动直通路径 | 写审分离，禁止 `docs-worker` 无源起草 PRD/ADR，审计模式严禁改文件 |
 
 ### 跨阶段边界契约

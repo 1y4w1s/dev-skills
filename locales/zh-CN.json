@@ -131,6 +131,17 @@
     "UI_MICRO_SLOP_BORDER": "避免在 rounded-lg+ 大圆角卡片上叠加粗 border-l-4 强调条，改用细边框或内嵌色块",
     "UI_EXTERNAL_CSS_IMPORT": "检测到外部 CSS @import 运行时拉取，建议本地打包或核验来源",
     "SEC_CLIENT_BUNDLE_SECRET": "客户端暴露前缀（VITE_/NEXT_PUBLIC_/PUBLIC_）或构建 define 中包含敏感密钥，会被打进前端产物",
-    "SEC_SECRET_LITERAL": "检测到硬编码密钥、API Key 或 Bearer Token 字面量"
+    "SEC_SECRET_LITERAL": "检测到硬编码密钥、API Key 或 Bearer Token 字面量",
+    "DB_GLOBAL_IDEMPOTENCY_KEY": "幂等键全局 UNIQUE 约束缺少用户/租户列作用域，易导致跨用户冲突",
+    "BE_JSONB_STRINGIFY_EQUALITY": "JSON.stringify 字符串相等比较在 JSONB 重排键序后会误报不一致，请改用深比较",
+    "BE_BATCH_UNISOLATED_LOOP": "批处理/轮询循环内执行异步 I/O 缺少单条 try/catch 隔离，单条异常会拖垮整批",
+    "BE_RAW_ERROR_LEAK": "HTTP 响应直接透传底层异常 message/stack，存在敏感信息泄漏风险",
+    "BE_QUOTA_ERROR_CONFLATION": "上游渠道额度/余额报错未区分渠道与用户账户即直接映射为用户余额不足",
+    "BE_SUBPROCESS_NO_TIMEOUT": "子进程调用缺少 timeout 超时保护，子进程卡死将阻塞工作线程",
+    "UI_IME_ENTER_UNSAFE": "回车提交监听未检查 IME 组合态（isComposing / keyCode 229），中文上屏会误触发",
+    "UI_KEEPALIVE_UNGATED_EFFECT": "KeepAlive 组件内副作用或监听缺少失活清理门控，切走后仍持续运行",
+    "UI_PASTE_UNSANITIZED_HTML": "粘贴事件读取 text/html 后未经过滤直接写入 DOM",
+    "UI_HOVER_LAYOUT_SHIFT": "hover 状态修改了布局几何属性（边框宽度、内外边距、字号或宽高），会导致界面抖动",
+    "AI_PROMPT_USER_INJECTION_DELIM": "未转义的用户输入直接拼接进带结构定界符的 Prompt 模板，存在注入劫持风险"
   }
 }

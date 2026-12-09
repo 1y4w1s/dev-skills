@@ -34,4 +34,7 @@ description: Upper-funnel workflow for extreme engineering stress-tests: 100x pe
   - **Status-Exit Conservation**: `passed == True ⟺ failures == []` (non-blocking findings belong in `warnings`, never `failures`).
   - **SSoT Bijection**: declared `*_RULE_IDS` == locale message keys == documented counts/flags.
   - **Canary Fail-Red**: every `*-before` fixture fails under default documented commands without requiring hidden flags.
+  - **Post-Write Adversarial Audit & Mechanical Ratchet**: Immediately after any non-trivial write, run an adversarial pass assuming a hostile caller/runtime; promote every confirmed bug pattern into a deterministic gate rule or property test so it cannot regress.
+  - **Batch Fault Isolation**: In multi-item loops/pipelines, never let one item's exception abort the whole batch — isolate per-item failures, persist error state, and continue.
+  - **Lock Order, Pool & Tenant-Scoped Idempotency**: Verify canonical lock acquisition order (no AB/BA deadlocks), bounded connection/worker pools, and mandatory `user_id`/`tenant_id` scoping on every idempotency/dedup key.
 - Report every finding as `PROVED` (with check command) or `COUNTEREXAMPLE` (with `file:line` and minimal reproducer).

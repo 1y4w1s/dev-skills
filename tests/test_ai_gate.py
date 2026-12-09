@@ -34,7 +34,10 @@ class TestAiGate(unittest.TestCase):
             req.write_text("litellm>=1.0.0" + chr(10), encoding="utf-8")
             rep = ai_gate.check_path_report(base, lang="en")
             self.assertEqual(rep.status, "FAIL")
-            expected = set(ai_gate.AI_RULE_IDS) - {"AI_DECODE_ERROR"}
+            expected = set(ai_gate.AI_RULE_IDS) - {
+                "AI_DECODE_ERROR",
+                "AI_PROMPT_USER_INJECTION_DELIM",
+            }
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
             gbk = base / "gbk.py"
             gbk.write_bytes("# 中文".encode("gbk"))
