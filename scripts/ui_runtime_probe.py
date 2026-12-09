@@ -157,7 +157,8 @@ DOM_AUDIT_JS = """
     if (id || cls) return tag + id + cls;
     const p = el.parentElement;
     if (p && typeof p.className === 'string') {
-      const pCls = p.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + c).join('');
+      const pCls = p.className
+        .trim().split(/\\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + c).join('');
       if (pCls) return `${p.tagName.toLowerCase()}${pCls} > ${tag}`;
     }
     return tag;
