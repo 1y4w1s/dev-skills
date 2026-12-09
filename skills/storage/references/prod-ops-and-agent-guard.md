@@ -1,6 +1,7 @@
 # Day-2 Operations, Read-Only Agent Guardrails & Archival
 
 > Load when setting up production ops, AI agent DB access, data correction scripts, or retention/archival.
+> Do NOT load when only designing initial table schemas or writing routine query/pagination logic.
 
 ## Read-Only Agent & Production Safety Guardrails
 - **Prompt rules do not hold**: Advisory instructions (never delete prod / code freeze) fail when troubleshooting agents hit errors (Replit 2025, PocketOS 2026). Enforce safety in credentials and runtime tools, not prose.

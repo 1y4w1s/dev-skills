@@ -15,7 +15,7 @@ source_files:
 
 # Skill 4 层微架构规范（11 领域统一建域蓝图）
 
-> updated 2026-12-04 · v0.4.0
+> updated 2026-12-09 · v0.9.0
 
 ## 1. 为什么需要微架构
 单文件长 Prompt 会引发上下文稀释与规则互搏；而把“依赖运行期上下文、命名意图或自然语言词典”的判断硬塞进静态门禁，必然陷入“修一个误报、开一个假阴性”的打地鼠循环。因此 `dev-skills` 的每个领域按同一套 **4 层正交微架构** 建设，按可验证层级严格分流。
@@ -30,7 +30,7 @@ source_files:
 | **L4 · 回归与变体测试层** | `tests/test_*.py` + `examples/*-before\|after/` | 通过变体矩阵验证已声明规则的正例捕获与对抗干净样本零误报 | 每条静态规则必须同时有正例、边界反例与回归用例；双语 locale 键严格一致 |
 
 ## 3. L3 规则分层诚实原则（彻底终结打地鼠）
-- **L3a · 纯静态语法不变量（`scripts/*_gate.py`）**：只承载**纯静态字面量与常数 `calc()` 即可判定、不依赖命名猜想或人类语言词典**的规则（零第三方依赖、保留 selector 属性并剥离注释与声明体字符串），并由 `deliver_gate.py` 在 `UserPromptSubmit`/`SessionStart` 生命周期承担零手工的约束锁存、压缩后重注与情景提示注入。例如 `ui_gate.py` 校验 13 条前端语法/结构硬不变量（覆盖动效安全、`<img>` `alt`、4px 栅格、`nowrap` 溢出、可访问点击语义与危险按钮 `autofocus`、LCP `lazy`/`fetchpriority` 冲突、`target="_blank"`/`javascript:` 安全与 viewport 缩放禁用）；`be_gate.py` 校验 6 条 Python 后端 AST 硬不变量（覆盖裸/静默吞错、`requests`/`httpx`/`urllib.request` 缺超时、shell 注入、固定安全命名约定的密钥环境变量硬编码兜底、可变默认参数与生产 `TESTING` 分支；未覆盖 HTTP 库或非 env 配置源由 L3c 复核），均以三态模型（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`）将 `var(--*)`、混合单位 `calc()` 与 `v-bind`/`{...props}` 动态绑定显式标为 `UNKNOWN`，交由 L3b/L3c 裁决。
+- **L3a · 纯静态语法不变量（`scripts/*_gate.py`）**：只承载**纯静态字面量、AST 与常数 `calc()` 即可判定、不依赖命名猜想或人类语言词典**的规则（零第三方依赖），当前覆盖 **20 个 L1 领域合约（`skills/*/SKILL.md`，均 `<= 80` 行）**、**51 篇 L2 知识切片（`skills/*/references/*.md`，均 `<= 150` 行且全量标明 `Load when` / `Do NOT load when`）** 与 **9 个静态门禁共 123 条硬规则**（`ui_gate` 23、`be_gate` 22、`sec_gate` 23、`doc_gate` 13、`db_gate` 10、`ai_gate` 9、`test_gate` 9、`rel_gate` 9、`contract_gate` 5）。`deliver_gate.py` 除在 `UserPromptSubmit`/`SessionStart` 承担零手工约束锁存外，还在 `--diff-base` 增量模式下按改动路径自动闭合重型回归目标（改 `scripts/*_gate.py` 自动跑 `eval_corpus.py --mode ground-truth`，改 `examples/**/*.html` 或 `scripts/ui_runtime_probe.py` 自动跑 `ui_runtime_probe.py --interact --stress`，无关改动零开销；可用 `--no-auto-targets` 关闭，且不在 8s 预算的 `Stop` Hook 中触发）。各门禁均采用三态模型（`PASS` / `FAIL` / `UNKNOWN` + `--strict-unknown`），将动态变量、混合单位 `calc()` 与动态绑定显式标为 `UNKNOWN`，交由 L3b/L3c 裁决。
 - **L3b · 运行时真实探针（`scripts/*_runtime_probe.py`）**：承载一切依赖真实布局、计算样式、并发执行或 I/O 的验证；强制四态合约（`PASS` / `FAIL` / `SKIPPED_MISSING_RUNTIME` / `ERROR`），页面/执行崩溃返回 `ERROR`（exit `1`），缺运行环境显式返回 `SKIPPED_MISSING_RUNTIME`（严禁假绿灯）。
 - **L3c · 独立裁判评审（Writer != Reviewer）**：所有强依赖交互意图、自然语言语义或视觉审美的规则（如 `ease-in` 入场/退场区分、`animate-pulse` 加载态/静态徽章区分、UI 标题与 CJK 的 800/900 重字重 vs 英文品牌 wordmark、真实配图质感及所有 L3a `UNKNOWN` 项复核），保留在 L2 规范约束生成，并由独立评审按统一表格（`| Check ID | Status | Evidence (file:line) | Fix |`；视觉盲测对比可附加 `| Before | After | Why |`）把关，**绝不强行塞进 L3a 正则**。
 

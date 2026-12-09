@@ -1,6 +1,7 @@
 # Application & API Security Boundaries
 
 > Load when hardening outbound HTTP/SSRF, path/archive extraction, deserialization/eval, SQL/command sinks, or CSPRNG/HMAC/JWT/CORS boundaries.
+> Do NOT load when only auditing GitHub Actions/supply-chain configs or AI/MCP agent boundaries.
 
 Reference slice for `skills/security/SKILL.md`. Covers `SEC_APP_*` invariants and runtime defenses that static scanning alone cannot guarantee.
 

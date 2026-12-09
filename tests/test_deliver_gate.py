@@ -1768,6 +1768,103 @@ class TestDeliverGate(unittest.TestCase):
             ]
             self.assertTrue(any(r["rule_id"] == "SEC_APP_UNSAFE_DESER_OR_EVAL" for r in lines))
 
+    def test_auto_target_regressions_skip_unrelated_and_trigger_on_gate_or_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "examples" / "demo").mkdir(parents=True)
+            (root / "scripts" / "eval_corpus.py").write_text("# stub\n", encoding="utf-8")
+            html_file = root / "examples" / "demo" / "index.html"
+            html_file.write_text(
+                "<!doctype html><html><body>ok</body></html>\n", encoding="utf-8"
+            )
+
+            checked_doc: list[str] = []
+            failures_doc: list[str] = []
+            deliver_gate._run_auto_target_regressions(
+                root,
+                ["README.md", "skills/router/SKILL.md"],
+                require_runtime=False,
+                checked=checked_doc,
+                failures=failures_doc,
+            )
+            self.assertEqual(checked_doc, [])
+            self.assertEqual(failures_doc, [])
+
+            fake_ok = subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=json.dumps(
+                    {"ground_truth": {"passes_precision_floor": True, "fp": 0, "fn": 0}}
+                ),
+                stderr="",
+            )
+            fake_bad = subprocess.CompletedProcess(
+                args=[],
+                returncode=0,
+                stdout=json.dumps(
+                    {"ground_truth": {"passes_precision_floor": False, "fp": 1, "fn": 0}}
+                ),
+                stderr="",
+            )
+            checked_gate: list[str] = []
+            failures_gate: list[str] = []
+            with patch.object(deliver_gate.subprocess, "run", return_value=fake_ok):
+                deliver_gate._run_auto_target_regressions(
+                    root,
+                    ["scripts/ai_gate.py"],
+                    require_runtime=False,
+                    checked=checked_gate,
+                    failures=failures_gate,
+                )
+            self.assertEqual(checked_gate, ["auto_eval_corpus_gt"])
+            self.assertEqual(failures_gate, [])
+
+            checked_gate_bad: list[str] = []
+            failures_gate_bad: list[str] = []
+            with patch.object(deliver_gate.subprocess, "run", return_value=fake_bad):
+                deliver_gate._run_auto_target_regressions(
+                    root,
+                    ["scripts/ai_gate.py"],
+                    require_runtime=False,
+                    checked=checked_gate_bad,
+                    failures=failures_gate_bad,
+                )
+            self.assertEqual(checked_gate_bad, ["auto_eval_corpus_gt"])
+            self.assertEqual(len(failures_gate_bad), 1)
+            self.assertIn("fp=1", failures_gate_bad[0])
+
+            probe_calls: list[tuple[str, bool, bool, bool]] = []
+
+            class _FakeProbe:
+                @staticmethod
+                def probe_target(
+                    target: str,
+                    *,
+                    require_runtime: bool = False,
+                    interact: bool = False,
+                    stress: bool = False,
+                ) -> dict[str, object]:
+                    probe_calls.append((target, require_runtime, interact, stress))
+                    return {"status": "FAIL", "passed": False}
+
+            checked_html: list[str] = []
+            failures_html: list[str] = []
+            with patch.object(deliver_gate, "_ensure_gate", return_value=_FakeProbe()):
+                deliver_gate._run_auto_target_regressions(
+                    root,
+                    ["examples/demo/index.html"],
+                    require_runtime=False,
+                    checked=checked_html,
+                    failures=failures_html,
+                )
+            self.assertEqual(checked_html, ["auto_ui_runtime_probe"])
+            self.assertEqual(len(failures_html), 1)
+            self.assertEqual(
+                probe_calls,
+                [(str(html_file.resolve()), False, True, True)],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

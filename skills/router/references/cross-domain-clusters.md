@@ -1,4 +1,5 @@
 > **Load when**: A task spans >2 domains (full-stack slice, AI/RAG, hotfix, security, desktop IPC, arch split).
+> **Do NOT load when**: The task stays cleanly within 1–2 single domains already routed directly by `skills/router/SKILL.md`.
 
 ## Cross-Domain Production Clusters (1–2 Full Skills + Guardrails)
 Keep the 1–2 full-skill-per-phase cap to avoid context dilution, and enforce these phase handoffs + inline guardrails whenever a task spans multiple domains:

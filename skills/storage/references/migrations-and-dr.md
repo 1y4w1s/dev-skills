@@ -1,6 +1,7 @@
 # Zero-Downtime Migrations, Locks & PITR Drills
 
 > Load when writing schema migrations, adding indexes/constraints, or designing backup/PITR.
+> Do NOT load when only tuning read queries, connection pools, or read-only agent ops.
 
 ## Zero-Downtime Migration Protocol (`expand -> migrate -> deploy -> contract`)
 1. **Expand**: Add nullable columns or columns with constant `DEFAULT` (metadata-only in PG 11+); never use volatile defaults (`clock_timestamp()`) or stored generated columns without rewrite review.

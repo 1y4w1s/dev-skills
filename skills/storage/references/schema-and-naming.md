@@ -1,6 +1,7 @@
 # Schema Design, Naming & Tenant Isolation
 
 > Load when designing tables, columns, constraints, indexes, partitions, or multi-tenant RLS.
+> Do NOT load when only tuning existing queries/pools or running Day-2 archival and agent ops.
 
 ## Table & Column Rules
 - **Every table needs a `PRIMARY KEY`**: Never rely on implicit rowids; prefer immutable surrogate PKs (`bigint` identity or `uuidv7()`) plus explicit business `UNIQUE` keys to prevent duplicate writes.

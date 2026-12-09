@@ -687,6 +687,91 @@ def _auto_discover_handoff(
     return prds[0], arch, (manifest if manifest.is_file() else None), None
 
 
+def _run_auto_target_regressions(
+    root: Path,
+    changed_rel_files: list[str],
+    *,
+    require_runtime: bool,
+    checked: list[str],
+    failures: list[str],
+    switch_phase: Any = None,
+) -> None:
+    gate_changed = any(
+        r.startswith("scripts/") and r.endswith("_gate.py") for r in changed_rel_files
+    )
+    eval_script = root / "scripts" / "eval_corpus.py"
+    if gate_changed and eval_script.is_file():
+        if switch_phase is not None:
+            switch_phase("auto_eval_corpus_gt")
+        checked.append("auto_eval_corpus_gt")
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(eval_script), "--mode", "ground-truth", "--json"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=90,
+            )
+            data = json.loads(proc.stdout) if proc.stdout.strip() else {}
+            gt = data.get("ground_truth", {}) if isinstance(data, dict) else {}
+            passes_floor = bool(gt.get("passes_precision_floor"))
+            fp = int(gt.get("fp", 0))
+            fn = int(gt.get("fn", 0))
+            if proc.returncode != 0 or not passes_floor or fp > 0 or fn > 0:
+                failures.append(
+                    f"auto_eval_corpus_gt: rc={proc.returncode} fp={fp} fn={fn} "
+                    f"passes_floor={passes_floor}"
+                )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            failures.append(f"auto_eval_corpus_gt: ERROR ({exc})")
+
+    if require_runtime:
+        return
+    html_targets: list[Path] = []
+    seen_html: set[Path] = set()
+    for rel in changed_rel_files:
+        if (
+            rel.startswith("examples/")
+            and rel.endswith((".html", ".htm"))
+            and "ui-slop-before" not in rel
+        ):
+            hp = (root / rel).resolve()
+            if hp.is_file() and hp not in seen_html:
+                seen_html.add(hp)
+                html_targets.append(hp)
+    if "scripts/ui_runtime_probe.py" in changed_rel_files and not html_targets:
+        for hp in sorted((root / "examples").glob("tier3-*/index.html")):
+            rp = hp.resolve()
+            if rp.is_file() and rp not in seen_html:
+                seen_html.add(rp)
+                html_targets.append(rp)
+    if not html_targets:
+        return
+    if switch_phase is not None:
+        switch_phase("auto_ui_runtime_probe")
+    checked.append("auto_ui_runtime_probe")
+    ui_runtime_probe = _ensure_gate("ui_runtime_probe")
+    for hp in html_targets:
+        try:
+            rel_lbl = hp.relative_to(root).as_posix()
+        except ValueError:
+            rel_lbl = hp.name
+        try:
+            pr = ui_runtime_probe.probe_target(
+                str(hp), require_runtime=False, interact=True, stress=True
+            )
+        except OSError as exc:
+            failures.append(f"auto_ui_runtime_probe({rel_lbl}): ERROR ({exc})")
+            continue
+        status = pr.get("status")
+        if status == "SKIPPED_MISSING_RUNTIME":
+            continue
+        if not pr.get("passed"):
+            failures.append(f"auto_ui_runtime_probe({rel_lbl}): {status}")
+
+
 def run_deliver_gate(
     target: Path,
     *,
@@ -713,6 +798,7 @@ def run_deliver_gate(
     strict_semantic: bool = False,
     no_baseline: bool = False,
     asgi_app_spec: str | None = None,
+    auto_targets: bool = True,
 ) -> dict[str, Any]:
     root = target.resolve()
     gate_common_mod = _ensure_gate("gate_common")
@@ -747,6 +833,7 @@ def run_deliver_gate(
             strict_semantic=strict_semantic,
             no_baseline=no_baseline,
             asgi_app_spec=asgi_app_spec,
+            auto_targets=auto_targets,
         )
 
 
@@ -776,6 +863,7 @@ def _run_deliver_gate_inner(
     strict_semantic: bool = False,
     no_baseline: bool = False,
     asgi_app_spec: str | None = None,
+    auto_targets: bool = True,
 ) -> dict[str, Any]:
     run_t0 = time.perf_counter()
     gate_timings_ms: dict[str, float] = {}
@@ -1571,6 +1659,16 @@ def _run_deliver_gate_inner(
                 if pr.get("status") == "SKIPPED_MISSING_RUNTIME" or not pr.get("passed"):
                     failures.append(f"ui_runtime_probe({label}): {pr.get('status')}")
 
+    if auto_targets and not is_single and diff_active and changed_rel_files:
+        _run_auto_target_regressions(
+            root,
+            changed_rel_files,
+            require_runtime=require_runtime,
+            checked=checked,
+            failures=failures,
+            switch_phase=_switch_phase,
+        )
+
     if tier in {"full", "heavy"}:
         checked.append("l3b_runner")
         l3b_rep = l3b_runner.run_l3b(
@@ -1866,6 +1964,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--full-repo",
             action="store_true",
             help="Force full-repo scan even if .dev-skills.json sets diff_base.",
+        )
+        p.add_argument(
+            "--no-auto-targets",
+            action="store_true",
+            help="Skip path-aware auto regression targets on diff runs.",
         )
         p.add_argument(
             "--daemon-port",
@@ -3223,6 +3326,7 @@ def main(argv: list[str] | None = None) -> int:
                             "auto" if hook_event == "Stop" and touched_file is None else None
                         ),
                         cache_only_index=(hook_event == "PreToolUse"),
+                        auto_targets=False,
                     )
                 except Exception as worker_exc:  # noqa: BLE001
                     gate_box["exc"] = worker_exc
@@ -3440,6 +3544,7 @@ def main(argv: list[str] | None = None) -> int:
             strict_semantic=getattr(args, "strict_semantic", False),
             no_baseline=getattr(args, "no_baseline", False),
             asgi_app_spec=getattr(args, "asgi_app", None),
+            auto_targets=not getattr(args, "no_auto_targets", False),
         )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

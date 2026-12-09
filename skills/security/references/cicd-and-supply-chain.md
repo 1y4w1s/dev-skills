@@ -1,6 +1,7 @@
 # CI/CD, Supply Chain & `L3C-SEC-01..06` Review
 
 Load when authoring or auditing `.github/workflows/*.yml`, `package.json`, Python packaging (`pyproject.toml`/`setup.py`/`.pth`), or performing `L3C-SEC` independent security review.
+Do NOT load when only hardening application runtime sinks (SSRF, SQLi, path traversal) or MCP agent code.
 
 ## 1. GitHub Actions Hardening (`SEC_GHA_*`)
 - **Full 40-Hex SHA Pinning (`SEC_GHA_UNPINNED_ACTION`)**: Pin every external `uses:` to an immutable 40-char commit SHA with a trailing version comment (`actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2`) or `@sha256:...` digest for Docker actions (`tj-actions CVE-2025-30066`, `reviewdog CVE-2025-30154`, `Trivy CVE-2026-33634`). Local `./` paths are exempt.

@@ -1,6 +1,7 @@
 # Queries, Indexes, Connection Pooling & Timeouts
 
 > Load when writing queries, pagination, transactions, connection pools, or read-replica routing.
+> Do NOT load when only authoring DDL migrations, PITR backup drills, or initial table schemas.
 
 ## Query & Transaction Discipline
 - **No `SELECT *` in production queries** (`DB_SELECT_STAR`): Enumerate columns explicitly so schema evolution and covering indexes stay stable.

@@ -1,6 +1,7 @@
 # AI, Agent & MCP Security Boundaries
 
 Load when building, configuring, or auditing MCP servers/clients, AI coding-agent tools, OAuth flows for agents, or untrusted-content ingestion pipelines.
+Do NOT load when auditing non-AI web APIs, SQL/path sinks, or CI/CD workflows without MCP/agent components.
 
 ## 1. MCP Server & Transport Trust Boundaries (`SEC_MCP_*`)
 - **No Unauthenticated `0.0.0.0` Bind**: Never bind an HTTP/SSE/Streamable-HTTP MCP server to `0.0.0.0` without explicit authentication and `Origin` header validation (DNS rebinding risk). Default to `127.0.0.1` for local servers.
