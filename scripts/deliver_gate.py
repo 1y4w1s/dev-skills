@@ -1919,6 +1919,19 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--port", type=int, default=0)
     serve_p.add_argument("--idle-ttl", type=float, default=1800.0)
     serve_p.add_argument("--state-file", type=Path, default=None)
+    intake_p = sub.add_parser(
+        "intake", help="Record semantic task intake and inject model-selected skills."
+    )
+    intake_p.add_argument("target", type=Path, nargs="?", default=Path("."))
+    intake_p.add_argument("--session-id", required=True)
+    intake_p.add_argument("--risk", choices=["low", "high"], default="low")
+    intake_p.add_argument(
+        "--mode",
+        choices=["normal", "surgical", "rush", "strict", "overhaul"],
+        default="normal",
+    )
+    intake_p.add_argument("--domains", default="", help="Comma-separated skill domains (max 2).")
+    intake_p.add_argument("--awaiting-confirm", action="store_true")
     for name in ("check", "hook"):
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
@@ -2458,6 +2471,9 @@ def _inspect_tool_path(
             )
         if not in_scope:
             return None
+        if session_key and _get_session_mode(session_key) == "rush":
+            _record_rush_deferred(session_key, f"GRILL_LOCK_DEFERRED ({rel_cand})")
+            return None
         qs = grill_lock.get("blocking_questions") or []
         count_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
         return (
@@ -2621,12 +2637,397 @@ def _update_doom_loop_state(
     return hist.count(call_id)
 
 
+_DEV_SKILLS_HOME = Path(__file__).resolve().parent.parent
 _COMPACT_INVARIANTS = (
     "DEV-SKILLS INVARIANTS: 1) Run deliver_gate.py --tier full before final handoff; "
     "2) Keep scripts/skills/locales/README/overview SSoT in sync; "
     "3) Never bypass hooks, leak secrets, or run destructive DDL; "
     "4) Run preflight_probe.py before brownfield edits; verify runtime/tests on targets."
 )
+_RUSH_COMPACT_INVARIANTS = (
+    "DEV-SKILLS RUSH MODE: Red-line invariants only (no secrets, injection, or destructive DDL). "
+    "Skip PRD/docs/ceremony; use non-destructive hide for unfinished entries; "
+    "non-critical findings are deferred until returning to normal mode."
+)
+_VALID_SESSION_MODES = {"normal", "rush", "strict", "overhaul"}
+_MODE_SWITCH_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "normal",
+        re.compile(
+            r"(?:^|\s)/normal\b|恢复正常|正常流程|退出赶工|取消赶工|\bnormal\s*mode\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "strict",
+        re.compile(
+            r"(?:^|\s)/strict\b|严查|深度审计|严格模式|全面审计|\bfull\s*audit\b|\bstrict\s*mode\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "overhaul",
+        re.compile(
+            r"(?:^|\s)/overhaul\b|大刀阔斧|推倒重来|推倒重塑|彻底重做|整体重塑|重做\s*ui"
+            r"|\boverhaul\b|\bfull\s+redesign\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "rush",
+        re.compile(
+            r"(?:^|\s)/rush\b|赶工|紧急|先跑通|先上线|跳过完整流程|别走流程|先不管流程"
+            r"|\bhotfix\b|\bquick\s*fix\b|\brush\s*mode\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+_DOC_ONLY_PROMPT_RE = re.compile(
+    r"(?:readme|\.md\b|文档|说明文档|旧说明).*(?:删|改|更新|补充|精简|重写|edit|update|remove|delete)"
+    r"|(?:删|改|更新|补充|精简|重写|edit|update|remove|delete).*(?:readme|\.md\b|文档|说明)",
+    re.IGNORECASE,
+)
+_DOC_ONLY_CODE_EXEC_RE = re.compile(
+    r"(?:写代码|实现接口|改代码|建表|执行迁移|部署到|发版上线|修复\s*bug)",
+    re.IGNORECASE,
+)
+_SHORT_CONFIRM_RE = re.compile(
+    r"^\s*(?:好|好的|行|可以|确认|同意|干吧|改吧|开干|继续|选\s*[a-cA-C]|按推荐来"
+    r"|ok|okay|yes|yep|go|lgtm|proceed|confirm(?:ed)?|option\s*[a-cA-C])"
+    r"(?:[，,、\s]*(?:好|好的|行|可以|干吧|改吧|开干|继续|go|ok))?[！!。.,，\s]*$",
+    re.IGNORECASE,
+)
+_HIGH_RISK_CONCURRENCY_PATH_RE = re.compile(
+    r"(?:\.sql$|/(?:migrations?|alembic|prisma|auth|oauth|rbac|payment|billing|order|orders"
+    r"|wallet|ledger|inventory|checkout|lock|webhook)/"
+    r"|(?:^|/)(?:pay|payment|billing|order|balance|wallet|auth|lock|checkout)[^/]*"
+    r"\.(?:py|ts|js|go|rs|java|kt|rb|php)$)",
+    re.IGNORECASE,
+)
+_FRONTEND_PROD_EXTS = {".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".sass", ".less"}
+_SKILL_ROUTE_TABLE: tuple[dict[str, Any], ...] = (
+    {
+        "domain": "security",
+        "skill_rel": "skills/security/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:安全|鉴权|权限|注入|漏洞|xss|csrf|ssrf|oauth|jwt|rbac|secret|crypto|auth|security)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:/(?:\.github/workflows|auth|oauth|rbac|acl|crypto|security)/|(?:^|/)dockerfile$)",
+            re.IGNORECASE,
+        ),
+        "redline": "No hardcoded secrets, SQLi/XSS/SSRF/cmd-injection, or broken authz checks.",
+    },
+    {
+        "domain": "storage",
+        "skill_rel": "skills/storage/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:数据库|建表|迁移|索引|慢查询|schema|migration|sql|postgres|mysql|sqlite|redis|orm|prisma|alembic)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:\.sql$|/(?:migrations?|alembic|prisma|schema|models|db|storage)/)",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "Parameterized queries only; no destructive DDL/DROP without explicit backup."
+        ),
+    },
+    {
+        "domain": "frontend",
+        "skill_rel": "skills/frontend/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:前端|页面|组件|样式|布局|响应式|css|html|react|vue|svelte|tailwind|tsx|jsx|ui\b)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:\.(?:tsx|jsx|vue|svelte|css|scss|sass|less|html)$|/(?:components|pages|views|styles|frontend)/)",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "No raw innerHTML XSS, broken layout overflow, or unhandled async UI errors."
+        ),
+    },
+    {
+        "domain": "ux-design",
+        "skill_rel": "skills/ux-design/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:交互|用户体验|原型|线框|信息架构|可用性|design\s*system|wireframe|ux\b|usability|a11y|accessibility)",
+            re.IGNORECASE,
+        ),
+        "path_re": None,
+        "redline": (
+            "Keep primary action clear, feedback immediate, and destructive actions confirmable."
+        ),
+    },
+    {
+        "domain": "testing",
+        "skill_rel": "skills/testing/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:单测|测试|覆盖率|回归|fixture|mock|pytest|jest|vitest|playwright|e2e|unit\s*test)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:(?:^|/)(?:tests?|__tests__|spec)/|\.(?:test|spec)\.[a-z0-9]+$|_test\.(?:py|go|rs|ts|js)$|(?:^|/)test_[^/]+\.py$)",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "No flaky sleeps, real external side effects, or vacuous assertions."
+        ),
+    },
+    {
+        "domain": "ai",
+        "skill_rel": "skills/ai/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:大模型|提示词|智能体|工作流|rag\b|llm\b|prompt|agent|mcp\b|embedding|vector|tool\s*call)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:/(?:prompts?|agents?|llm|mcp|rag)/|(?:^|/)(?:prompt|agent|llm|mcp)[^/]*\.(?:py|ts|js)$)",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "Delimit untrusted user input from system prompts; bound tool loops and budgets."
+        ),
+    },
+    {
+        "domain": "release",
+        "skill_rel": "skills/release/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:发布|上线|发版|回滚|版本|changelog|release|deploy|rollback|ci/cd|github\s*actions|semver)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:^|/)(?:changelog\.md|pyproject\.toml|package\.json|cargo\.toml|release[^/]*|ci\.ya?ml)$",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "Confirm rollback path and green critical checks before any tag, push, or deploy."
+        ),
+    },
+    {
+        "domain": "backend",
+        "skill_rel": "skills/backend/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:后端|接口|服务|并发|事务|幂等|限流|队列|api\b|endpoint|service|controller|handler|worker|grpc|fastapi|django|flask|express)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(
+            r"(?:\.(?:py|go|rs|java|kt|rb|php)$|/(?:api|routes?|controllers?|services?|handlers?|server|backend)/)",
+            re.IGNORECASE,
+        ),
+        "redline": (
+            "Validate inputs at boundary, set outbound I/O timeouts, never swallow errors."
+        ),
+    },
+    {
+        "domain": "systematic-debugging",
+        "skill_rel": "skills/systematic-debugging/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:报错|排查|根因|定位|崩溃|卡死|traceback|stack\s*trace|debug|crash|root\s*cause|bug\b)",
+            re.IGNORECASE,
+        ),
+        "path_re": None,
+        "redline": (
+            "Reproduce and read primary error/stack trace before patching; stop after 2 tries."
+        ),
+    },
+    {
+        "domain": "change-impact",
+        "skill_rel": "skills/change-impact/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:重构|影响面|改接口|破坏性|兼容|refactor|breaking\s*change|blast\s*radius|callers?)",
+            re.IGNORECASE,
+        ),
+        "path_re": None,
+        "redline": (
+            "Preserve public caller contracts and check cross-file references before edits."
+        ),
+    },
+    {
+        "domain": "docs-worker",
+        "skill_rel": "skills/docs-worker/SKILL.md",
+        "prompt_re": re.compile(
+            r"(?:文档|readme|架构图|说明文档|docs?\b|architecture\s*doc|adr\b)",
+            re.IGNORECASE,
+        ),
+        "path_re": re.compile(r"(?:\.md$|/docs/)", re.IGNORECASE),
+        "redline": (
+            "Keep docs aligned with actual code paths and symbols; no invented counts or APIs."
+        ),
+    },
+)
+_SKILL_ROUTE_BY_DOMAIN: dict[str, dict[str, Any]] = {
+    entry["domain"]: entry for entry in _SKILL_ROUTE_TABLE
+}
+
+
+def _detect_session_mode_change(prompt_text: str) -> str | None:
+    for mode, pattern in _MODE_SWITCH_PATTERNS:
+        if pattern.search(prompt_text):
+            return mode
+    return None
+
+
+def _get_session_mode(session_key: str) -> str:
+    if not session_key:
+        return "normal"
+    _, state_file = _hook_state_file(session_key)
+    mode = str(_load_json_dict(state_file).get("__session_mode__", "normal")).lower()
+    return mode if mode in _VALID_SESSION_MODES else "normal"
+
+
+def _record_rush_deferred(session_key: str, item: str) -> None:
+    if not session_key or not item.strip():
+        return
+    state_root, state_file = _hook_state_file(session_key)
+    data = _load_json_dict(state_file)
+    deferred = [str(x) for x in (data.get("__rush_deferred__") or []) if isinstance(x, str)]
+    entry = item.strip()[:180]
+    if entry not in deferred:
+        deferred.append(entry)
+        data["__rush_deferred__"] = deferred[-20:]
+        _save_json_dict(state_root, state_file, data)
+
+
+def _resolve_skill_file(repo_root: Path, skill_rel: str) -> Path | None:
+    for base in (repo_root, _DEV_SKILLS_HOME):
+        cand = base / skill_rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _match_skills_for_prompt(prompt_text: str, *, limit: int = 2) -> list[str]:
+    if _DOC_ONLY_PROMPT_RE.search(prompt_text) and not _DOC_ONLY_CODE_EXEC_RE.search(prompt_text):
+        return ["docs-worker"]
+    matched: list[str] = []
+    for entry in _SKILL_ROUTE_TABLE:
+        pat = entry["prompt_re"]
+        if pat is not None and pat.search(prompt_text):
+            matched.append(str(entry["domain"]))
+            if len(matched) >= limit:
+                break
+    return matched
+
+
+def _build_runtime_risk_guard(
+    file_path: Path,
+    repo_root: Path,
+    session_mode: str,
+    state_root: Path,
+    state_file: Path,
+    st_data: dict[str, Any],
+) -> list[str]:
+    try:
+        rel = file_path.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel = file_path.as_posix().replace("\\", "/")
+    norm = f"/{rel.lstrip('/')}"
+    hints: list[str] = []
+    intake = st_data.get("__task_intake__")
+    intake_risk = str(intake.get("risk", "")).lower() if isinstance(intake, dict) else ""
+    if _HIGH_RISK_CONCURRENCY_PATH_RE.search(norm) and intake_risk != "high":
+        hints.append(
+            f"HIGH_RISK_RUNTIME_GUARD ({file_path.name}): high-risk write/schema/auth path "
+            "detected while task intake risk is not marked high; verify concurrency/race safety, "
+            "idempotency/retries, backward/old-data compatibility, and cross-file callers."
+        )
+    if session_mode == "overhaul":
+        ext = file_path.suffix.lower()
+        if ext == ".html":
+            if not st_data.get("__overhaul_preview_seen__"):
+                st_data["__overhaul_preview_seen__"] = True
+                _save_json_dict(state_root, state_file, st_data)
+        elif ext in _FRONTEND_PROD_EXTS and not st_data.get("__overhaul_preview_seen__"):
+            hints.append(
+                f"OVERHAUL_PREVIEW_REMINDER ({file_path.name}): overhaul mode active without a "
+                "standalone real-data HTML preview yet; confirm Before/After visual direction "
+                "(ban AI-slop left color bars, neon gradients, static pulsing dots, repeated "
+                "headings) before broad production UI edits."
+            )
+    return hints
+
+
+def _match_skills_for_path(file_path: Path, repo_root: Path, *, limit: int = 2) -> list[str]:
+    try:
+        rel = file_path.resolve().relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        rel = file_path.as_posix().replace("\\", "/")
+    norm = f"/{rel.lstrip('/')}"
+    matched: list[str] = []
+    for entry in _SKILL_ROUTE_TABLE:
+        pat = entry["path_re"]
+        domain = str(entry["domain"])
+        if pat is None:
+            continue
+        if domain == "backend" and "testing" in matched:
+            continue
+        if domain == "docs-worker" and "release" in matched:
+            continue
+        if pat.search(norm):
+            matched.append(domain)
+            if len(matched) >= limit:
+                break
+    return matched
+
+
+def _format_skill_injection(domain: str, mode: str, repo_root: Path) -> str:
+    entry = _SKILL_ROUTE_BY_DOMAIN.get(domain)
+    if entry is None:
+        return ""
+    redline = str(entry["redline"])
+    if mode == "rush":
+        return f"[SKILL_REDLINE:{domain}] {redline}"
+    skill_rel = str(entry["skill_rel"])
+    fp = _resolve_skill_file(repo_root, skill_rel)
+    if fp is None:
+        return f"[SKILL_REDLINE:{domain}] {redline}"
+    try:
+        raw = fp.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return f"[SKILL_REDLINE:{domain}] {redline}"
+    if raw.startswith("---"):
+        parts = raw.split("---", 2)
+        if len(parts) == 3:
+            raw = parts[2].strip()
+    if len(raw) > 3500:
+        raw = raw[:3500].rstrip() + "\n...[truncated]"
+    return f"[AUTO_SKILL:{domain} ({skill_rel})]\n{raw}"
+
+
+def _inject_skills_for_domains(
+    domains: list[str],
+    mode: str,
+    state_root: Path,
+    state_file: Path,
+    data: dict[str, Any],
+    repo_root: Path,
+) -> list[str]:
+    if not domains:
+        return []
+    raw_injected = data.get("__injected_skills__")
+    injected: dict[str, str] = {}
+    if isinstance(raw_injected, dict):
+        injected = {str(k): str(v) for k, v in raw_injected.items()}
+    elif isinstance(raw_injected, list):
+        injected = {str(k): "normal" for k in raw_injected}
+    blocks: list[str] = []
+    changed = False
+    for domain in domains:
+        prev_mode = injected.get(domain)
+        if prev_mode is not None and not (prev_mode == "rush" and mode != "rush"):
+            continue
+        rendered = _format_skill_injection(domain, mode, repo_root)
+        if rendered:
+            blocks.append(rendered)
+            injected[domain] = mode
+            changed = True
+    if changed:
+        data["__injected_skills__"] = injected
+        _save_json_dict(state_root, state_file, data)
+    return blocks
 _CONSTRAINT_CUE_RE = re.compile(
     r"(?:不要|不能|不可|禁止|别|必须|务必|只能|只改|只看|记住|保留|确保|先.{0,8}再"
     r"|don't|do not|must|never|always|only|avoid|keep|ensure|without)",
@@ -2723,48 +3124,120 @@ def _handle_lifecycle_context_hook(
     source = str(payload.get("source", "")).lower()
     state_root, state_file = _hook_state_file(session_key)
     data = _load_json_dict(state_file)
+    state_dirty = False
+    if source == "compact":
+        data["__injected_skills__"] = {}
+        state_dirty = True
+    current_mode = str(data.get("__session_mode__", "normal")).lower()
+    if current_mode not in _VALID_SESSION_MODES:
+        current_mode = "normal"
+    mode_notes: list[str] = []
+    skill_blocks: list[str] = []
     latched: list[str] = [
         str(x) for x in (data.get("__user_constraints__") or []) if isinstance(x, str) and x.strip()
     ]
-    if hook_event == "UserPromptSubmit":
-        prompt_raw = (
-            payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or ""
-        )
-        if isinstance(prompt_raw, str) and prompt_raw.strip():
-            new_items = _extract_user_constraints(prompt_raw)
-            if not new_items and not latched and len(prompt_raw.strip()) >= 8:
-                new_items = ["GOAL: " + re.sub(r"\s+", " ", prompt_raw.strip())[:180]]
-            changed = False
-            for item in new_items:
-                if item not in latched:
-                    latched.append(item)
-                    changed = True
-            if len(latched) > 10:
-                latched = latched[-10:]
-                changed = True
-            if changed:
-                data["__user_constraints__"] = latched
-                _save_json_dict(state_root, state_file, data)
+    prompt_raw = (
+        payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or ""
+    )
+    prompt_text = prompt_raw if isinstance(prompt_raw, str) else ""
+    skip_prompt_route = False
+    if hook_event == "UserPromptSubmit" and prompt_text.strip():
+        intake_rec = data.get("__task_intake__")
+        if (
+            isinstance(intake_rec, dict)
+            and intake_rec.get("awaiting_confirm") is True
+            and _SHORT_CONFIRM_RE.match(prompt_text)
+        ):
+            intake_rec["awaiting_confirm"] = False
+            data["__task_intake__"] = intake_rec
+            _save_json_dict(state_root, state_file, data)
+            mode_notes.append(
+                "INTAKE_CONFIRMED: proceeding with aligned scope, risk, and mode."
+            )
+            skip_prompt_route = True
+        new_mode = None if skip_prompt_route else _detect_session_mode_change(prompt_text)
+        if new_mode is not None and new_mode != current_mode:
+            prev_mode = current_mode
+            current_mode = new_mode
+            data["__session_mode__"] = current_mode
+            if current_mode == "overhaul":
+                data["__overhaul_preview_seen__"] = False
+            state_dirty = True
+            if current_mode == "rush":
+                mode_notes.append(
+                    "SESSION_MODE [rush]: red-line-only guardrails active; "
+                    "PRD/docs/ceremony skipped; use non-destructive hide for unfinished entries; "
+                    "gates softened to fail_on=critical (non-critical findings deferred)."
+                )
+            elif current_mode == "strict":
+                mode_notes.append(
+                    "SESSION_MODE [strict]: full audit guardrails active (fail_on=all)."
+                )
+            elif current_mode == "overhaul":
+                mode_notes.append(
+                    "SESSION_MODE [overhaul]: minimal-diff restraint lifted; extract data/action "
+                    "inventory first, build a standalone real-data HTML Before/After preview for "
+                    "UI overhauls (ban AI-slop tells), and wait for visual sign-off before "
+                    "editing production files."
+                )
+            else:
+                mode_notes.append(
+                    "SESSION_MODE [normal]: standard workflow and full skill guardrails restored."
+                )
+            if prev_mode == "rush" and current_mode != "rush":
+                raw_inj = data.get("__injected_skills__")
+                if isinstance(raw_inj, dict):
+                    data["__injected_skills__"] = {
+                        str(k): str(v) for k, v in raw_inj.items() if str(v) != "rush"
+                    }
+                deferred = [
+                    str(x)
+                    for x in (data.get("__rush_deferred__") or [])
+                    if isinstance(x, str) and x.strip()
+                ]
+                if deferred:
+                    mode_notes.append(
+                        f"RUSH_DEFERRED_CLEANUP ({len(deferred)} item(s)): "
+                        + " | ".join(deferred)
+                    )
+                    data["__rush_deferred__"] = []
+        new_items = _extract_user_constraints(prompt_text)
+        if not new_items and not latched and len(prompt_text.strip()) >= 8:
+            new_items = ["GOAL: " + re.sub(r"\s+", " ", prompt_text.strip())[:180]]
+        for item in new_items:
+            if item not in latched:
+                latched.append(item)
+                state_dirty = True
+        if len(latched) > 10:
+            latched = latched[-10:]
+            state_dirty = True
+        if state_dirty:
+            data["__user_constraints__"] = latched
+            _save_json_dict(state_root, state_file, data)
+            state_dirty = False
+        if not skip_prompt_route:
+            prompt_domains = _match_skills_for_prompt(prompt_text)
+            skill_blocks = _inject_skills_for_domains(
+                prompt_domains, current_mode, state_root, state_file, data, repo_root
+            )
+    elif state_dirty:
+        _save_json_dict(state_root, state_file, data)
     already = bool(data.get("__invariants_injected__"))
     scenario_hints: list[str] = []
-    if hook_event == "UserPromptSubmit":
-        prompt_for_scene = (
-            payload.get("prompt") or payload.get("user_prompt") or payload.get("message") or ""
-        )
-        if isinstance(prompt_for_scene, str) and prompt_for_scene.strip():
-            scenario_hints = _detect_scenario_hints(prompt_for_scene)
+    if hook_event == "UserPromptSubmit" and prompt_text.strip():
+        scenario_hints = _detect_scenario_hints(prompt_text)
     if hook_event == "SessionStart" or source == "compact" or not already:
         data["__invariants_injected__"] = True
         _save_json_dict(state_root, state_file, data)
-        parts = [_COMPACT_INVARIANTS]
+        parts = [_RUSH_COMPACT_INVARIANTS if current_mode == "rush" else _COMPACT_INVARIANTS]
         if latched:
             parts.append("USER CONSTRAINTS (AUTO-LATCHED): " + " | ".join(latched))
         grill_lock = _read_grill_lock(repo_root)
-        if grill_lock is not None:
+        if grill_lock is not None and current_mode != "rush":
             qs = grill_lock.get("blocking_questions") or []
             parts.append(f"ACTIVE GRILL LOCK ({len(qs)} unresolved): {qs[:5]}")
         failures_md = repo_root / "docs" / "failures.md"
-        if failures_md.is_file():
+        if failures_md.is_file() and current_mode != "rush":
             try:
                 f_rows = [
                     ln
@@ -2793,19 +3266,21 @@ def _handle_lifecycle_context_hook(
                 {
                     "hookSpecificOutput": {
                         "hookEventName": hook_event,
-                        "additionalContext": " ".join(parts + scenario_hints),
+                        "additionalContext": "\n".join(
+                            parts + mode_notes + skill_blocks + scenario_hints
+                        ),
                     }
                 },
                 ensure_ascii=False,
             )
         )
-    elif scenario_hints:
+    elif mode_notes or skill_blocks or scenario_hints:
         print(
             json.dumps(
                 {
                     "hookSpecificOutput": {
                         "hookEventName": hook_event,
-                        "additionalContext": " ".join(scenario_hints),
+                        "additionalContext": "\n".join(mode_notes + skill_blocks + scenario_hints),
                     }
                 },
                 ensure_ascii=False,
@@ -3019,6 +3494,49 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[INIT] hosts={hosts} config={cfg_path.name} baseline_sealed={sealed}")
         return 0
 
+    if args.command == "intake":
+        root = Path(args.target).resolve()
+        st_root_in, st_file_in = _hook_state_file(args.session_id)
+        st_data_in = _load_json_dict(st_file_in)
+        raw_mode = str(args.mode).lower()
+        sess_mode = "normal" if raw_mode == "surgical" else raw_mode
+        if sess_mode not in _VALID_SESSION_MODES:
+            sess_mode = "normal"
+        req_domains: list[str] = []
+        for tok in str(args.domains or "").split(","):
+            dom = tok.strip().lower()
+            if dom and dom in _SKILL_ROUTE_BY_DOMAIN and dom not in req_domains:
+                req_domains.append(dom)
+                if len(req_domains) >= 2:
+                    break
+        st_data_in["__session_mode__"] = sess_mode
+        if sess_mode == "overhaul":
+            st_data_in["__overhaul_preview_seen__"] = False
+        st_data_in["__task_intake__"] = {
+            "risk": str(args.risk),
+            "mode": raw_mode,
+            "domains": req_domains,
+            "awaiting_confirm": bool(args.awaiting_confirm),
+        }
+        _save_json_dict(st_root_in, st_file_in, st_data_in)
+        injected_blocks = _inject_skills_for_domains(
+            req_domains, sess_mode, st_root_in, st_file_in, st_data_in, root
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "recorded",
+                    "session_mode": sess_mode,
+                    "risk": str(args.risk),
+                    "mode": raw_mode,
+                    "domains": req_domains,
+                    "awaiting_confirm": bool(args.awaiting_confirm),
+                    "injected_skills": injected_blocks,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
     if args.command == "serve":
         import deliver_daemon  # noqa: E402
 
@@ -3155,9 +3673,15 @@ def main(argv: list[str] | None = None) -> int:
                     return _handle_lifecycle_context_hook(
                         hook_event, payload, session_key, repo_root
                     )
+                session_mode = _get_session_mode(session_key)
+                effective_fail_on = (
+                    "critical"
+                    if session_mode == "rush"
+                    else ("all" if session_mode == "strict" else args.fail_on)
+                )
                 if hook_event == "SubagentStop":
                     grill_lock = _read_grill_lock(repo_root)
-                    if grill_lock is not None:
+                    if grill_lock is not None and session_mode != "rush":
                         qs = grill_lock.get("blocking_questions") or []
                         q_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
                         print(
@@ -3180,12 +3704,15 @@ def main(argv: list[str] | None = None) -> int:
                     grill_lock = _read_grill_lock(repo_root)
                     last_msg = str(payload.get("last_assistant_message") or "")
                     if grill_lock is not None and _PSEUDO_PLAN_TEXT_RE.search(last_msg):
-                        return _emit_hook_block(
-                            "Stop",
-                            "GRILL_LOCK_ACTIVE: detected plan/step output in response while "
-                            ".claude/.grill-lock.json is open; ask remaining questions instead",
-                            cursor_mode=cursor_mode,
-                        )
+                        if session_mode == "rush":
+                            _record_rush_deferred(session_key, "GRILL_LOCK_STOP_DEFERRED")
+                        else:
+                            return _emit_hook_block(
+                                "Stop",
+                                "GRILL_LOCK_ACTIVE: detected plan/step output in response while "
+                                ".claude/.grill-lock.json is open; ask remaining questions instead",
+                                cursor_mode=cursor_mode,
+                            )
                     if _CLAIM_ALL_TESTS_RE.search(last_msg):
                         _, st_file = _hook_state_file(session_key)
                         st_data = _load_json_dict(st_file)
@@ -3248,18 +3775,91 @@ def main(argv: list[str] | None = None) -> int:
                                         no_suppress=args.no_suppress,
                                         profile=args.profile,
                                         tier=args.tier,
+                                        fail_on=effective_fail_on,
                                     )
-                                    if not _rep["passed"]:
+                                    failures_new = [
+                                        f
+                                        for f in (_rep.get("failures") or [])
+                                        if not str(f).startswith("no_scannable_files")
+                                    ]
+                                    if not _rep["passed"] and failures_new:
                                         return _emit_hook_block(
                                             hook_event,
-                                            "; ".join(
-                                                _rep.get("failures")
-                                                or ["PreToolUse gate blocked"]
-                                            ),
+                                            "; ".join(failures_new),
                                             cursor_mode=cursor_mode,
                                         )
+                                    if session_mode == "rush":
+                                        for f_item in _rep.get("findings") or []:
+                                            rid = f_item.get("rule_id", "FINDING")
+                                            _record_rush_deferred(
+                                                session_key, f"{rid} ({cand_fp.name})"
+                                            )
+                                st_root_new, st_file_new = _hook_state_file(session_key)
+                                st_data_new = _load_json_dict(st_file_new)
+                                new_ctx = _inject_skills_for_domains(
+                                    _match_skills_for_path(cand_fp, repo_root),
+                                    session_mode,
+                                    st_root_new,
+                                    st_file_new,
+                                    st_data_new,
+                                    repo_root,
+                                )
+                                new_ctx.extend(
+                                    _build_runtime_risk_guard(
+                                        cand_fp,
+                                        repo_root,
+                                        session_mode,
+                                        st_root_new,
+                                        st_file_new,
+                                        st_data_new,
+                                    )
+                                )
+                                if new_ctx:
+                                    print(
+                                        json.dumps(
+                                            {
+                                                "hookSpecificOutput": {
+                                                    "hookEventName": "PreToolUse",
+                                                    "additionalContext": "\n".join(new_ctx),
+                                                }
+                                            },
+                                            ensure_ascii=False,
+                                        )
+                                    )
                                 return 0
                             elif hook_event == "PreToolUse":
+                                st_root_new, st_file_new = _hook_state_file(session_key)
+                                st_data_new = _load_json_dict(st_file_new)
+                                new_ctx = _inject_skills_for_domains(
+                                    _match_skills_for_path(cand_fp, repo_root),
+                                    session_mode,
+                                    st_root_new,
+                                    st_file_new,
+                                    st_data_new,
+                                    repo_root,
+                                )
+                                new_ctx.extend(
+                                    _build_runtime_risk_guard(
+                                        cand_fp,
+                                        repo_root,
+                                        session_mode,
+                                        st_root_new,
+                                        st_file_new,
+                                        st_data_new,
+                                    )
+                                )
+                                if new_ctx:
+                                    print(
+                                        json.dumps(
+                                            {
+                                                "hookSpecificOutput": {
+                                                    "hookEventName": "PreToolUse",
+                                                    "additionalContext": "\n".join(new_ctx),
+                                                }
+                                            },
+                                            ensure_ascii=False,
+                                        )
+                                    )
                                 return 0
             prd = args.prd
             arch = args.arch
@@ -3275,6 +3875,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             remaining_sec = max(0.05, budget_sec - (time.monotonic() - hook_t0))
             gate_box: dict[str, Any] = {}
+
+            session_mode = locals().get("session_mode", "normal")
+            effective_fail_on = locals().get("effective_fail_on", args.fail_on)
 
             def _run_gate_worker() -> None:
                 try:
@@ -3293,7 +3896,7 @@ def main(argv: list[str] | None = None) -> int:
                                         "profile": args.profile,
                                         "tier": args.tier,
                                         "exclude": list(args.exclude or []),
-                                        "fail_on": args.fail_on,
+                                        "fail_on": effective_fail_on,
                                         "strict_unknown": not args.allow_unknown,
                                         "no_suppress": args.no_suppress,
                                         "strict_semantic": getattr(args, "strict_semantic", False),
@@ -3325,6 +3928,7 @@ def main(argv: list[str] | None = None) -> int:
                         diff_base=(
                             "auto" if hook_event == "Stop" and touched_file is None else None
                         ),
+                        fail_on=effective_fail_on,
                         cache_only_index=(hook_event == "PreToolUse"),
                         auto_targets=False,
                     )
@@ -3378,6 +3982,11 @@ def main(argv: list[str] | None = None) -> int:
                         )
                         _save_json_dict(st_root, st_file, st_data)
             if rep["passed"]:
+                if session_mode == "rush" and session_key:
+                    for f_item in rep.get("findings") or []:
+                        rid = f_item.get("rule_id", "FINDING")
+                        fname = f_item.get("file", target.name)
+                        _record_rush_deferred(session_key, f"{rid} ({fname})")
                 if (
                     hook_event == "PostToolUse"
                     and doom_count >= 3
@@ -3389,15 +3998,41 @@ def main(argv: list[str] | None = None) -> int:
                         "load skills/systematic-debugging/references/root-cause-checklist.md",
                     )
                 if hook_event == "Stop" and stop_run_tests:
-                    test_err = _run_diff_bound_stop_tests(
-                        repo_root, session_key or str(repo_root.resolve())
-                    )
-                    if test_err:
-                        return _emit_hook_block(hook_event, test_err)
+                    if session_mode == "rush":
+                        _record_rush_deferred(session_key, "STOP_TESTS_DEFERRED")
+                    else:
+                        test_err = _run_diff_bound_stop_tests(
+                            repo_root, session_key or str(repo_root.resolve())
+                        )
+                        if test_err:
+                            return _emit_hook_block(hook_event, test_err)
                 if hook_event == "PreToolUse" and touched_file is not None:
                     ctx_parts: list[str] = []
+                    skey_pre = session_key or str(repo_root.resolve())
+                    st_root_pre, st_file_pre = _hook_state_file(skey_pre)
+                    st_data_pre = _load_json_dict(st_file_pre)
+                    ctx_parts.extend(
+                        _inject_skills_for_domains(
+                            _match_skills_for_path(touched_file, repo_root),
+                            session_mode,
+                            st_root_pre,
+                            st_file_pre,
+                            st_data_pre,
+                            repo_root,
+                        )
+                    )
+                    ctx_parts.extend(
+                        _build_runtime_risk_guard(
+                            touched_file,
+                            repo_root,
+                            session_mode,
+                            st_root_pre,
+                            st_file_pre,
+                            st_data_pre,
+                        )
+                    )
                     conc_warn = _check_concurrent_writer_warning(
-                        session_key or str(repo_root.resolve()), touched_file, repo_root
+                        skey_pre, touched_file, repo_root
                     )
                     if conc_warn:
                         ctx_parts.append(conc_warn)
@@ -3461,9 +4096,10 @@ def main(argv: list[str] | None = None) -> int:
                                 {
                                     "hookSpecificOutput": {
                                         "hookEventName": "PreToolUse",
-                                        "additionalContext": " ".join(ctx_parts),
+                                        "additionalContext": "\n".join(ctx_parts),
                                     }
-                                }
+                                },
+                                ensure_ascii=False,
                             )
                         )
                 return 0

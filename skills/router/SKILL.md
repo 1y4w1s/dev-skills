@@ -15,6 +15,15 @@ description: Master automatic router for dev-skills. Classifies engineering task
    - Testing: `Business Invariants > Fidelity > Determinism > Speed`.
    - Docs: `prd`/`arch` own content; `docs-orchestrator` `INDEX.md`; `docs-reviewer` L3c.
 
+## Task Intake & Reflective Alignment (Before Any Edit)
+1. **Probe First**: On any code, bug, or UI task (skip for pure Q&A), read target files, callers, and existing helpers before proposing or editing.
+2. **3–5 Line Alignment Card** (before first edit):
+   - **Goal & Pushback**: Paraphrase unstated intent in plain words; honestly push back if the approach risks rework or over-engineering.
+   - **Boundary & 3-Way Triage**: Name files to touch and leave untouched; triage external feedback as `Real Defect`, `Intentional Design`, or `Owner Decision`.
+   - **Risk & Mode**: Rate blast radius (`low`: minimal direct fix; `high`: online writes/schema/shared contracts → proactively surface concurrency, race, idempotency, compatibility, and callers) and mode (`rush`: critical-only + non-destructive hide; `surgical`: minimal diff; `overhaul`: drop old skeleton, preview first).
+   - **Side-Scan Ledger**: Surface adjacent hazards found during probe even when left untouched.
+3. **Green vs. Yellow/Red Gate**: Clear + `low` + `surgical`/`rush` → emit 3-line alignment card and proceed directly. Ambiguous OR `high` OR `overhaul` → pause and ask **1 decision at a time** (`A/B + recommendation + C: 30s jargon-free colleague alignment card`).
+
 ## Upper Funnel
 | Workflow | Trigger Signals | Skill Entry |
 |---|---|---|

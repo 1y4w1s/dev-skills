@@ -1865,6 +1865,341 @@ class TestDeliverGate(unittest.TestCase):
                 [(str(html_file.resolve()), False, True, True)],
             )
 
+    def test_hook_auto_routes_skills_in_external_repo_and_resets_on_compact(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_repo = Path(tmp) / "ext_company_repo"
+            ext_repo.mkdir()
+            state_dir = Path(tmp) / "hook_state"
+            sid = "sess-auto-route-ext"
+            env = {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}
+
+            def _call_hook(payload_obj: dict[str, object]) -> tuple[int, str]:
+                buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=False),
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(payload_obj))),
+                    redirect_stdout(buf),
+                ):
+                    rc = deliver_gate.main(["hook", str(ext_repo)])
+                return rc, buf.getvalue()
+
+            rc1, out1 = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(ext_repo),
+                    "prompt": "帮我调整这个 React 组件的布局样式",
+                }
+            )
+            self.assertEqual(rc1, 0)
+            ctx1 = json.loads(out1)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("[AUTO_SKILL:frontend (skills/frontend/SKILL.md)]", ctx1)
+
+            rc2, out2 = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(ext_repo),
+                    "prompt": "再微调一下这个 React 组件的间距",
+                }
+            )
+            self.assertEqual(rc2, 0)
+            self.assertEqual(out2.strip(), "")
+
+            rc3, out3 = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(ext_repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(ext_repo / "migrations" / "001_init.sql"),
+                        "content": "CREATE TABLE items (id INTEGER PRIMARY KEY);\n",
+                    },
+                }
+            )
+            self.assertEqual(rc3, 0)
+            ctx3 = json.loads(out3)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("[AUTO_SKILL:storage (skills/storage/SKILL.md)]", ctx3)
+
+            rc4, _ = _call_hook(
+                {
+                    "hook_event_name": "SessionStart",
+                    "source": "compact",
+                    "session_id": sid,
+                    "cwd": str(ext_repo),
+                }
+            )
+            self.assertEqual(rc4, 0)
+
+            rc5, out5 = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(ext_repo),
+                    "prompt": "继续改这个前端页面的 CSS",
+                }
+            )
+            self.assertEqual(rc5, 0)
+            ctx5 = json.loads(out5)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("[AUTO_SKILL:frontend (skills/frontend/SKILL.md)]", ctx5)
+
+    def test_hook_mid_session_rush_mode_softens_gates_and_replays_deferred_on_normal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "rush_repo"
+            (repo / ".claude").mkdir(parents=True)
+            (repo / ".claude" / ".grill-lock.json").write_text(
+                json.dumps({"status": "open", "blocking_questions": ["Q1"]}),
+                encoding="utf-8",
+            )
+            state_dir = Path(tmp) / "hook_state"
+            sid = "sess-rush-mode"
+            env = {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}
+
+            def _call_hook(payload_obj: dict[str, object]) -> tuple[int, str]:
+                buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=False),
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(payload_obj))),
+                    redirect_stdout(buf),
+                ):
+                    rc = deliver_gate.main(["hook", str(repo)])
+                return rc, buf.getvalue()
+
+            rc_rush, out_rush = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "prompt": "现在赶工先跑通，帮我改一下前端页面",
+                }
+            )
+            self.assertEqual(rc_rush, 0)
+            ctx_rush = json.loads(out_rush)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("SESSION_MODE [rush]", ctx_rush)
+            self.assertIn("[SKILL_REDLINE:frontend]", ctx_rush)
+            self.assertNotIn("[AUTO_SKILL:frontend", ctx_rush)
+
+            rc_plan, out_plan = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "docs" / "plans" / "hotfix.md"),
+                        "content": "# Hotfix\n",
+                    },
+                }
+            )
+            self.assertEqual(rc_plan, 0, out_plan)
+
+            rc_crit, _ = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "bad_hotfix.py"),
+                        "content": "import pickle\npickle.loads(b'x')\n",
+                    },
+                }
+            )
+            self.assertEqual(rc_crit, 2)
+
+            rc_norm, out_norm = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "prompt": "退出赶工，恢复正常流程，继续看前端组件",
+                }
+            )
+            self.assertEqual(rc_norm, 0)
+            ctx_norm = json.loads(out_norm)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("SESSION_MODE [normal]", ctx_norm)
+            self.assertIn("RUSH_DEFERRED_CLEANUP", ctx_norm)
+            self.assertIn("GRILL_LOCK_DEFERRED (docs/plans/hotfix.md)", ctx_norm)
+            self.assertIn("[AUTO_SKILL:frontend (skills/frontend/SKILL.md)]", ctx_norm)
+
+    def test_hook_doc_only_prompt_does_not_false_trigger_release_skill(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "doc_repo"
+            repo.mkdir()
+            state_dir = Path(tmp) / "hook_state"
+            env = {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}
+            buf = io.StringIO()
+            payload = {
+                "hook_event_name": "UserPromptSubmit",
+                "session_id": "sess-doc-only",
+                "cwd": str(repo),
+                "prompt": "把 README 里关于 Docker 部署的旧说明删掉",
+            }
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(sys, "stdin", io.StringIO(json.dumps(payload))),
+                redirect_stdout(buf),
+            ):
+                rc = deliver_gate.main(["hook", str(repo)])
+            self.assertEqual(rc, 0)
+            ctx = json.loads(buf.getvalue())["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("[AUTO_SKILL:docs-worker (skills/docs-worker/SKILL.md)]", ctx)
+            self.assertNotIn("[AUTO_SKILL:release", ctx)
+
+    def test_intake_semantic_domains_confirm_release_and_high_risk_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "intake_repo"
+            repo.mkdir()
+            state_dir = Path(tmp) / "hook_state"
+            sid = "sess-intake-guard"
+            env = {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}
+
+            buf_in = io.StringIO()
+            with (
+                patch.dict(os.environ, env, clear=False),
+                redirect_stdout(buf_in),
+            ):
+                rc_in = deliver_gate.main(
+                    [
+                        "intake",
+                        str(repo),
+                        "--session-id",
+                        sid,
+                        "--risk",
+                        "low",
+                        "--mode",
+                        "surgical",
+                        "--domains",
+                        "backend,storage",
+                        "--awaiting-confirm",
+                    ]
+                )
+            self.assertEqual(rc_in, 0)
+            rep_in = json.loads(buf_in.getvalue())
+            self.assertEqual(rep_in["status"], "recorded")
+            self.assertEqual(rep_in["domains"], ["backend", "storage"])
+            self.assertTrue(rep_in["awaiting_confirm"])
+            joined_skills = "\n".join(rep_in["injected_skills"])
+            self.assertIn("[AUTO_SKILL:backend (skills/backend/SKILL.md)]", joined_skills)
+            self.assertIn("[AUTO_SKILL:storage (skills/storage/SKILL.md)]", joined_skills)
+
+            def _call_hook(payload_obj: dict[str, object]) -> tuple[int, str]:
+                buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=False),
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(payload_obj))),
+                    redirect_stdout(buf),
+                ):
+                    rc = deliver_gate.main(["hook", str(repo)])
+                return rc, buf.getvalue()
+
+            rc_cf, out_cf = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "prompt": "选 A，干吧",
+                }
+            )
+            self.assertEqual(rc_cf, 0)
+            ctx_cf = json.loads(out_cf)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("INTAKE_CONFIRMED", ctx_cf)
+
+            rc_hr, out_hr = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "services" / "payment_service.py"),
+                        "content": "def charge_order(order_id: str) -> bool:\n    return True\n",
+                    },
+                }
+            )
+            self.assertEqual(rc_hr, 0)
+            ctx_hr = json.loads(out_hr)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("HIGH_RISK_RUNTIME_GUARD (payment_service.py)", ctx_hr)
+
+    def test_hook_overhaul_mode_prompts_html_preview_until_preview_written(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "overhaul_repo"
+            repo.mkdir()
+            state_dir = Path(tmp) / "hook_state"
+            sid = "sess-overhaul-ui"
+            env = {"DEV_SKILLS_HOOK_STATE_DIR": str(state_dir)}
+
+            def _call_hook(payload_obj: dict[str, object]) -> tuple[int, str]:
+                buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=False),
+                    patch.object(sys, "stdin", io.StringIO(json.dumps(payload_obj))),
+                    redirect_stdout(buf),
+                ):
+                    rc = deliver_gate.main(["hook", str(repo)])
+                return rc, buf.getvalue()
+
+            rc_ov, out_ov = _call_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "prompt": "大刀阔斧重做 UI，不要玩改良主义",
+                }
+            )
+            self.assertEqual(rc_ov, 0)
+            ctx_ov = json.loads(out_ov)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("SESSION_MODE [overhaul]", ctx_ov)
+
+            rc_tsx1, out_tsx1 = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "src" / "pages" / "Dashboard.tsx"),
+                        "content": "export function Dashboard() { return <main>ok</main>; }\n",
+                    },
+                }
+            )
+            self.assertEqual(rc_tsx1, 0)
+            ctx_tsx1 = json.loads(out_tsx1)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("OVERHAUL_PREVIEW_REMINDER (Dashboard.tsx)", ctx_tsx1)
+
+            rc_html, _ = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "preview" / "dashboard-compare.html"),
+                        "content": (
+                            "<!doctype html><html lang='en'><body>"
+                            "<main>ok</main></body></html>\n"
+                        ),
+                    },
+                }
+            )
+            self.assertEqual(rc_html, 0)
+
+            rc_tsx2, out_tsx2 = _call_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": sid,
+                    "cwd": str(repo),
+                    "tool_name": "Write",
+                    "tool_input": {
+                        "file_path": str(repo / "src" / "pages" / "Settings.tsx"),
+                        "content": "export function Settings() { return <main>ok</main>; }\n",
+                    },
+                }
+            )
+            self.assertEqual(rc_tsx2, 0)
+            self.assertNotIn("OVERHAUL_PREVIEW_REMINDER", out_tsx2)
+
 
 if __name__ == "__main__":
     unittest.main()

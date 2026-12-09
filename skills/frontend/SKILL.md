@@ -25,6 +25,8 @@ description: Frontend/desktop UI execution: 6-state flows, URL-as-state, AbortCo
    - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, requires L3c review).
    - HTML runtime: `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress` (5/5 viewports: `1440/820/375/320px + reduced-motion`, `>=44x44px` mobile hit targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
    - L3c reviews require `Before/After` + `Anti-Slop & Probe` tables (`references/review-checklist.md`).
+9. **Overhaul / New-Page Preview-First**: When asked to overhaul or build a core UI, extract data/action inventory only (drop the old layout skeleton), produce a standalone real-data Before/After HTML preview, ban AI-slop tells (meaningless left color bars, purple-blue neon gradients, static pulsing dots, repeated headings), refine by subtraction, and edit production files only after visual sign-off.
+10. **Human-Habit Black-Box Check**: Before UI handoff, verify (or hand off a 30s checklist for) half-screen layout, `F5` refresh persistence, CJK IME `Enter`, drag-and-drop miss safety, `Ctrl+V` screenshot/rich-text paste, and theme/locale switch.
 
 ## Lazy-Loaded References
 - `references/motion-physics.md` — transitions, drawers, popovers, drag gestures, reduced-motion.
