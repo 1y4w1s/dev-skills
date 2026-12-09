@@ -2,11 +2,18 @@
 
 [中文说明 (README.md)](README.md)
 
-Engineering skills and zero-dependency Python quality gates for **Claude Code, Codex, and Cursor** (Python 3.10+).
+Engineering skills and local static gates for **Claude Code / Codex / Cursor** (Python 3.10+, zero third-party dependencies for core gates).
 
-Prompt instructions alone rarely stop coding agents from swallowing exceptions, writing vacuous assertions, or leaving network calls without timeouts. `dev-skills` splits domain guidance into lazy-loaded skill manuals and pairs them with local deterministic checks—using `--diff-base` to inspect only your changed lines and `--profile auto` to keep small projects free of heavyweight process.
+Rules are split by domain under `skills/` instead of relying on a single bloated `CLAUDE.md`. Local hooks and `deliver_gate.py` enforce checkpoints at intake, before file edits, and at handoff—defaulting to `--diff-base` to check only your changed lines and `--profile auto` to scale down checks for small projects.
 
----
+## How It Works
+
+| Stage | Trigger | What Happens |
+|---|---|---|
+| Prompt Intake | `UserPromptSubmit` hook | Injects matching `SKILL.md` files by intent and mode keywords (`normal` / `rush` / `strict` / `overhaul`); short confirmations pass aligned tasks directly |
+| Semantic Triage | `deliver-gate intake` | Records task risk level (`low` / `high`), mode, and touched domains to decide whether to edit directly or pause for alignment |
+| Pre-Edit Guard | `PreToolUse` hook | Scans only the target file; forces a runtime risk prompt if a low-risk task touches `.sql`, migrations, auth, payments, orders, or locks; reminds preview-first in `overhaul` mode before editing frontend production files without an `.html` preview |
+| Handoff / CI | `Stop` hook · `check` | Runs gates against `--diff-base`; `rush` mode blocks only `critical` findings and queues non-fatal items for replay when switching back to `normal` |
 
 ## 30-Second Quickstart
 
