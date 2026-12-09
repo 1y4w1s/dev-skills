@@ -107,10 +107,10 @@ LLM_HINT_RE = re.compile(
     r"\b(?:openai|anthropic|langchain|litellm|qdrant_client|chromadb|pinecone)\b", re.I
 )
 _PROMPT_DELIM_RE = re.compile(
-    r"(\[[A-Za-z0-9_\u4e00-\u9fff]+\]|\{\{[^}]+\}\}|@[A-Za-z0-9_\u4e00-\u9fff]+|<(?:system|context|instructions?)>|###\s)"
+    r"(\[(?!FAIL\]|PASS\]|WARN\]|INFO\]|ERROR\]|OK\]|DEBUG\]|SKIP\]|UNKNOWN\])[A-Za-z0-9_\u4e00-\u9fff]+\]|\{\{[^}]+\}\}|@[A-Za-z0-9_\u4e00-\u9fff]+|<(?:system|context|instructions?)>|###\s)"
 )
 _USER_PROMPT_VAR_RE = re.compile(
-    r"\b(?:user_input|userInput|user_prompt|userPrompt|user_query|userQuery|prompt_text|promptText|raw_input|rawInput|input_text|inputText|target)\b"
+    r"\b(?:user_input|userInput|user_prompt|userPrompt|user_query|userQuery|prompt_text|promptText|raw_input|rawInput|input_text|inputText)\b"
 )
 _PROMPT_SANITIZE_RE = re.compile(
     r"\b(?:escape_prompt|sanitize_prompt|strip_delimiters|escape_delimiters|escapePrompt|sanitizePrompt|stripDelimiters|sanitizeInput|replace)\b"

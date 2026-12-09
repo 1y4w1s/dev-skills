@@ -634,7 +634,7 @@
             e.preventDefault();
             rows[idx - 1].focus();
             selectQueue(rows[idx - 1].getAttribute('data-q'));
-          } else if (e.key === 'Enter' || e.key === ' ') {
+          } else if (!e.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === ' ')) {
             e.preventDefault();
             selectQueue(row.q);
           }

@@ -164,5 +164,33 @@ class TestAiGate(unittest.TestCase):
             self.assertEqual(rep.findings, [])
 
 
+    def test_prompt_delim_injection_vs_cli_status_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cli = base / "cli.py"
+            cli.write_text(
+                chr(10).join([
+                    "def log(report, target):",
+                    '    print(f"[FAIL] {report[\'target\']} -> {target}")',
+                ]) + chr(10),
+                encoding="utf-8",
+            )
+            rep_cli = ai_gate.check_path_report(cli, lang="en")
+            self.assertEqual(rep_cli.findings, [])
+            bad = base / "prompt.py"
+            bad.write_text(
+                chr(10).join([
+                    "def build(user_input: str) -> str:",
+                    "    return f'<system>{user_input}</system>'",
+                ]) + chr(10),
+                encoding="utf-8",
+            )
+            rep_bad = ai_gate.check_path_report(bad, lang="en")
+            self.assertEqual(
+                {f.rule_id for f in rep_bad.findings},
+                {"AI_PROMPT_USER_INJECTION_DELIM"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
