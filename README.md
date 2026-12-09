@@ -27,7 +27,7 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 接入 GitHub PR（输出 SARIF 2.1.0 行级告警）：
 
 ```yaml
-- uses: 1y4w1s/dev-skills@0.8.1 # 建议在生产 CI 中锁定 40 位 Commit SHA
+- uses: 1y4w1s/dev-skills@0.9.0 # 建议在生产 CI 中锁定 40 位 Commit SHA
   with:
     diff-base: origin/${{ github.base_ref }}
     profile: standard

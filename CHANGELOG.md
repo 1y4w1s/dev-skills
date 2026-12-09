@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-09
+
+### Added
+- **Upper-funnel rigor, brownfield Tier 1R & Tier 0–3 visual presets**: Added `skills/rigor-audit/`, Tier 1R brownfield structural-reshape workflow, Tier 0–3 visual presets, Hero-First Cold Gate, and WebGL/WebAudio showcases in `examples/tier3-frontier-model/`.
+- **Preflight, SBOM & real-commit benchmarking**: Added `scripts/preflight_probe.py`, CycloneDX 1.5 SBOM generator (`scripts/sbom_gen.py`, with Python 3.10 `tomllib` fallback), `--screenshot` / `--stress` / CLS / dirty-data probes in `scripts/ui_runtime_probe.py`, and `scripts/real_commit_bench.py`.
+- **Empirical rule calibration & expanded evaluation**: Expanded `evals/corpus_manifest.json` from `105` to `294` paired TP/FP ground-truth cases (`150` TP, `144` TN), calibrated `103/112` rules in `rules/registry.json`, and expanded `run_bidirectional_metamorphic()` in `scripts/eval_corpus.py` from `12` to `54` checks across `sec_gate`, `be_gate`, and `ui_gate` (Python, TS/TSX, Go).
+
+### Changed
+- **Unified SARIF 2.1.0 & fail-closed hooks**: Unified SARIF 2.1.0 emission across gates, hardened `deliver_gate.py` fail-closed hooks and `sec_gate.py` taint analysis, converged SSoT baselines across `skills/`, and added scheduled external OSS regression in `.github/workflows/ci.yml`.
+
+### Fixed
+- **External OSS false positives & CI stability**: Tightened Go `_GO_IO_CALL_RE` (`scripts/repo_index.py`) and HTTP response close checks (`scripts/be_gate.py`) for `reflect.StructField.Tag.Get`, fixed JSX ternary & template placeholder false positives in `scripts/sec_gate.py`, exempted cleanup/logged-fallback handlers in `be_gate.py`, fixed `sec_gate` $O(N^2)$ hotspot, and stabilized `ui_runtime_probe.py` scroll-before-click/axe-audit and Tier 3 `--stress` layout.
+
 ## [0.8.1] - 2026-12-07
 
 ### Added

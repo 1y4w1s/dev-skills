@@ -27,7 +27,7 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 Or wire the composite GitHub Action into PRs (emits SARIF 2.1.0 annotations):
 
 ```yaml
-- uses: 1y4w1s/dev-skills@0.8.1 # Pin to a 40-char commit SHA in production CI
+- uses: 1y4w1s/dev-skills@0.9.0 # Pin to a 40-char commit SHA in production CI
   with:
     diff-base: origin/${{ github.base_ref }}
     profile: standard
