@@ -34,7 +34,7 @@ Status: amended 2026-12-04
 
 ## Amendments
 
-- 2026-12-04 · § Result：补充内部业务仓库 [`1y4w1s/vemrel`](https://github.com/1y4w1s/vemrel) 实测基线：`backend/app`（601 文件）`sec_gate` 3 findings（含 `embedder.py:128` 未显式声明 `usedforsecurity=False` 的 `hashlib.md5` 非安全分桶 `SEC_APP_CRYPTO_JWT_CORS`）/ 4 unknowns（均为 `SEC_SSRF_UNVALIDATED_DYNAMIC_URL`）、`be_gate` 91 findings；`desktop`（47 文件 `be_gate`）19 findings。
+- 2026-12-04 · § Result：补充内部业务仓库（`external_repo_a`）实测基线：`backend/app`（601 文件）`sec_gate` 3 findings（含 `embedder.py:128` 未显式声明 `usedforsecurity=False` 的 `hashlib.md5` 非安全分桶 `SEC_APP_CRYPTO_JWT_CORS`）/ 4 unknowns（均为 `SEC_SSRF_UNVALIDATED_DYNAMIC_URL`）、`be_gate` 91 findings；`desktop`（47 文件 `be_gate`）19 findings。
 - 2026-12-05 · § Result：补充 6 个高星外部开源仓挑战实测与端到端盲测记录：
   - [`pallets/click`](https://github.com/pallets/click)（`deliver-gate init` 盲测）：`init` 耗时 `7.79s` 封存 `37` 条历史基线（`25` 项去重），干净状态 `--diff-base auto --profile auto` 耗时 `2.77s` `PASS`，注入 `pickle.loads` + `except Exception: pass` 后 `1.84s` 精准 `FAIL`（仅报新增 2 行）；顺手修复 `init --host auto` 检查 `Path.home` 宿主目录（`8cf2582`）。
   - [`shadcn-ui/taxonomy`](https://github.com/shadcn-ui/taxonomy)（Next.js + Tailwind + Prisma，560 文件，`13.9s`，0 `unknown`）：`ui_gate` 全仓仅 18 条真实命中（`UI_TRANSITION_ALL` 8、`UI_UNSAFE_TARGET_BLANK` 5 等）；暴露并修复 `heavy_sandbox.py` 对 MySQL/Prisma 方言用 SQLite 回放报 `syntax error` 的误判（新增 `_MYSQL_ONLY_RE` 返回 `SKIPPED_MISSING_RUNTIME`）。
@@ -49,4 +49,4 @@ Status: amended 2026-12-04
   - [`celery/celery`](https://github.com/celery/celery)（Python 分布式任务队列，2,663 文件，`67.58s`，609 findings）：`be_gate` 高度克制（吞异常 19、可变默认参数 11），主要命中集中在老式测试写法（`TEST_NO_ASSERTION` 206、`TEST_UNREASONED_SKIP` 91、`TEST_SLEEP_WAIT` 85）。
   - [`caddyserver/caddy`](https://github.com/caddyserver/caddy)（Go HTTP/TLS 服务器，667 文件，`24.94s`，121 findings，0 `unknown`）：`be_gate` Go 规则仅 4 条 `BE_GO_UNHANDLED_ERR_OR_GOROUTINE`，无并发基础设施误报。
 - 2026-12-06 · § Result（`eval_corpus.py --mode external --max-repos 5 --json` 自动化外部基线）：修复 `scanned_files` 读取与克隆重试后，5/5 仓库全部完成全门禁评测，合计扫描 `2,211` 文件、`267` findings，整体密度 **`0.1208` 条/文件**，单仓全门禁 `p50_ms = 10639.54`、`p95_ms = 22803.73`；分仓为 `fastapi/full-stack-fastapi-template`（`f8c6c14`，`753` 文件，`74` findings，`0.0983`/文件，`15.40s`）、`gin-gonic/gin`（`eb4d4b5`，`255` 文件，`26` findings，`0.1020`/文件，`10.46s`）、`serde-rs/json`（`f51fa15`，`146` 文件，`34` findings，`0.2329`/文件，`8.97s`）、`pallets/click`（`pinned-v05`，`497` 文件，`105` findings，`0.2113`/文件，`22.80s`）、`shadcn-ui/taxonomy`（`pinned-v05`，`560` 文件，`28` findings，`0.0500`/文件，`10.64s`）。
-- 2026-12-06 · § Result（本地守护进程 & `vemrel` 实测）：`deliver_daemon` 在本仓 `--diff-base HEAD` 下冷扫 `3822.47ms` → 热缓存 `218.88ms`（提速 `17.5x`）；`D:\MyPrograms\vemrel`（`--diff-base HEAD --profile auto`）实测 `PASS`（`9` 文件，`0` findings，`0` unknowns，`20.85s`）。
+- 2026-12-06 · § Result（本地守护进程 & 外部仓库实测）：`deliver_daemon` 在本仓 `--diff-base HEAD` 下冷扫 `3822.47ms` → 热缓存 `218.88ms`（提速 `17.5x`）；`external_repo_a`（`--diff-base HEAD --profile auto`）实测 `PASS`（`9` 文件，`0` findings，`0` unknowns，`20.85s`）。

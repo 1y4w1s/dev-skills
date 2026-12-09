@@ -249,8 +249,8 @@ class TestTestGate(unittest.TestCase):
             )
             self.assertEqual(test_gate.check_path_report(vitest_cases, lang="en").status, "PASS")
 
-            vemrel_fp_cases = base / "test_vemrel_fp.py"
-            vemrel_fp_cases.write_text(
+            fp_cases = base / "test_real_world_fp.py"
+            fp_cases.write_text(
                 "import pytest\n"
                 "def _run(x):\n"
                 "    assert x > 0\n"
@@ -278,7 +278,7 @@ class TestTestGate(unittest.TestCase):
                 "        self._verify(1)\n",
                 encoding="utf-8",
             )
-            self.assertEqual(test_gate.check_path_report(vemrel_fp_cases, lang="en").status, "PASS")
+            self.assertEqual(test_gate.check_path_report(fp_cases, lang="en").status, "PASS")
 
             import gate_common
 

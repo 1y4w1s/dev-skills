@@ -137,7 +137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Upper-funnel cross-cutting workflows (`skills/systematic-debugging/`, `skills/change-impact/`), `skills/router/SKILL.md` pre-domain triage table, routing collision/funnel tests in `tests/test_routing.py`, and brownfield `EVAL-27..28` in `evals/tasks.json`.
 
 ### Changed
-- Scoped `deliver_gate.py --diff-base` to skip full-repo `doc_gate`/`contract_gate` walks and prune untracked scratch/vendored dirs (`vemrel-mainline` `--diff-base HEAD` reduced from `>10s` to `1.09s`), deduplicated `skills/arch/SKILL.md` precedence line, and archived `v0.3..v0.6` plans under `docs/plans/done/`.
+- Scoped `deliver_gate.py --diff-base` to skip full-repo `doc_gate`/`contract_gate` walks and prune untracked scratch/vendored dirs (9,500+ file external repo `--diff-base HEAD` reduced from `>10s` to `1.09s`), deduplicated `skills/arch/SKILL.md` precedence line, and archived `v0.3..v0.6` plans under `docs/plans/done/`.
 
 ## [0.2.0] - 2026-12-02
 
