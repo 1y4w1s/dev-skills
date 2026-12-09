@@ -194,6 +194,85 @@ def _has_exact_doc_index(root: Path) -> bool:
         return False
 
 
+def _git_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    env.setdefault("GIT_OPTIONAL_LOCKS", "0")
+    return env
+
+
+def _resolve_git_timeout(default_timeout: float) -> float:
+    raw = os.environ.get("DEV_SKILLS_GIT_TIMEOUT_SEC", "").strip()
+    if raw:
+        try:
+            parsed = float(raw)
+            if parsed > 0:
+                return max(default_timeout, parsed)
+        except ValueError:
+            pass
+    return default_timeout
+
+
+def _run_git(
+    cmd: list[str],
+    *,
+    cwd: Path | str | None = None,
+    timeout: float = 10.0,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+) -> subprocess.CompletedProcess[str]:
+    eff_timeout = _resolve_git_timeout(timeout)
+    env = _git_env()
+    if sys.platform == "win32":
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding=encoding,
+            errors=errors,
+            env=env,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+        try:
+            out, err = proc.communicate(timeout=eff_timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    timeout=3,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+            try:
+                proc.communicate(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                for pipe in (proc.stdout, proc.stderr):
+                    if pipe is not None:
+                        try:
+                            pipe.close()
+                        except OSError:
+                            pass
+            raise subprocess.TimeoutExpired(
+                cmd, eff_timeout, output=exc.output, stderr=exc.stderr
+            ) from exc
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding=encoding,
+        errors=errors,
+        env=env,
+        timeout=eff_timeout,
+        check=False,
+    )
+
+
 def _resolve_auto_diff_base(root: Path) -> str | None:
     if not (root / ".git").exists():
         has_git_ancestor = bool(os.environ.get("GIT_DIR")) or any(
@@ -201,19 +280,15 @@ def _resolve_auto_diff_base(root: Path) -> str | None:
         )
         if not has_git_ancestor:
             return None
-        chk = subprocess.run(
+        chk = _run_git(
             ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
         if chk.returncode != 0:
             return None
     for ref in ("origin/main", "main", "origin/master", "master", "HEAD"):
-        res = subprocess.run(
+        res = _run_git(
             ["git", "-C", str(root), "rev-parse", "--verify", ref],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
         if res.returncode == 0:
@@ -328,17 +403,13 @@ def _collect_git_diff_hunks(
     if ".." in base_spec or base_spec == "HEAD":
         diff_arg = base_spec
     else:
-        mb = subprocess.run(
+        mb = _run_git(
             ["git", "-C", str(root), "merge-base", base_spec, "HEAD"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=10,
         )
         diff_arg = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base_spec
 
-    proc = subprocess.run(
+    proc = _run_git(
         [
             "git",
             "-C",
@@ -350,9 +421,6 @@ def _collect_git_diff_hunks(
             "--no-color",
             diff_arg,
         ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
         errors="surrogateescape",
         timeout=15,
     )
@@ -382,11 +450,8 @@ def _collect_git_diff_hunks(
             or ".spec." in name
         )
 
-    pfx_proc = subprocess.run(
+    pfx_proc = _run_git(
         ["git", "-C", str(root), "-c", "core.quotePath=false", "rev-parse", "--show-prefix"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
         errors="surrogateescape",
         timeout=5,
     )
@@ -526,11 +591,8 @@ def _collect_git_diff_hunks(
         ".mypy_cache",
         ".ruff_cache",
     }
-    st = subprocess.run(
+    st = _run_git(
         ["git", "-C", str(root), "-c", "core.quotePath=false", "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
         errors="surrogateescape",
         timeout=25,
     )
@@ -1539,13 +1601,10 @@ def _run_deliver_gate_inner(
         heavy_changed = list(changed_rel_files)
         if not heavy_changed and not diff_active:
             try:
-                gp = subprocess.run(
+                gp = _run_git(
                     ["git", "diff", "--name-only", "HEAD~1", "HEAD"],
                     cwd=root,
-                    capture_output=True,
-                    text=True,
                     timeout=2.0,
-                    check=False,
                 )
                 if gp.returncode == 0:
                     heavy_changed = [ln.strip() for ln in gp.stdout.splitlines() if ln.strip()]
@@ -1976,15 +2035,10 @@ def _find_cross_file_callers(cand: Path, repo_root: Path, symbol: str) -> list[s
     except ValueError:
         rel_self = cand.as_posix()
     try:
-        proc = subprocess.run(
+        proc = _run_git(
             ["git", "grep", "-l", "-F", symbol],
             cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=1.5,
-            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -2621,15 +2675,10 @@ def _handle_lifecycle_context_hook(
             except OSError:
                 pass
         try:
-            st = subprocess.run(
+            st = _run_git(
                 ["git", "status", "--porcelain"],
                 cwd=repo_root,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 timeout=1.0,
-                check=False,
             )
             if st.returncode == 0 and st.stdout.strip():
                 dirty = [ln[3:].strip() for ln in st.stdout.splitlines() if len(ln) > 3]
@@ -2697,15 +2746,10 @@ def _check_concurrent_writer_warning(
 
 def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
     try:
-        st_proc = subprocess.run(
+        st_proc = _run_git(
             ["git", "status", "--porcelain"],
             cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=2.0,
-            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -2735,15 +2779,10 @@ def _run_diff_bound_stop_tests(repo_root: Path, session_key: str) -> str | None:
     if not matched:
         return None
     try:
-        df_proc = subprocess.run(
+        df_proc = _run_git(
             ["git", "diff", "HEAD"],
             cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=2.0,
-            check=False,
         )
         diff_blob = df_proc.stdout if df_proc.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):

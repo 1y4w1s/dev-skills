@@ -18,6 +18,21 @@ import deliver_gate  # noqa: E402
 
 
 class TestDeliverGate(unittest.TestCase):
+    def setUp(self) -> None:
+        state_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(state_tmp.cleanup)
+        env_patch = patch.dict(
+            os.environ,
+            {
+                "DEV_SKILLS_HOOK_STATE_DIR": state_tmp.name,
+                "DEV_SKILLS_HOOK_TIMEOUT_SEC": "15",
+                "DEV_SKILLS_GIT_TIMEOUT_SEC": "15",
+                "DEV_SKILLS_DAEMON_AUTO_LAUNCH": "0",
+            },
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
     # INV-01: check exits 1 on failure, hook returns deny/block exit 2, READ_ONLY_TOOLS exit 0
     def test_check_and_hook_block_on_gate_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
