@@ -642,6 +642,8 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                 continue
             if loc.get_attribute("type") == "submit":
                 continue
+            if hasattr(loc, "evaluate"):
+                loc.evaluate("function(el){el.scrollIntoView({block:'center',behavior:'instant'})}")
             loc.click(timeout=1000)
             clicked += 1
             if hasattr(page, "wait_for_timeout"):
@@ -802,6 +804,8 @@ def probe_target(
                                     "detail": f"post-interaction CLS={cls_score:.3f} (>0.10)",
                                 }
                             )
+                    if interact and vp["name"] == "desktop_1440x900" and hasattr(page, "evaluate"):
+                        page.evaluate("window.scrollTo({top:0,left:0,behavior:'instant'})")
                     stress_overflow_px = 0
                     if stress and vp["name"] in ("desktop_1440x900", "mobile_375x812"):
                         if hasattr(page, "evaluate"):
