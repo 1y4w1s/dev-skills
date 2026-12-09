@@ -644,7 +644,7 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                 continue
             if hasattr(loc, "evaluate"):
                 loc.evaluate("function(el){el.scrollIntoView({block:'center',behavior:'instant'})}")
-            loc.click(timeout=1000)
+            loc.click(timeout=3000)
             clicked += 1
             if hasattr(page, "wait_for_timeout"):
                 page.wait_for_timeout(120)

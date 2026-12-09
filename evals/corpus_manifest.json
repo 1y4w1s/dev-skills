@@ -3317,7 +3317,7 @@
         "SEC_SECRET_LITERAL"
       ],
       "files": {
-        "app/creds.py": "GITHUB_TOKEN = 'ghp_1234567890abcdef1234567890abcdef1234'\n"
+        "app/creds.py": "API_SECRET = 'prod_secret_9876543210xy'\n"
       }
     },
     {
