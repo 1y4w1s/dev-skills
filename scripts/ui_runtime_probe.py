@@ -739,7 +739,7 @@ def _run_safe_interaction_probe(page: Any) -> list[dict[str, Any]]:
                 loc.evaluate("function(el){el.scrollIntoView({block:'center',behavior:'instant'})}")
             if hasattr(loc, "hover") and hasattr(loc, "bounding_box"):
                 bb_before = loc.bounding_box()
-                loc.hover(timeout=1500)
+                loc.hover(timeout=3000)
                 bb_after = loc.bounding_box()
                 if (
                     isinstance(bb_before, dict)
