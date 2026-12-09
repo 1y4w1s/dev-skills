@@ -9,7 +9,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#broken_link"
     },
@@ -20,7 +20,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#broken_source_file"
     },
@@ -31,7 +31,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#chronicle_log"
     },
@@ -42,7 +42,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#doc_broken_symbol_ref"
     },
@@ -64,7 +64,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#doc_profile_missing"
     },
@@ -75,7 +75,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#frontmatter_missing"
     },
@@ -86,7 +86,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#index_missing"
     },
@@ -97,7 +97,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#index_too_long"
     },
@@ -108,7 +108,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#invalid_doc_type"
     },
@@ -119,7 +119,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#invalid_status"
     },
@@ -130,7 +130,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#orphan_doc"
     },
@@ -152,7 +152,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-79"
       ],
@@ -165,7 +165,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_danger_autofocus"
     },
@@ -187,7 +187,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_div_click_no_semantics"
     },
@@ -209,7 +209,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_giant_component_or_mixed_concerns"
     },
@@ -220,7 +220,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_img_missing_alt"
     },
@@ -231,7 +231,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-79"
       ],
@@ -244,7 +244,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_lazy_high_priority_conflict"
     },
@@ -277,7 +277,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_off_scale_spacing"
     },
@@ -288,7 +288,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_reflow_animation"
     },
@@ -299,7 +299,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_scale_zero"
     },
@@ -310,7 +310,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_transition_all"
     },
@@ -332,7 +332,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_unsafe_nowrap"
     },
@@ -343,7 +343,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_unsafe_target_blank"
     },
@@ -354,7 +354,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_zoom_disabled_viewport"
     },
@@ -365,7 +365,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_auth_dev_bypass"
     },
@@ -387,7 +387,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_commented_dead_code"
     },
@@ -398,7 +398,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_foreach_async"
     },
@@ -409,7 +409,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_go_unhandled_err_or_goroutine"
     },
@@ -420,7 +420,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_hardcoded_secret_fallback"
     },
@@ -431,7 +431,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_high_complexity_or_deep_nesting"
     },
@@ -453,7 +453,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_mutable_default_arg"
     },
@@ -464,7 +464,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_n_plus_one_loop_io"
     },
@@ -475,7 +475,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_prod_localhost_or_loopback"
     },
@@ -486,7 +486,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_prod_mock_or_fixture_import"
     },
@@ -497,7 +497,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_prod_test_mode_branch"
     },
@@ -519,7 +519,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_silent_exception_fallback"
     },
@@ -530,7 +530,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-78"
       ],
@@ -543,7 +543,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#be_unclosed_resource_or_leak"
     },
@@ -554,7 +554,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_agent_config_leak"
     },
@@ -576,7 +576,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_ai_autonomous_config_write"
     },
@@ -600,7 +600,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-327",
         "CWE-347",
@@ -642,7 +642,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-918",
         "CWE-601"
@@ -694,7 +694,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_gha_broad_permissions"
     },
@@ -705,7 +705,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_gha_exfil_or_pipe_sh"
     },
@@ -729,7 +729,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-94"
       ],
@@ -742,7 +742,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-829"
       ],
@@ -755,7 +755,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_gha_unsafe_env_write"
     },
@@ -766,7 +766,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-798"
       ],
@@ -779,7 +779,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-668"
       ],
@@ -792,7 +792,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [
         "CWE-798"
       ],
@@ -805,7 +805,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_skill_injection_or_exfil"
     },
@@ -816,7 +816,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_sup_npm_unsafe_install"
     },
@@ -827,7 +827,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#sec_sup_py_index_or_pth"
     },
@@ -838,7 +838,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_create_index_not_concurrent"
     },
@@ -849,7 +849,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_ddl_missing_lock_timeout"
     },
@@ -882,7 +882,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_float_money_column"
     },
@@ -893,7 +893,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_not_null_without_default"
     },
@@ -904,7 +904,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_select_star"
     },
@@ -915,7 +915,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_unsafe_dml_no_where"
     },
@@ -926,7 +926,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_unsafe_rls_or_drop_all"
     },
@@ -937,7 +937,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_conditional_assert"
     },
@@ -959,7 +959,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_no_assertion"
     },
@@ -970,7 +970,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_overmocked_core"
     },
@@ -981,7 +981,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_process_exit"
     },
@@ -992,7 +992,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_real_env_leak"
     },
@@ -1003,7 +1003,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_sleep_wait"
     },
@@ -1025,7 +1025,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#test_unreasoned_skip"
     },
@@ -1069,7 +1069,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ai_prompt_fstring_injection"
     },
@@ -1080,7 +1080,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ai_raw_json_loads_llm"
     },
@@ -1091,7 +1091,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ai_unbounded_agent_loop"
     },
@@ -1102,7 +1102,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ai_unpinned_ai_sdk_dep"
     },
@@ -1113,7 +1113,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ai_vector_missing_filter"
     },
@@ -1124,7 +1124,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_changelog_invalid_format"
     },
@@ -1135,7 +1135,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_compose_mutable_image"
     },
@@ -1168,7 +1168,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_docker_shell_cmd_entrypoint"
     },
@@ -1179,7 +1179,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_gha_shallow_or_missing_token"
     },
@@ -1190,7 +1190,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_hardcoded_ready_ok"
     },
@@ -1201,7 +1201,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_k8s_missing_readiness"
     },
@@ -1212,7 +1212,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#rel_lockfile_out_of_sync"
     },
@@ -1223,7 +1223,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#contract_api_path_mismatch"
     },
@@ -1234,7 +1234,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#contract_arch_boundary_violation"
     },
@@ -1267,7 +1267,7 @@
       "status": "active",
       "owner": "maintainers",
       "fp_budget": 0.05,
-      "calibrated": false,
+      "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#contract_schema_field_drift"
     }
