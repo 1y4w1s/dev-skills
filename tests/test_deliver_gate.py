@@ -1637,10 +1637,14 @@ class TestDeliverGate(unittest.TestCase):
 
             ev_stop = {"cwd": str(repo), "hook_event_name": "Stop"}
             with (
+                patch.dict(
+                    os.environ,
+                    {"DEV_SKILLS_HOOK_TIMEOUT_SEC": "15", "DEV_SKILLS_DAEMON_AUTO_LAUNCH": "0"},
+                ),
                 patch.object(sys, "stdin", io.StringIO(json.dumps(ev_stop))),
-                redirect_stdout(io.StringIO()),
+                redirect_stdout(buf := io.StringIO()),
             ):
-                self.assertEqual(deliver_gate.main(["hook"]), 0)
+                self.assertEqual(deliver_gate.main(["hook"]), 0, buf.getvalue())
 
     def test_scan_context_preserves_exact_findings_vs_no_ctx(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
