@@ -2,11 +2,18 @@
 
 [English](README.en.md)
 
-给 **Claude Code / Codex / Cursor** 使用的工程规范 Skills 与本地静态检查工具（Python 3.10+，核心门禁零第三方依赖）。
+给 **Claude Code / Codex / Cursor** 用的工程 Skills 与本地静态门禁（Python 3.10+，核心门禁零第三方依赖）。
 
-写代码时光靠长 Prompt 叮嘱，模型照样会吞异常、写假断言、漏掉无超时请求。`dev-skills` 把规范拆成按需加载的领域手册，并用本地脚本在提交或工具调用前直接卡点——默认配合 `--diff-base` 只查你本次改动的行，小项目用 `--profile auto` 自动走轻量检查，不硬套重型文档或发布流程。
+规则按领域拆在 `skills/` 下，不靠一条超长 `CLAUDE.md` 硬撑。本地 Hook 和 `deliver_gate.py` 会在接单、改文件前和收尾时卡点——默认配合 `--diff-base` 只查你本次改动的行，小项目用 `--profile auto` 自动降为轻量检查。
 
----
+## 怎么工作
+
+| 阶段 | 触发入口 | 实际动作 |
+|---|---|---|
+| 收到指令 | `UserPromptSubmit` hook | 按意图与模式关键词（`normal` / `rush` / `strict` / `overhaul`）自动注入对应 `SKILL.md`；短确认直接放行已对齐任务 |
+| 语义定级 | `deliver-gate intake` | 记录本次任务的风险等级（`low` / `high`）、模式和涉及领域，决定直接修改还是先停一步对齐 |
+| 改文件前 | `PreToolUse` hook | 只扫描目标文件；若定级为低风险却改到 `.sql`、迁移、鉴权、支付、订单、锁等路径，强制弹出运行时风险提醒；`overhaul` 模式下未先出 `.html` 预览就改前端生产文件时提醒先出预览 |
+| 收尾 / CI | `Stop` hook · `check` | 按 `--diff-base` 跑对应门禁；`rush` 模式仅阻断 `critical` 并把非致命项记入延迟队列，切回 `normal` 时回放 |
 
 ## 30 秒试跑
 
