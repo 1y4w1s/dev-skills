@@ -1120,6 +1120,46 @@ class TestBeGate(unittest.TestCase):
                 rep.findings,
             )
 
+    def test_cleanup_and_logged_fallback_except_calibration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "ok.py").write_text(
+                "import logging\n"
+                "logger = logging.getLogger(__name__)\n"
+                "def cleanup(pipe):\n"
+                "    try:\n"
+                "        pipe.close()\n"
+                "    except Exception:\n"
+                "        pass\n"
+                "def check_health(client):\n"
+                "    try:\n"
+                "        return client.ping()\n"
+                "    except Exception:\n"
+                "        logger.warning('health failed')\n"
+                "        return False\n",
+                encoding="utf-8",
+            )
+            (base / "ok.js").write_text(
+                "async function run(client) {\n"
+                "  try { return await client.eval(); }\n"
+                "  finally { await client.close().catch(() => {}); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "bad.js").write_text(
+                "function load() { fetchUser().catch(() => {}); }\n",
+                encoding="utf-8",
+            )
+            rep_ok_py = be_gate.check_path_report(base / "ok.py", lang="en")
+            self.assertEqual(rep_ok_py.status, "PASS", rep_ok_py.findings)
+            rep_ok_js = be_gate.check_path_report(base / "ok.js", lang="en")
+            self.assertEqual(rep_ok_js.status, "PASS", rep_ok_js.findings)
+            rep_bad_js = be_gate.check_path_report(base / "bad.js", lang="en")
+            self.assertEqual(
+                [f.rule_id for f in rep_bad_js.findings],
+                ["BE_BARE_OR_SILENT_EXCEPT"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

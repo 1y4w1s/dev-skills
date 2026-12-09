@@ -400,19 +400,62 @@ def _is_logging_only_expr(stmt: ast.stmt) -> bool:
     return False
 
 
+_CLEANUP_CALL_ATTRS = frozenset(
+    {
+        "close",
+        "aclose",
+        "unlink",
+        "rmtree",
+        "remove",
+        "kill",
+        "terminate",
+        "wait",
+        "shutdown",
+        "cleanup",
+        "dispose",
+        "release",
+        "flush",
+    }
+)
+
+
+def _is_cleanup_try_body(body: list[ast.stmt]) -> bool:
+    """Return True when try-body only performs 1-2 best-effort resource cleanup calls."""
+    if not body or len(body) > 2:
+        return False
+    for stmt in body:
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            return False
+        func = stmt.value.func
+        attr = (
+            func.attr
+            if isinstance(func, ast.Attribute)
+            else (func.id if isinstance(func, ast.Name) else "")
+        )
+        if attr not in _CLEANUP_CALL_ATTRS:
+            return False
+    return True
+
+
 def _is_silent_swallow_body(body: list[ast.stmt]) -> bool:
     if not body:
         return True
     if any(isinstance(s, ast.Raise) for s in body):
         return False
     has_swallow_terminator = False
+    has_logging = False
+    has_return = False
     for stmt in body:
         if _is_trivial_swallow_stmt(stmt):
             has_swallow_terminator = True
+            if isinstance(stmt, ast.Return):
+                has_return = True
         elif _is_logging_only_expr(stmt):
-            continue
+            has_logging = True
         else:
             return False
+    if has_logging and has_return:
+        return False
     return has_swallow_terminator
 
 
@@ -881,8 +924,22 @@ def _scan_python_file(
                     False,
                 )
                 continue
+            cleanup_handler_lines: set[int] = set()
             for node, cur_in_loop in _iter_ns(st_in, in_loop):
+                if isinstance(node, ast.Try):
+                    if _is_cleanup_try_body(node.body):
+                        for h in node.handlers:
+                            if h.type is not None:
+                                cleanup_handler_lines.add(h.lineno)
+                    for fb_stmt in node.finalbody:
+                        for fb_sub in ast.walk(fb_stmt):
+                            if isinstance(fb_sub, ast.Try):
+                                for h in fb_sub.handlers:
+                                    if h.type is not None:
+                                        cleanup_handler_lines.add(h.lineno)
                 if isinstance(node, ast.ExceptHandler):
+                    if node.lineno in cleanup_handler_lines:
+                        continue
                     if node.type is None or (
                         _is_broad_exception(node.type, aliases)
                         and _is_silent_swallow_body(node.body)
@@ -1671,9 +1728,18 @@ def _scan_js_ts_file(
                 "catch returns silent constant fallback",
             )
         )
+    _js_cleanup_call_re = re.compile(
+        r"\.(?:close|aclose|destroy|kill|end|stop|unlink|rm|rmSync|cleanup|release|dispose|disconnect|abort)\s*\([^)]*\)\s*$"
+    )
+    _js_cleanup_try_re = re.compile(
+        r"\btry\s*\{[^}]{0,160}\.(?:close|aclose|destroy|kill|end|stop|unlink|rm|rmSync|cleanup|release|dispose|disconnect|abort)\s*\([^}]*\}\s*$"
+    )
     for m in JS_SILENT_CATCH_RE.finditer(cleaned):
         line_no = cleaned[: m.start()].count("\n") + 1
         if line_no in silent_fallback_lines:
+            continue
+        pre_ctx = cleaned[max(0, m.start() - 220) : m.start()]
+        if re.search(r"\bfinally\s*\{[^}]*$", pre_ctx) or _js_cleanup_try_re.search(pre_ctx):
             continue
         findings.append(
             Finding(
@@ -1702,6 +1768,9 @@ def _scan_js_ts_file(
         r"\.catch\s*\(\s*(?:\(\s*[A-Za-z_$]?[\w$]*\s*\)|[A-Za-z_$][\w$]*)\s*=>\s*(?:\{\}|null|undefined)\s*\)",
         cleaned,
     ):
+        pre_ca = cleaned[max(0, m_ca.start() - 160) : m_ca.start()]
+        if _js_cleanup_call_re.search(pre_ca) or re.search(r"\bfinally\s*\{[^}]*$", pre_ca):
+            continue
         findings.append(
             Finding(
                 "BE_BARE_OR_SILENT_EXCEPT",

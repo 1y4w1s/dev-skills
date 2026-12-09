@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import subprocess
 import sys
@@ -54,6 +55,22 @@ def _extract_commit_files(repo: Path, sha: str, dst: Path) -> int:
     return written
 
 
+def _scan_commit_item(task: tuple[int, Path, str, str]) -> tuple[int, int, list[dict[str, Any]]]:
+    idx, rpath, sha, profile = task
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        n_files = _extract_commit_files(rpath, sha, tmp_path)
+        if n_files == 0:
+            return idx, 0, []
+        rep = deliver_gate.run_deliver_gate(
+            tmp_path,
+            profile=profile,
+            no_baseline=True,
+            allow_skipped_engines=True,
+        )
+        return idx, n_files, list(rep.get("findings", []))
+
+
 def run_benchmark(
     repos: list[Path],
     commits_per_repo: int = 100,
@@ -61,52 +78,45 @@ def run_benchmark(
     anonymize: bool = True,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
-    rule_counts: Counter[str] = Counter()
-    total_commits = 0
-    total_files = 0
-    per_repo: list[dict[str, Any]] = []
-
+    tasks: list[tuple[int, Path, str, str]] = []
+    repo_names: dict[int, str] = {}
     for idx, repo in enumerate(repos, start=1):
         rpath = repo.resolve()
-        shas = _git_lines(rpath, ["rev-list", "--no-merges", f"-n{commits_per_repo}", "HEAD"])
-        r_commits = 0
-        r_files = 0
-        r_rules: Counter[str] = Counter()
-        r_t0 = time.perf_counter()
-        for sha in shas:
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_path = Path(tmp)
-                n_files = _extract_commit_files(rpath, sha, tmp_path)
-                if n_files == 0:
-                    continue
-                r_commits += 1
-                r_files += n_files
-                rep = deliver_gate.run_deliver_gate(
-                    tmp_path,
-                    profile=profile,
-                    no_baseline=True,
-                    allow_skipped_engines=True,
-                )
-                for f in rep.get("findings", []):
-                    rid = str(f.get("rule_id", "UNKNOWN"))
-                    r_rules[rid] += 1
-                    rule_counts[rid] += 1
-        total_commits += r_commits
-        total_files += r_files
-        per_repo.append(
-            {
-                "repo": f"repo_{idx}" if anonymize else rpath.name,
-                "commits_scanned": r_commits,
-                "files_scanned": r_files,
-                "elapsed_s": round(time.perf_counter() - r_t0, 2),
-                "findings": sum(r_rules.values()),
-                "top_rules": dict(r_rules.most_common(10)),
-            }
-        )
+        repo_names[idx] = f"repo_{idx}" if anonymize else rpath.name
+        for sha in _git_lines(rpath, ["rev-list", "--no-merges", f"-n{commits_per_repo}", "HEAD"]):
+            tasks.append((idx, rpath, sha, profile))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        scanned = list(pool.map(_scan_commit_item, tasks))
+
+    rule_counts: Counter[str] = Counter()
+    repo_commits: Counter[int] = Counter()
+    repo_files: Counter[int] = Counter()
+    repo_rules: dict[int, Counter[str]] = {idx: Counter() for idx in repo_names}
+    for idx, n_files, findings in scanned:
+        if n_files == 0:
+            continue
+        repo_commits[idx] += 1
+        repo_files[idx] += n_files
+        for f in findings:
+            rid = str(f.get("rule_id", "UNKNOWN"))
+            repo_rules[idx][rid] += 1
+            rule_counts[rid] += 1
+
+    per_repo = [
+        {
+            "repo": repo_names[idx],
+            "commits_scanned": repo_commits[idx],
+            "files_scanned": repo_files[idx],
+            "findings": sum(repo_rules[idx].values()),
+            "top_rules": dict(repo_rules[idx].most_common(10)),
+        }
+        for idx in sorted(repo_names)
+    ]
 
     return {
-        "commits_scanned": total_commits,
-        "files_scanned": total_files,
+        "commits_scanned": sum(repo_commits.values()),
+        "files_scanned": sum(repo_files.values()),
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "total_findings": sum(rule_counts.values()),
         "top_rules": dict(rule_counts.most_common(20)),
