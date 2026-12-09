@@ -364,8 +364,76 @@ def _transform_extract_helper(src: str, helper_name: str) -> str:
     )
 
 
+def _transform_comment_noise(src: str) -> str:
+    return "# metamorphic benign comment\n" + src.rstrip() + "\n# end\n"
+
+
+def _transform_multiline_call(src: str) -> str:
+    return re.sub(
+        r"cur\.execute\(([^,\n]+),\s*\(([^)\n]+)\)\)",
+        r"cur.execute(\n        \1,\n        (\2),\n    )",
+        src,
+    )
+
+
+def _transform_jsx_comment(src: str) -> str:
+    return (
+        "// metamorphic jsx comment\n"
+        + src.replace("return <", "return (\n    <")
+        .replace(" />;", " />\n  );")
+        .replace("</a>;", "</a>\n  );")
+    )
+
+
+def _transform_multiline_jsx(src: str) -> str:
+    return src.replace(" target=", "\n      target=").replace(
+        " dangerouslySetInnerHTML=", "\n      dangerouslySetInnerHTML="
+    )
+
+
+def _transform_tsx_rename(src: str) -> str:
+    out = re.sub(r"\bBio\b", "ProfileCard", src)
+    out = re.sub(r"\bExtLink\b", "ExternalAnchor", out)
+    out = re.sub(r"\bhref\b", "targetUrl", out)
+    return out
+
+
+def _transform_ts_comment(src: str) -> str:
+    return "// metamorphic ts comment\n" + src
+
+
+def _transform_ts_multiline(src: str) -> str:
+    return src.replace(" = ", " =\n  ")
+
+
+def _transform_ts_alias(src: str) -> str:
+    return "const _metaMarker = 1;\n" + src
+
+
+def _transform_go_comment(src: str) -> str:
+    return "// metamorphic go comment\n" + src
+
+
+def _transform_go_multiline(src: str) -> str:
+    return src.replace("\tresp, err :=", "\n\tresp, err :=").replace("\treturn ", "\n\treturn ")
+
+
+def _run_metamorphic_case(
+    *,
+    gate: str,
+    filename: str,
+    src: str,
+    check_ast: bool = False,
+) -> list[str]:
+    if check_ast:
+        ast.parse(src)
+    with tempfile.TemporaryDirectory(prefix="dev_skills_meta_") as tmp:
+        (Path(tmp) / filename).write_text(src, encoding="utf-8")
+        return _run_gate_for_dir(gate, Path(tmp))
+
+
 def run_bidirectional_metamorphic() -> dict[str, Any]:
-    positives = [
+    py_sec_pos = [
         (
             "meta-pos-sqli",
             "SEC_APP_INJECTION_SQL_OR_CMD",
@@ -381,7 +449,7 @@ def run_bidirectional_metamorphic() -> dict[str, Any]:
             "    return pickle.loads(raw_val)\n",
         ),
     ]
-    negatives = [
+    py_sec_neg = [
         (
             "meta-neg-sqli-param",
             "def run_q(cur, raw_val: str):\n"
@@ -393,54 +461,235 @@ def run_bidirectional_metamorphic() -> dict[str, Any]:
             "import json\ndef load_item(cur, raw_val: str):\n    return json.loads(raw_val)\n",
         ),
     ]
+    py_sec_transforms = (
+        ("rename", lambda s: _transform_rename(s, "v2")),
+        ("dead_branch", _transform_dead_branch_wrap),
+        ("extract_helper", lambda s: _transform_extract_helper(s, "_inner_exec")),
+        ("comment_noise", _transform_comment_noise),
+        ("multiline_call", _transform_multiline_call),
+    )
+
+    suites: list[dict[str, Any]] = [
+        {
+            "gate": "sec",
+            "filename": "sample.py",
+            "check_ast": True,
+            "positives": py_sec_pos,
+            "negatives": py_sec_neg,
+            "transforms": py_sec_transforms,
+        },
+        {
+            "gate": "be",
+            "filename": "sample.py",
+            "check_ast": True,
+            "positives": [
+                (
+                    "meta-pos-be-n1",
+                    "BE_N_PLUS_ONE_LOOP_IO",
+                    "import requests\n"
+                    "def load_users(ids: list[int]) -> list:\n"
+                    "    rows = []\n"
+                    "    for raw_val in ids:\n"
+                    '        url = f"https://api.example.com/u/{raw_val}"\n'
+                    "        resp = requests.get(url, timeout=5)\n"
+                    "        rows.append(resp.json())\n"
+                    "    return rows\n",
+                ),
+                (
+                    "meta-pos-be-silent-except",
+                    "BE_BARE_OR_SILENT_EXCEPT",
+                    "def parse_payload(raw_val: str) -> dict:\n"
+                    "    try:\n"
+                    '        return {"v": int(raw_val)}\n'
+                    "    except Exception:\n"
+                    "        pass\n"
+                    "    return {}\n",
+                ),
+            ],
+            "negatives": [
+                (
+                    "meta-neg-be-batch",
+                    "import requests\n"
+                    "def load_users(ids: list[int]) -> dict:\n"
+                    '    url = "https://api.example.com/u/batch"\n'
+                    '    resp = requests.post(url, json={"ids": ids}, timeout=5)\n'
+                    "    return resp.json()\n",
+                ),
+                (
+                    "meta-neg-be-handled-except",
+                    "import logging\n"
+                    "logger = logging.getLogger(__name__)\n"
+                    "def parse_payload(raw_val: str) -> dict:\n"
+                    "    try:\n"
+                    '        return {"v": int(raw_val)}\n'
+                    "    except ValueError as exc:\n"
+                    '        logger.warning("invalid payload: %s", exc)\n'
+                    "        return {}\n",
+                ),
+            ],
+            "transforms": (
+                ("rename", lambda s: _transform_rename(s, "v2")),
+                ("comment_noise", _transform_comment_noise),
+                ("multiline_call", _transform_multiline_call),
+            ),
+        },
+        {
+            "gate": "ui",
+            "filename": "sample.tsx",
+            "check_ast": False,
+            "positives": [
+                (
+                    "meta-pos-ui-html-sink",
+                    "UI_DANGEROUS_HTML_SINK",
+                    "export function Bio({ html }: { html: string }) {\n"
+                    "  return <div dangerouslySetInnerHTML={{ __html: html }} />;\n"
+                    "}\n",
+                ),
+                (
+                    "meta-pos-ui-target-blank",
+                    "UI_UNSAFE_TARGET_BLANK",
+                    "export function ExtLink({ href }: { href: string }) {\n"
+                    '  return <a href={href} target="_blank">Open</a>;\n'
+                    "}\n",
+                ),
+            ],
+            "negatives": [
+                (
+                    "meta-neg-ui-text",
+                    "export function Bio({ text }: { text: string }) {\n"
+                    "  return <div>{text}</div>;\n"
+                    "}\n",
+                ),
+                (
+                    "meta-neg-ui-target-safe",
+                    "export function ExtLink({ href }: { href: string }) {\n"
+                    '  return <a href={href} target="_blank" rel="noopener noreferrer">Open</a>;\n'
+                    "}\n",
+                ),
+            ],
+            "transforms": (
+                ("jsx_comment", _transform_jsx_comment),
+                ("multiline_jsx", _transform_multiline_jsx),
+                ("tsx_rename", _transform_tsx_rename),
+            ),
+        },
+        {
+            "gate": "sec",
+            "filename": "sample.ts",
+            "check_ast": False,
+            "positives": [
+                (
+                    "meta-pos-ts-secret",
+                    "SEC_SECRET_LITERAL",
+                    'export const apiToken = "'
+                    + "ghp_"
+                    + ("1234567890abcdef" * 2)
+                    + '1234";\n',
+                ),
+            ],
+            "negatives": [
+                (
+                    "meta-neg-ts-env",
+                    'export const apiToken = process.env.API_TOKEN ?? "";\n',
+                ),
+            ],
+            "transforms": (
+                ("ts_comment", _transform_ts_comment),
+                ("ts_multiline", _transform_ts_multiline),
+                ("ts_alias", _transform_ts_alias),
+            ),
+        },
+        {
+            "gate": "be",
+            "filename": "sample.go",
+            "check_ast": False,
+            "positives": [
+                (
+                    "meta-pos-go-unclosed",
+                    "BE_UNCLOSED_RESOURCE_OR_LEAK",
+                    "package main\n"
+                    'import "net/http"\n'
+                    "func fetchStatus(url string) (int, error) {\n"
+                    "\tresp, err := http.Get(url)\n"
+                    "\tif err != nil {\n"
+                    "\t\treturn 0, err\n"
+                    "\t}\n"
+                    "\treturn resp.StatusCode, nil\n"
+                    "}\n",
+                ),
+            ],
+            "negatives": [
+                (
+                    "meta-neg-go-tag-get",
+                    "package main\n"
+                    'import "reflect"\n'
+                    "func readTag(sf reflect.StructField) string {\n"
+                    '\treturn sf.Tag.Get("json")\n'
+                    "}\n",
+                ),
+            ],
+            "transforms": (
+                ("go_comment", _transform_go_comment),
+                ("go_multiline", _transform_go_multiline),
+            ),
+        },
+    ]
 
     pos_failures: list[dict[str, Any]] = []
     neg_failures: list[dict[str, Any]] = []
     pos_checks = 0
     neg_checks = 0
 
-    transforms = (
-        ("rename", lambda s: _transform_rename(s, "v2")),
-        ("dead_branch", _transform_dead_branch_wrap),
-        ("extract_helper", lambda s: _transform_extract_helper(s, "_inner_exec")),
-    )
+    for suite in suites:
+        gate = suite["gate"]
+        filename = suite["filename"]
+        check_ast = bool(suite["check_ast"])
+        transforms = suite["transforms"]
 
-    for cid, expected_rule, base_src in positives:
-        for tname, tfn in transforms:
-            pos_checks += 1
-            mutated = tfn(base_src)
-            try:
-                ast.parse(mutated)
-            except SyntaxError as exc:
-                pos_failures.append({"case_id": cid, "transform": tname, "error": str(exc)})
-                continue
-            with tempfile.TemporaryDirectory(prefix="dev_skills_meta_pos_") as tmp:
-                (Path(tmp) / "sample.py").write_text(mutated, encoding="utf-8")
-                got = {f.rule_id for f in sec_gate.check_path_report(Path(tmp), lang="en").findings}
-            if expected_rule not in got:
-                pos_failures.append(
-                    {
-                        "case_id": cid,
-                        "transform": tname,
-                        "expected": expected_rule,
-                        "got": sorted(got),
-                    }
-                )
+        for cid, expected_rule, base_src in suite["positives"]:
+            for tname, tfn in transforms:
+                pos_checks += 1
+                mutated = tfn(base_src)
+                try:
+                    got = set(
+                        _run_metamorphic_case(
+                            gate=gate,
+                            filename=filename,
+                            src=mutated,
+                            check_ast=check_ast,
+                        )
+                    )
+                except SyntaxError as exc:
+                    pos_failures.append({"case_id": cid, "transform": tname, "error": str(exc)})
+                    continue
+                if expected_rule not in got:
+                    pos_failures.append(
+                        {
+                            "case_id": cid,
+                            "transform": tname,
+                            "expected": expected_rule,
+                            "got": sorted(got),
+                        }
+                    )
 
-    for cid, base_src in negatives:
-        for tname, tfn in transforms:
-            neg_checks += 1
-            mutated = tfn(base_src)
-            try:
-                ast.parse(mutated)
-            except SyntaxError as exc:
-                neg_failures.append({"case_id": cid, "transform": tname, "error": str(exc)})
-                continue
-            with tempfile.TemporaryDirectory(prefix="dev_skills_meta_neg_") as tmp:
-                (Path(tmp) / "sample.py").write_text(mutated, encoding="utf-8")
-                got = [f.rule_id for f in sec_gate.check_path_report(Path(tmp), lang="en").findings]
-            if got:
-                neg_failures.append({"case_id": cid, "transform": tname, "unexpected_fp": got})
+        for cid, base_src in suite["negatives"]:
+            for tname, tfn in transforms:
+                neg_checks += 1
+                mutated = tfn(base_src)
+                try:
+                    got_list = _run_metamorphic_case(
+                        gate=gate,
+                        filename=filename,
+                        src=mutated,
+                        check_ast=check_ast,
+                    )
+                except SyntaxError as exc:
+                    neg_failures.append({"case_id": cid, "transform": tname, "error": str(exc)})
+                    continue
+                if got_list:
+                    neg_failures.append(
+                        {"case_id": cid, "transform": tname, "unexpected_fp": got_list}
+                    )
 
     return {
         "pos_checks": pos_checks,
