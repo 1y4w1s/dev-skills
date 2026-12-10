@@ -30,4 +30,4 @@ description: AI, RAG, and Agent engineering skill covering skip-RAG thresholds, 
 
 ## Deterministic Gate & Independent Review
 - Run `python scripts/ai_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
-- Complete independent `L3C-AI-01..06` review (`Writer != Reviewer`) and disclose runtime eval variance or unverified retrieval parity explicitly.
+- Run `L3C-AI-01..06` (`Writer != Reviewer`) on `Production`/explicit `--review` changes; confirm acceptable quality/hallucination thresholds with the Owner and disclose unverified runtime eval variance explicitly.

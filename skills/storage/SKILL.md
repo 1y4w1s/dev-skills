@@ -5,7 +5,7 @@ description: Database and storage lifecycle skill covering relational schema des
 
 # Database & Storage Skill (`storage`)
 
-## Scale Routing (Pick One Tier Before Writing DDL or Queries)
+## Scale Routing (Align with `router` Rigor: `Light` -> Tier A, `Production` -> Tier B/C)
 - **Tier A (Local / Embedded SQLite)**: Enable `WAL` + `busy_timeout`, foreign keys (`PRAGMA foreign_keys = ON`), and atomic file replacement (`temp + fsync + os.replace`). Skip connection poolers and `CONCURRENTLY`.
 - **Tier B (Single-Service Postgres / MySQL)**: Full schema constraints, bounded connection pools (`statement_timeout`, `idle_in_transaction_session_timeout`), zero-downtime `expand -> migrate -> deploy -> contract`, and automated off-host PITR.
 - **Tier C (Multi-Tenant / Sharded Production)**: Strict `tenant_id` / RLS isolation (`BYPASSRLS` banned on app roles), pooled vs. unpooled URL split, partitioned retention (`DETACH PARTITION CONCURRENTLY`), and cross-account restore drills.
@@ -25,4 +25,4 @@ description: Database and storage lifecycle skill covering relational schema des
 
 ## Deterministic Gate & Independent Review
 - Run `python scripts/db_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
-- Pair static checks with independent `L3C-DB-01..06` review (`Writer != Reviewer`) for runtime PITR drills, pool sizing, and replication lag.
+- Pair static checks with `L3C-DB-01..06` review (`Writer != Reviewer`) on `Production`/explicit `--review` changes (PITR drills, pool sizing, replication lag); otherwise report `NOT_VERIFIED` runtime boundaries explicitly.

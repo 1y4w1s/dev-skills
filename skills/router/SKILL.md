@@ -11,9 +11,10 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 3. **Planned-Domain Guard**: emit `PLANNED_DOMAIN_GAP: #<id> <slug>` + `| OQ-xx | <gap> | pending | Owner |`.
 4. **Precedence**: UI: `Accessibility > Surface > Frequency > Polish`; `prd`+`arch`: `Integrity/Sec > Scope > Arch`; BE/Sec: `Fail-Closed > Reliability > Subtraction`; QA: `Invariants > Fidelity > Determinism > Speed`; Docs: `prd`/`arch` content, `docs-orchestrator` `INDEX.md`, `docs-reviewer` L3c.
 
-## Task Intake & Alignment
-- **Probe First**: on code/bug/UI tasks, read targets, callers, helpers before editing.
-- **Alignment** (multi-file/`high` risk): 3–5 line Goal, Boundary, Risk/Mode, Side-Scan; pause if ambiguous/`high`/`overhaul` (**1 decision**: `A/B + rec + C`).
+## Task Intake, Guidance & Pushback
+- **Probe First**: on code/bug/UI tasks, read targets/callers/helpers before editing; flag missing env/creds upfront.
+- **Diagnose & Guide** (multi-file/ambiguous/risky): summarize state & coupling plainly, recommend **Scope** (`Surgical`|`Tidy`|`Overhaul`, default `Surgical`) + **Rigor** (`Light` solo vs `Production` public/money), note **Sacred Seams**, ask **1** focused confirmation.
+- **Pushback**: if user direction risks regressions, conflicts with code, or adds bloat, flag the risk and offer a safer alternative before coding.
 
 ## Upper Funnel
 | Workflow | Signals | Entry |
@@ -44,5 +45,5 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## Guardrails
 - >2 domains: `skills/router/references/cross-domain-clusters.md`. `User+Project > Skill`; unknowns `[UNKNOWN]`.
 - Scale-matched: Q&A/local edit skips discovery/PRD/arch/docs-review. Opt-in docs: no `doc_gate` without `docs/INDEX.md`.
-- Honest claims: `Verified`/`Implemented`/`Unverified`; `gate PASS != E2E`. `be_gate.py` applies to TS/JS/Python/Go/Rust backends (never skip as Python-only); report `Unverified (missing python)` if Python is absent. MVP valve: single-node primitives first.
-- Visual lock: reuse existing tokens/layout. Swarm: disjoint paths; shared files via 1 coordinator.
+- Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`. Report 3-line exit (**Changed**, **NOT_VERIFIED boundaries**, **Tradeoffs**); reserve `Writer != Reviewer` splits for `Production`/explicit `--review`. `be_gate.py` applies to TS/JS/Python/Go/Rust backends (report `Unverified (missing python)` if absent). MVP valve: single-node primitives first.
+- Silent floor: preserve visual tokens/layout, accessibility/IME, fail-closed auth/money/data, and zero-fabrication automatically. Swarm: disjoint paths; shared files via 1 coordinator.

@@ -26,4 +26,4 @@ description: Security & AppSec engineering skill covering AI/Agent/MCP trust bou
 
 ## Static Gate & Independent Review
 - Run `python scripts/sec_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
-- Complete independent `L3C-SEC-01..06` review (`Writer != Reviewer`) and disclose any non-static runtime boundaries explicitly.
+- Run `L3C-SEC-01..06` (`Writer != Reviewer`) on `Production`/explicit `--review` changes; size threat boundaries from Owner alignment (`Light` solo vs `Production`) and disclose non-static runtime boundaries (`NOT_VERIFIED`) explicitly.

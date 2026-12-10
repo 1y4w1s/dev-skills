@@ -18,7 +18,7 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
 
 ### 2. Safe Subtraction ("Delete Half Without Breaking")
 - Quantify first (`python scripts/hotspot_scan.py check . --top 15`) and scan sibling ASTs for duplicated CLI, parser, locale, walker, and report boilerplate.
-- Delete zero-caller dead code first, then extract shared glue (`gate_common.py`) while keeping public contracts intact; protect edge-case guards, anti-tamper checks, and negative controls.
+- Confirm **Sacred Seams** and list zero-caller deletion candidates for Owner confirmation first (static scans cannot see external webhooks, cron jobs, or unwritten contracts), then delete verified dead code and extract shared glue (`gate_common.py`) while protecting edge-case guards, anti-tamper checks, and negative controls.
 
 ### 3. Bug-to-Property Conversion ("Every Fixed Bug -> Property Test")
 - Encode universal metamorphic properties (`Hypothesis` or deterministic seeded `random.Random`):

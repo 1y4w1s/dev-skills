@@ -8,7 +8,7 @@ description: System architecture, tech-stack ADRs, NFR/SLO capacity baselines, C
 ## Ownership & Precedence
 - **Owns**: Tech-stack ADRs, NFR/SLO & capacity baselines, C4 container/component boundaries, table/store-level single-writer data ownership, remote/async boundary inventory (`BND-xx`), schema migration & API/event versioning, authz enforcement & audit, observability, env parity, and DR/release rollback.
 - **Does NOT own**: Product goals, Non-Goals, or business RBAC policy (reference `PRD-xx` / `CAP-xx` from `prd`).
-- **Precedence & Scale Gate**: Follows `skills/router/SKILL.md` §5 and Operating Guardrails (`User explicit decision + Project rules > Skill templates`); log genuine `prd`/`arch` conflicts as `OQ-xx` for Owner sign-off. Skip heavy ADR/C4 ceremonies for localized changes or already-decided specs, and never invent QPS/multi-tenant infra for local/single-user projects.
+- **Precedence & Scale Gate**: Follows `skills/router/SKILL.md` (`User+Project > Skill`); log `prd`/`arch` conflicts as `OQ-xx` for Owner sign-off. In `router` `Light` mode or localized edits, skip heavy ADR/C4/`BND-xx` ceremonies and never invent QPS/multi-tenant infra for local/solo projects.
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Never invent technical constraints**: Do not fabricate QPS/throughput, P95 latency, data volume, RTO/RPO, existing company stack/ERP lock-in, cloud topology, or compliance mandates.

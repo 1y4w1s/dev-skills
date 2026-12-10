@@ -13,7 +13,7 @@ description: Upper-funnel workflow for untangling legacy spaghetti codebases ("�
 ## Mandatory 4-Step Untangling Protocol
 1. **Map Hotspots & Seams First (Read-Only)**:
    - Run `python scripts/hotspot_scan.py check . --top 15` to rank files by `lines × caller fan-in × nesting` and surface zero-caller dead files instead of guessing.
-   - Delete zero-caller dead code first and locate the narrowest seam (I/O boundary, pure transform, or stable interface).
+   - Confirm zero-caller dead-code candidates with the Owner if external/dynamic callers cannot be ruled out statically, and locate the narrowest seam (I/O boundary, pure transform, or stable interface).
 2. **Lock Behavior Before Splitting (Characterization First)**:
    - Never refactor structure and change business behavior in the same diff.
    - If the target lacks regression coverage, write characterization tests (input → output / snapshot / DB-state assertions) against its **public boundary** and verify green **before** moving code.
@@ -21,7 +21,7 @@ description: Upper-funnel workflow for untangling legacy spaghetti codebases ("�
    - Extract one cohesive unit per slice (avoid fragmenting clear linear flows into tiny 15-line hops just to shrink line counts).
    - Run `deliver_gate --diff-base <ref>` so untouched legacy debt does not block progress while every touched hunk stays clean (`BE_HIGH_COMPLEXITY_OR_DEEP_NESTING` warns on oversized/deeply nested functions).
 4. **Mandatory Deletion (Zero Permanent Shims)**:
-   - Delete replaced branches, dead feature flags, and temporary compatibility re-exports in the same slice or immediate cleanup—never leave two parallel implementations behind.
+   - Delete verified-unused branches, dead feature flags, and temporary compatibility re-exports in the same slice (or confirm external callers first)—never leave unapproved parallel implementations behind.
 
 ## Progressive Reference Loading
 | Task Facet | Load Reference |

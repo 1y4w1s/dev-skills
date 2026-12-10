@@ -21,7 +21,7 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
    - Run existing repo gates (`check:architecture`, `check:contracts`, Vitest/tsc) only if `package.json`/`node_modules` exist. **Never run `npm install` or temp `.typecheck/` dirs for standalone files.**
    - Static gate: `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine`.
    - Runtime probe (`.html`/URLs): `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress`.
-9. **Overhaul Preview-First**: extract data/actions only, build standalone Before/After HTML preview, edit prod only after sign-off.
+9. **Overhaul Preview-First**: extract data/actions only, build standalone 1-screen Before/After HTML preview with plain tradeoffs, edit prod only after Owner sign-off.
 10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and design tokens; check only applicable flows (half-screen `820px` fold, IME `Enter`, clipboard/WeChat image paste, tab-switch completion cues, long-word/Cyrillic wrap — see `references/state-and-resilience.md`).
 
 ## Lazy-Loaded References

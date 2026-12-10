@@ -10,7 +10,7 @@ description: "Language-agnostic backend engineering (Python/Go/TS/JVM/Rust): 3 t
 - **Split**: `arch` owns `BND-xx`/topology; `storage` owns schema/migrations/`db_gate.py`; `security` owns crypto/JWT/CORS/`sec_gate.py`.
 - **Precedence**: `Data Integrity & Fail-Closed Security > Tier-Scoped Reliability & Resource Bounds > Subtraction > Micro-Optimization`.
 
-## Tier Selection (`Declared Tier: 1 | 2 | 3`)
+## Tier Selection (`Declared Tier: 1 | 2 | 3`, mapped from `router` Rigor: `Light` -> Tier 1, `Production` -> Tier 2/3)
 | Tier | Target Unit | Required Floor | Exempt |
 |---|---|---|---|
 | **Tier 1 · Solo** | CLI, local script, desktop backend, single-user SQLite | Input checks, atomic writes, bounded timeouts, Fail-Closed errors, subtraction | Distributed locks, Outbox, multi-instance state, rate-limit gateways |
@@ -35,4 +35,4 @@ description: "Language-agnostic backend engineering (Python/Go/TS/JVM/Rust): 3 t
 ## Static Gates & Review
 - **All Backends (TS/JS/Python/Go/Rust)**: ALWAYS run `python scripts/be_gate.py check <path> --lang <lang> --strict-unknown` (never skip `be_gate.py` for TS/JS backends). If Python is unavailable, explicitly report `Unverified (missing python)` in `L3C-BE-06`.
 - **Language Linters** (no external package installs for standalone files): Python (`ruff check` + `py_compile`), TS/JS (`tsc --noEmit`/`eslint`), Go (`go vet`/`golangci-lint`), Rust (`cargo clippy`/`audit`).
-- Complete `L3C-BE-01..06` review (`Writer != Reviewer`) with `Declared Tier`.
+- Run `L3C-BE-01..06` review (`Writer != Reviewer`) on `Production`/explicit `--review` changes; otherwise pair `be_gate.py` with a 3-line summary (`Changed`, `NOT_VERIFIED`, `Tradeoffs`) and `Declared Tier`.
