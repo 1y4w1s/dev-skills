@@ -6,7 +6,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 # dev-skills Master Router
 
 ## Routing Rules
-1. Classify **domain** + **act**; load 1–2 `active` skills/phase (`prd->ux-design->arch->frontend/backend->testing->docs`). Lookups load none.
+1. Classify **domain** + **act**; read 1–2 needed `skills/<name>/SKILL.md` files directly (sub-skills are files to read, not registered skills; pull `references/*.md` only when needed). Lookups load none.
 2. **Fast Path (Single-File / Standalone)**: isolated single file with no manifest -> load **1** primary skill (skip `security`/`ux-design` unless asked), skip Alignment Cards, run only fast static/syntax checks (no `npm install`/`pip install`).
 3. **Planned-Domain Guard**: emit `PLANNED_DOMAIN_GAP: #<id> <slug>` + `| OQ-xx | <gap> | pending | Owner |`.
 4. **Precedence**: UI: `Accessibility > Surface > Frequency > Polish`; `prd`+`arch`: `Integrity/Sec > Scope > Arch`; BE/Sec: `Fail-Closed > Reliability > Subtraction`; QA: `Invariants > Fidelity > Determinism > Speed`; Docs: `prd`/`arch` content, `docs-orchestrator` `INDEX.md`, `docs-reviewer` L3c.
@@ -45,5 +45,5 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## Guardrails
 - >2 domains: `skills/router/references/cross-domain-clusters.md`. `User+Project > Skill`; unknowns `[UNKNOWN]`.
 - Scale-matched: Q&A/local edit skips discovery/PRD/arch/docs-review. Opt-in docs: no `doc_gate` without `docs/INDEX.md`.
-- Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`. Report 3-line exit (**Changed**, **NOT_VERIFIED boundaries**, **Tradeoffs**); reserve `Writer != Reviewer` splits for `Production`/explicit `--review`. `be_gate.py` applies to TS/JS/Python/Go/Rust backends (report `Unverified (missing python)` if absent). MVP valve: single-node primitives first.
+- Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`. Use `scripts/deliver_gate.py check <path>` as the unified gate entry; report 3-line exit (**Changed**, **NOT_VERIFIED**, **Tradeoffs**), and reserve `Writer != Reviewer` splits for `Production`/`--review`. `be_gate.py` covers TS/JS/Python/Go/Rust (say `Unverified (missing python)` if absent). MVP valve: single-node primitives first.
 - Silent floor: preserve visual tokens/layout, accessibility/IME, fail-closed auth/money/data, and zero-fabrication automatically. Swarm: disjoint paths; shared files via 1 coordinator.

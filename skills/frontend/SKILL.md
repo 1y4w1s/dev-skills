@@ -17,14 +17,16 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
 5. **6-Point Self-Check**: native `<button>`/`<a>`, `Esc` close, focus trap/restore, compositor motion, `Keep-Alive` cleanup, sanitized paste HTML.
 6. **High-Risk 4-Layer Guard**: guard billing/delete/submit with async `aria-disabled` lock, scope label, sync `ref` lock, IME `Enter` guard (`!e.nativeEvent.isComposing && e.keyCode !== 229`), integer-cent inputs (never `type="number"`).
 7. **Long-Running Jobs**: show real multi-stage progress + observed duration range (and background completion cues when relevant); ban fake progress bars.
-8. **Deterministic Gates (Native-First, No Temp Installs)**:
+8. **Deterministic Gates (Native-First, After Edits)**:
+   - Run only when modifying or explicitly auditing/validating UI code (skip on read-only Q&A/diagnosis).
    - Run existing repo gates (`check:architecture`, `check:contracts`, Vitest/tsc) only if `package.json`/`node_modules` exist. **Never run `npm install` or temp `.typecheck/` dirs for standalone files.**
-   - Static gate: `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine`.
+   - Unified/static gate: `python scripts/deliver_gate.py check <target>` (or `ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine`).
    - Runtime probe (`.html`/URLs): `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress`.
 9. **Overhaul Preview-First**: extract data/actions only, build standalone 1-screen Before/After HTML preview with plain tradeoffs, edit prod only after Owner sign-off.
-10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and design tokens; check only applicable flows (half-screen `820px` fold, IME `Enter`, clipboard/WeChat image paste, tab-switch completion cues, long-word/Cyrillic wrap — see `references/state-and-resilience.md`).
+10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and design tokens; check only applicable flows (half-screen `820px` fold, IME `Enter`, clipboard/WeChat image paste, tab-switch completion cues, long-word/Cyrillic wrap; load `references/state-and-resilience.md` only when touching those flows).
 
 ## Lazy-Loaded References
+Load a slice only when the current task directly requires that facet:
 - `references/motion-physics.md` — transitions, drawers, popovers, drag, reduced-motion.
 - `references/state-and-resilience.md` — async views, forms, CJK/dirty-data stress.
 - `references/interaction-flow.md` — modals, keyboard, focus, Back history, `aria-live`.

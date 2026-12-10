@@ -13,7 +13,7 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 0. **Pre-Flight Reachability (`scripts/preflight_probe.py`)**: Before editing integrated/brownfield apps, run `python scripts/preflight_probe.py --root . [--url <api_or_health>] [--port <db_or_dev>]`. If exit code is `2` (`BLOCKED_AUTH` / `UNREACHABLE`), **STOP** and fix the environment/auth before writing code or fixtures; record `dirty_files` as off-limits.
 1. **Map Blast Radius (`rg` / AST / `git diff`)**:
    - Search callers, imports, downstream consumers (UI, jobs, webhooks), schema boundaries, tests, and persisted state outliving the process.
-   - For brownfield UI refactors, inventory KeepAlive `id` collisions, dual-mounted rail/drawer splits, and apply `ux-design/references/art-direction-and-iteration.md` §4.
+   - For brownfield UI refactors (only when reshaping UI architecture), inventory KeepAlive `id` collisions, dual-mounted rail/drawer splits, and apply `ux-design/references/art-direction-and-iteration.md` §4.
 2. **Activate Required Domain Skills**: Load every domain `SKILL.md` touched by the blast radius (e.g., API + schema activates `backend` + `storage` + `testing`).
 3. **Reversibility-Gated Action**:
    - **Reversible internal changes** (in-repo callers/tests only): Print impact list, update all callers/tests together, run `deliver_gate`.
@@ -29,6 +29,7 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 7. **2-Failure Spiral**: After 2 failed fix attempts, freeze scope and inspect minimal repro + runtime state (`systematic-debugging`).
 
 ## Progressive Reference Loading
+Load only when executing a multi-module or contract-level refactor (skip for lookups or single-area diagnosis):
 | Task Facet | Load Reference |
 |---|---|
 | Alignment echo-back, risk-tiered review, API/DB/UI/CI impact matrices | `skills/change-impact/references/impact-matrix.md` |
