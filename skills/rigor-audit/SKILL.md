@@ -33,4 +33,9 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
   - **Canary Fail-Red**: every `*-before` fixture fails under default commands without hidden flags.
   - **Adversarial Ratchet**: run an adversarial pass after non-trivial writes; promote confirmed bugs into deterministic rules or property tests.
   - **Batch Isolation, Lock Order & Tenant Keys**: isolate per-item exceptions, enforce canonical lock order + bounded pools, and require `user_id`/`tenant_id` on idempotency keys.
+  - **Cross-Wave Integration & Real-Screenshot Check**: after parallel Swarm slices merge, verify cross-wave lifecycle/lock-order interactions (e.g., keep-alive vs. lazy-load cancellation); for UI audits, inspect real rendered screenshots rather than relying solely on DOM/CSS static checks.
 - Report every item as `PROVED` (with command) or `COUNTEREXAMPLE` (`file:line` + minimal reproducer).
+
+### 5. ROI Subtraction & Cost-Benefit Triage (`P8-01` & Ergonomics)
+- **3-Way Friction Triage & `Pain × Surface` Ranking**: classify UX/ergonomic or operational findings into (a) *Already Fixed / In Flight*, (b) *Genuine Defect* (ranked by `High-Frequency Pain × Blast Surface` into Quick Wins vs. Medium-Term Refactor), or (c) *Intentional Invariant* (preserve the underlying rule; add immediate UI/API feedback only).
+- **ROI Subtraction Gate**: before adopting heavy infrastructure (in-memory cooldown state machines, multi-tier circuit/price tables, greedy runtime layout engines, or full doc indexes), explicitly compare against a low-maintenance alternative (stateless short-TTL cache, precomputed data-driven JSON, or targeted index) and reject over-engineered state machines unless concrete failure data justifies the ongoing maintenance cost.

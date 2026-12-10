@@ -14,7 +14,7 @@
 ## 2. Remote / Async Boundary Inventory (`BND-xx`) & Failure Mechanics
 - Enumerate **every** remote, IPC, async, and external dependency in one inventory table (never omit third-party/ERP calls).
 - **Scope Rule**: Timeouts, bounded retries with backoff/jitter, and circuit breakers apply strictly to remote/IPC/async boundaries (`BND-xx`) — never wrap in-process modular monolith function calls in artificial network retries.
-- **Fail-Closed & Idempotency Classes**: Never silently return mock/empty data on dependency failure. Classify each `BND-xx` as (a) **State-mutating write** (`idempotency_key` + unique constraint/outbox), (b) **Read-only projection/notification** (at-least-once + consumer dedupe), or (c) **Non-compensable external side effect** (explicit reconciliation job + ops runbook).
+- **Fail-Closed & Idempotency Classes**: Never silently return mock/empty data on dependency failure. Classify each `BND-xx` as (a) **State-mutating write** (`idempotency_key` + unique constraint/outbox), (b) **Read-only projection/notification** (at-least-once + consumer dedupe), or (c) **Non-compensable external side effect** (explicit reconciliation job + ops runbook; never roll back an unknown submit outcome to a retryable failure or trip provider cooldown — persist unknown state for idempotent reconciliation).
 
 | BND-ID | Caller -> Target | Protocol / Versioning | Timeout & Retry | Idempotency / Reconciliation Class | Failure Behavior |
 |---|---|---|---|---|---|
