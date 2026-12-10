@@ -284,6 +284,51 @@ class TestHandoffGate(unittest.TestCase):
             rep_ok = handoff_gate.check_handoff(prd, arch, test_paths=[test_file])
             self.assertEqual(rep_ok["status"], "PASS")
 
+    def test_legacy_manifest_warns_and_baseline_suppresses(self) -> None:
+        import hashlib
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            prd = base / "prd.md"
+            arch = base / "arch.md"
+            manifest = base / "handoff.json"
+            prd.write_text("# PRD\n- CAP-01 Login\n", encoding="utf-8")
+            arch.write_text("# Arch\n- CAP-01 -> Auth\n", encoding="utf-8")
+            prd_sha = hashlib.sha256(prd.read_bytes()).hexdigest()[:16]
+            arch_sha = hashlib.sha256(arch.read_bytes()).hexdigest()[:16]
+            manifest.write_text(
+                json.dumps({"prd_sha256": prd_sha, "arch_sha256": arch_sha}),
+                encoding="utf-8",
+            )
+            rep = handoff_gate.check_handoff(prd, arch, manifest_path=manifest)
+            self.assertEqual(rep["status"], "PASS")
+            self.assertTrue(any(w["rule_id"] == "HANDOFF_LEGACY_MANIFEST" for w in rep["warnings"]))
+
+            manifest.write_text(json.dumps({"version": 1}), encoding="utf-8")
+            rep_bad = handoff_gate.check_handoff(prd, arch, manifest_path=manifest)
+            self.assertEqual(rep_bad["status"], "FAIL")
+            self.assertIn("HANDOFF_MANIFEST_INVALID", {f["rule_id"] for f in rep_bad["findings"]})
+
+            prd.write_text(
+                "# PRD\n- CAP-01 Login\n- PRD-01 Auth\n"
+                "| OQ-ID | Question | Default | Owner |\n"
+                "|---|---|---|---|\n"
+                "| OQ-01 | Q? | x | PM |\n",
+                encoding="utf-8",
+            )
+            rep_fail = handoff_gate.check_handoff(prd, arch)
+            self.assertEqual(rep_fail["status"], "FAIL")
+            baseline = base / "baseline.json"
+            rc_write = handoff_gate.main(
+                ["check", "--prd", str(prd), "--arch", str(arch), "--write-baseline", str(baseline)]
+            )
+            self.assertEqual(rc_write, 0)
+            rep_suppressed = handoff_gate.check_handoff(
+                prd, arch, baseline_path=baseline, baseline_root=base.name
+            )
+            self.assertEqual(rep_suppressed["status"], "PASS")
+            self.assertEqual(rep_suppressed["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

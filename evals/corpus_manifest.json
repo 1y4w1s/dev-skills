@@ -3668,6 +3668,48 @@
       "files": {
         "prompt.py": "def build_prompt(user_input: str) -> str:\n    safe = escape_prompt(user_input)\n    return f\"[Reference] {safe}\"\n"
       }
+    },
+    {
+      "case_id": "GT-317-SEC-BOLA-GUARD-FP",
+      "repo": "synthetic/sec",
+      "gate": "sec",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "routes.ts": "installAccountGuard(app);\napp.get('/items/:id', (req, res) => res.json({}));\n"
+      }
+    },
+    {
+      "case_id": "GT-318-SEC-BOLA-OTHER-ROUTER-TP",
+      "repo": "synthetic/sec",
+      "gate": "sec",
+      "expected_tp": true,
+      "expected_rule_ids": [
+        "SEC_APP_BOLA_MISSING_AUTHZ"
+      ],
+      "files": {
+        "routes.ts": "installAccountGuard(app);\nrouter.get('/items/:id', (req, res) => res.json({}));\n"
+      }
+    },
+    {
+      "case_id": "GT-319-SEC-SQL-ARG0-SAFE-FP",
+      "repo": "synthetic/sec",
+      "gate": "sec",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "repo.ts": "export function getMeta(db: any, t: any, req: any) {\n  return db.query(`SELECT * FROM ${t.meta} WHERE id = $1`, [req.params.id + '_x']);\n}\n"
+      }
+    },
+    {
+      "case_id": "GT-320-SEC-REGEX-EVAL-FP",
+      "repo": "synthetic/sec",
+      "gate": "sec",
+      "expected_tp": false,
+      "expected_rule_ids": [],
+      "files": {
+        "candidate-patch.ts": "export const PATH_RE = /\\beval\\s*\\(\\s*foo/;\n"
+      }
     }
   ]
 }

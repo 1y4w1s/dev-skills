@@ -5,28 +5,24 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
 
 # Frontend Engineering Skill
 
-## Scope Boundary
-- **Owns**: 6-state flows, URL state, AbortController races, motion, `tabular-nums`, CJK safety, gates/probes, L3c tables.
-- **Not owned**: Surface Mode, palette, branding (`skills/ux-design/SKILL.md`).
+## Scope & Precedence
+- **Owns**: 6-state flows, URL state, `AbortController` races, motion, `tabular-nums`, CJK safety, gates/probes, L3c tables. Visual direction: `skills/ux-design/SKILL.md`.
 - **Precedence**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`.
 
 ## Mandatory Engineering Invariants
-1. **Six-State Completeness**: handle `idle`, `loading`, `empty`, `partial`, `error` (recovery action), `success`.
+1. **Six-State Completeness**: handle `idle`, `loading`, `empty`, `partial`, `error` (with recovery), `success`.
 2. **Async Race & URL Safety**: cancel stale fetches via `AbortController`; keep filters/tabs/modals in URL params.
-3. **Motion Physics**: animate `transform`/`opacity`/`<=150ms` `filter: blur(2px)` only; ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover via `@media (hover: hover) and (pointer: fine)`.
-4. **Numeric & Layout Stability**: `tabular-nums` on numbers (`data-numeric`/`data-counter`/`.kpi-value`/`td.num`); guard `nowrap` with `ellipsis`/`.table-scroll <child>`; `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text; zero hover y-drift (`>2px`) or halfscreen action loss.
-5. **6-Point Self-Check**: native `<button>`/`<a>`, `Esc` close, focus trap/restore, compositor-only motion, `Keep-Alive` cleanup (`onDeactivated`/unmount), sanitized paste HTML + newlines.
-6. **High-Risk 4-Layer Guard**: guard billing/delete/submit with (a) async disabled lock, (b) scope label, (c) sync `ref` double-click lock, (d) IME `Enter` guard (`!e.isComposing && e.keyCode !== 229`).
-7. **Long-Running Jobs**: show real multi-stage progress and historical duration ranges; ban fake progress bars.
-8. **Deterministic Gates & Reachability (Native-First)**:
-   - **Reachability**: read router/manifest URLs, check proxy/auth, inspect live route screenshots first.
-   - **Freeze Lock**: `Tier 1R` follows `../ux-design/references/art-direction-and-iteration.md` §4 (reshape layout/tokens before Layer 2 snapshots).
-   - Run native gates (`check:architecture`, `check:contracts`, Vitest) + live browser first; fallback for standalone HTML:
-   - `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine` (exit `0`; syntax-only, + L3c).
-   - `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress` (5/5 viewports: `1440/820/375/320px + reduced-motion`, `>=44x44px` targets; disclose `SKIPPED_MISSING_RUNTIME` exit `3`).
-   - L3c: `Before/After` + `Anti-Slop & Probe` tables (`references/review-checklist.md`).
-9. **Overhaul / New-Page Preview-First**: extract data/actions only (drop old skeleton), build standalone real-data Before/After HTML preview, ban AI-slop (left color bars, purple-blue neon, static pulsing dots, repeated headings), refine by subtraction, edit prod only after sign-off.
-10. **Human-Habit Check**: verify (or give 30s checklist for) halfscreen layout, `F5` persistence, CJK IME `Enter`, drag-drop miss safety, `Ctrl+V` image/rich-text paste, theme/locale switch.
+3. **Motion Physics**: animate `transform`/`opacity`/`<=150ms` `filter: blur(2px)`; ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover via `@media (hover: hover) and (pointer: fine)`.
+4. **Numeric & Layout Stability**: `tabular-nums` (`data-numeric`/`.kpi-value`/`td.num`); guard `nowrap` (`ellipsis`/`.table-scroll <child>`); `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text; avoid hover y-drift (`>2px`) or half-screen primary action loss.
+5. **6-Point Self-Check**: native `<button>`/`<a>`, `Esc` close, focus trap/restore, compositor motion, `Keep-Alive` cleanup, sanitized paste HTML.
+6. **High-Risk 4-Layer Guard**: guard billing/delete/submit with async `aria-disabled` lock, scope label, sync `ref` lock, IME `Enter` guard (`!e.nativeEvent.isComposing && e.keyCode !== 229`), integer-cent inputs (never `type="number"`).
+7. **Long-Running Jobs**: show real multi-stage progress + observed duration range (and background completion cues when relevant); ban fake progress bars.
+8. **Deterministic Gates (Native-First, No Temp Installs)**:
+   - Run existing repo gates (`check:architecture`, `check:contracts`, Vitest/tsc) only if `package.json`/`node_modules` exist. **Never run `npm install` or temp `.typecheck/` dirs for standalone files.**
+   - Static gate: `python scripts/ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine`.
+   - Runtime probe (`.html`/URLs): `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress`.
+9. **Overhaul Preview-First**: extract data/actions only, build standalone Before/After HTML preview, edit prod only after sign-off.
+10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and design tokens; check only applicable flows (half-screen `820px` fold, IME `Enter`, clipboard/WeChat image paste, tab-switch completion cues, long-word/Cyrillic wrap — see `references/state-and-resilience.md`).
 
 ## Lazy-Loaded References
 - `references/motion-physics.md` — transitions, drawers, popovers, drag, reduced-motion.

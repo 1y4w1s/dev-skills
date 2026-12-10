@@ -1800,6 +1800,57 @@ class TestSecGate(unittest.TestCase):
             self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
             self.assertIn("SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED", rules)
 
+    def test_build_opener_open_without_ip_check_emits_ssrf_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "webhook.py"
+            fp.write_text(
+                "import urllib.request\n"
+                "class _NoRedirect(urllib.request.HTTPRedirectHandler):\n"
+                "    def redirect_request(self, req, fp, code, msg, headers, newurl):\n"
+                "        return None\n"
+                "def deliver(url: str, body: bytes):\n"
+                "    req = urllib.request.Request(url, data=body, method='POST')\n"
+                "    opener = urllib.request.build_opener(_NoRedirect())\n"
+                "    return opener.open(req, timeout=5)\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual({u.code for u in rep.unknowns}, {"SEC_SSRF_UNVALIDATED_DYNAMIC_URL"})
+
+    def test_d07_d08_d09_bola_sql_arg0_regex_eval_and_blind_spots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ok_ts = base / "routes.ts"
+            ok_ts.write_text(
+                "installAccountGuard(app);\n"
+                "app.get('/items/:id', async (req, res) => {\n"
+                "  return db.query('SELECT * FROM items WHERE id = $1', [req.params.id + '_x']);\n"
+                "});\n"
+                "router.get('/docs/:id', async (req, res) => {\n"
+                "  const u = scope.asUser(currentUserId);\n"
+                "  return db.query(`SELECT * FROM ${t.meta} WHERE id = $1`, [req.params.id]);\n"
+                "});\n"
+                "const PATH_RE = /\\beval\\s*\\(\\s*foo/;\n",
+                encoding="utf-8",
+            )
+            rep_ok = sec_gate.check_path_report(ok_ts, lang="en")
+            self.assertEqual(rep_ok.findings, [])
+            self.assertTrue(len(rep_ok.blind_spots) >= 1)
+
+            bad_ts = base / "bad_routes.ts"
+            bad_ts.write_text(
+                "installAccountGuard(app);\n"
+                "app.get('/ok/:id', (req, res) => res.json({}));\n"
+                "router.get('/leak/:id', (req, res) => res.json({}));\n"
+                "const sql = `SELECT * FROM users WHERE id = ${req.params.id}`;\n"
+                "db.query(sql);\n",
+                encoding="utf-8",
+            )
+            rep_bad = sec_gate.check_path_report(bad_ts, lang="en")
+            rules = {f.rule_id for f in rep_bad.findings}
+            self.assertIn("SEC_APP_BOLA_MISSING_AUTHZ", rules)
+            self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
+
 
 if __name__ == "__main__":
     unittest.main()

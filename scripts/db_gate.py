@@ -21,6 +21,7 @@ DB_RULE_IDS = (
     "DB_SELECT_STAR",
     "DB_UNSAFE_RLS_OR_DROP_ALL",
     "DB_GLOBAL_IDEMPOTENCY_KEY",
+    "DB_MIGRATION_PARAM_QUERY",
     "DB_DECODE_ERROR",
 )
 
@@ -440,7 +441,17 @@ def _scan_sql_file(
                             low[:72],
                         )
                     )
-            if not has_lock_timeout and not is_sqlite and not is_mysql:
+            m_alt_tbl = re.match(
+                r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([^\s;]+)",
+                low,
+                re.I,
+            )
+            is_new_table_rls = bool(
+                m_alt_tbl
+                and _norm_table_name(m_alt_tbl.group(1)) in created_tables
+                and re.search(r"\b(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY\b", low, re.I)
+            )
+            if not has_lock_timeout and not is_sqlite and not is_mysql and not is_new_table_rls:
                 findings.append(
                     Finding(
                         "DB_DDL_MISSING_LOCK_TIMEOUT",
@@ -566,6 +577,23 @@ def _scan_sql_file(
                             cleaned[: m_tbl.start()].count("\n") + 1,
                             messages["DB_UNSAFE_RLS_OR_DROP_ALL"],
                             f"PII table '{tbl_name}' missing ENABLE ROW LEVEL SECURITY",
+                        )
+                    )
+
+    if created_tables or re.search(r"\b(?:ALTER|DROP)\s+TABLE\b", cleaned, re.I):
+        for line_no, stmt in stmts:
+            low = stmt.strip()
+            if re.match(r"^(?:SELECT|INSERT|UPDATE|DELETE)\b", low, re.I):
+                no_str = re.sub(r"'(?:''|[^'])*'", "''", low)
+                if re.search(r"(?<!:):[A-Za-z_][A-Za-z0-9_]*|\$\d+", no_str):
+                    findings.append(
+                        Finding(
+                            "DB_MIGRATION_PARAM_QUERY",
+                            "error",
+                            rel_str,
+                            line_no,
+                            messages["DB_MIGRATION_PARAM_QUERY"],
+                            low[:72],
                         )
                     )
 

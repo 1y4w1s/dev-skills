@@ -717,6 +717,8 @@ def run_standard_gate_main(
     if hasattr(report, "warnings"):
         payload["warning_count"] = len(report.warnings)
         payload["warnings"] = [asdict(w) for w in report.warnings]
+    if hasattr(report, "blind_spots") and report.blind_spots:
+        payload["blind_spots"] = list(report.blind_spots)
     if args.format == "json":
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     elif args.format == "sarif":
@@ -728,6 +730,8 @@ def run_standard_gate_main(
         print(json.dumps(sarif, ensure_ascii=False, indent=2))
     elif report.status == "PASS":
         print(f"[PASS] {gate_label} gate clean ({args.lang}, {report.scanned_files} file(s))")
+        for note in getattr(report, "blind_spots", ()):
+            print(f"[NOTE] Blind spot: {note}")
     else:
         for f in report.findings:
             print(f"[FAIL] {f.rule_id} {f.file}:{f.line} - {f.message} ({f.detail})")
@@ -736,6 +740,8 @@ def run_standard_gate_main(
             print(f"[{tag}] {u.code} {u.file}:{u.line} - {u.detail}")
         if report.findings:
             print(f"Total findings: {len(report.findings)}")
+        for note in getattr(report, "blind_spots", ()):
+            print(f"[NOTE] Blind spot: {note}")
     if report.status == "ERROR":
         return 2
     if report.status == "FAIL" or (report.status == "UNKNOWN" and args.strict_unknown):

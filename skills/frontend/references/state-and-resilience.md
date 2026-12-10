@@ -22,6 +22,11 @@ Before marking any view done, test it against hostile data:
 - **Mobile-native viewport & input hygiene**: use `100dvh` (not `100vh`) for full-height shells, `padding-bottom: env(safe-area-inset-bottom)` on sticky bottom bars, and `font-size: max(16px, 1rem)` on `<input>`/`<select>`/`<textarea>` so mobile Safari never auto-zooms on focus.
 - **Loading width lock**: async submit buttons switching labels (e.g. `Generate` -> `Generating...`) must lock width or crossfade icons in-place so adjacent controls never shift.
 - **Scrollbar gutter hygiene**: avoid reserving a visible `scrollbar-gutter: stable` notch on full-bleed rows when the list does not overflow; use it only on scrolling containers where layout-shift prevention outweighs edge alignment.
+- **Scoped ergonomics (check only where applicable)**:
+  - Half-screen workbench (`1920` half-screen `~820px` fold): keep primary actions reachable without vertical clipping.
+  - Rich/chat/upload inputs: support clipboard image paste (`clipboardData.items`/`files`, e.g. WeChat screenshots) alongside sanitized HTML paste.
+  - Long-running jobs: surface tab-switch completion cues (`document.title` badge / `aria-live` / Notification when permitted).
+  - Multi-language/Cyrillic long strings: ensure `min-width: 0` + `overflow-wrap: anywhere` so Russian/German/CJK text wraps instead of overflowing.
 
 ## 3. Mandatory Frontend Review Output Format
 Every UI/frontend review must report concrete changes in this table (no vague praise):

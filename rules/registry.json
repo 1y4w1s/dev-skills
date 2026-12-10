@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total_rules": 123,
+  "total_rules": 125,
   "rules": [
     {
       "id": "BROKEN_LINK",
@@ -1285,6 +1285,17 @@
       "help_uri": "docs/rules.md#db_global_idempotency_key"
     },
     {
+      "id": "DB_MIGRATION_PARAM_QUERY",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_migration_param_query"
+    },
+    {
       "id": "BE_JSONB_STRINGIFY_EQUALITY",
       "gate": "be_gate",
       "domain": "backend",
@@ -1392,6 +1403,17 @@
       "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#ui_hover_layout_shift"
+    },
+    {
+      "id": "UI_HIGH_RISK_FORM_GUARD",
+      "gate": "ui_gate",
+      "domain": "ui",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#ui_high_risk_form_guard"
     },
     {
       "id": "AI_PROMPT_USER_INJECTION_DELIM",

@@ -57,6 +57,7 @@ Auto-generated canonical reference for all declared `dev-skills` gate rules.
 | <a id="db_destructive_ddl"></a>`DB_DESTRUCTIVE_DDL` | Avoid destructive DROP TABLE/COLUMN or TRUNCATE in migrations; use expand-contract after zero readers remain |
 | <a id="db_float_money_column"></a>`DB_FLOAT_MONEY_COLUMN` | Never use FLOAT/REAL/DOUBLE for monetary or balance columns; use integer minor units or NUMERIC |
 | <a id="db_global_idempotency_key"></a>`DB_GLOBAL_IDEMPOTENCY_KEY` | Idempotency key UNIQUE constraint lacks tenant/user scope; scope it with user_id/tenant_id |
+| <a id="db_migration_param_query"></a>`DB_MIGRATION_PARAM_QUERY` | Migration SQL mixes DDL with parameterized DML/query placeholders (:param or $N); keep queries out of migration scripts |
 | <a id="db_not_null_without_default"></a>`DB_NOT_NULL_WITHOUT_DEFAULT` | Avoid ALTER TABLE ... ADD COLUMN NOT NULL without DEFAULT or NOT VALID; backfill first |
 | <a id="db_select_star"></a>`DB_SELECT_STAR` | Avoid SELECT * in production queries/views; enumerate columns explicitly |
 | <a id="db_unsafe_dml_no_where"></a>`DB_UNSAFE_DML_NO_WHERE` | DELETE or UPDATE without a WHERE clause risks wiping or corrupting the entire table |
@@ -119,6 +120,7 @@ Auto-generated canonical reference for all declared `dev-skills` gate rules.
 | <a id="ui_external_css_import"></a>`UI_EXTERNAL_CSS_IMPORT` | External CSS @import loads third-party stylesheet at runtime; bundle locally or verify integrity |
 | <a id="ui_giant_component_or_mixed_concerns"></a>`UI_GIANT_COMPONENT_OR_MIXED_CONCERNS` | Component >250 lines mixes network fetch, state hooks, and JSX; extract hooks or subcomponents |
 | <a id="ui_hover_layout_shift"></a>`UI_HOVER_LAYOUT_SHIFT` | Hover style mutates layout geometry (border-width, padding, margin, font-size, width/height) |
+| <a id="ui_high_risk_form_guard"></a>`UI_HIGH_RISK_FORM_GUARD` | Monetary input uses type='number' or loading button uses native disabled without aria-disabled/aria-busy |
 | <a id="ui_ime_enter_unsafe"></a>`UI_IME_ENTER_UNSAFE` | Enter key handler triggers submit/action without IME isComposing/keyCode 229 guard |
 | <a id="ui_img_missing_alt"></a>`UI_IMG_MISSING_ALT` | <img> is missing an alt attribute (use alt="" for decorative images) |
 | <a id="ui_javascript_href"></a>`UI_JAVASCRIPT_HREF` | Never use javascript: URLs in href; use a <button> handler or an allowlisted https:/http:/relative URL |

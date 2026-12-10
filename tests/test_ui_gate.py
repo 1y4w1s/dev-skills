@@ -208,6 +208,7 @@ class TestUiGate(unittest.TestCase):
                     "UI_KEEPALIVE_UNGATED_EFFECT",
                     "UI_PASTE_UNSANITIZED_HTML",
                     "UI_HOVER_LAYOUT_SHIFT",
+                    "UI_HIGH_RISK_FORM_GUARD",
                 },
             )
             details = {f.detail for f in findings}
@@ -1201,6 +1202,68 @@ class TestUiGate(unittest.TestCase):
             self.assertIn("owner", entry)
             self.assertIn("status", entry)
             self.assertIn(f'id="{entry["id"].lower()}"', rules_md)
+
+    def test_high_risk_form_guard_catches_number_money_and_loading_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "BadPay.tsx"
+            bad.write_text(
+                "export function BadPay({ loading }: { loading: boolean }) {\n"
+                "  return (\n"
+                "    <form>\n"
+                "      <input type='number' name='amount' />\n"
+                "      <button type='submit' disabled={loading}>Pay</button>\n"
+                "    </form>\n"
+                "  );\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            bad_rules = [f.rule_id for f in ui_gate.check_path(bad, lang="en")]
+            self.assertEqual(
+                bad_rules,
+                ["UI_HIGH_RISK_FORM_GUARD", "UI_HIGH_RISK_FORM_GUARD"],
+            )
+
+            clean = Path(tmp) / "CleanPay.tsx"
+            clean.write_text(
+                "export function CleanPay({ loading }: { loading: boolean }) {\n"
+                "  return (\n"
+                "    <form>\n"
+                "      <input type='text' inputMode='decimal' name='amount' />\n"
+                "      <input type='number' name='seats' />\n"
+                "      <button type='submit' aria-disabled={loading} "
+                "aria-busy={loading}>Pay</button>\n"
+                "    </form>\n"
+                "  );\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path(clean, lang="en"), [])
+
+    def test_declared_css_vars_allowed_under_strict_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "motion.css").write_text(
+                ":root { --gap: 16px; --s: 0.98; --m-fast: 120ms; }\n"
+                ".ok { transition: var(--m-fast) opacity; transform: scale(var(--s)); }\n",
+                encoding="utf-8",
+            )
+            (base / "view.html").write_text(
+                "<div class='mt-(--gap) scale-[var(--s)]'></div>\n",
+                encoding="utf-8",
+            )
+            rep_ok = ui_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_ok.status, "PASS")
+            self.assertEqual(rep_ok.findings, [])
+            self.assertEqual(rep_ok.unknowns, [])
+
+            zero_css = base / "zero.css"
+            zero_css.write_text(
+                ":root { --z: 0; }\n.bad { transform: scale(var(--z)); }\n",
+                encoding="utf-8",
+            )
+            rep_zero = ui_gate.check_path_report(zero_css, lang="en")
+            self.assertEqual(rep_zero.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_zero.findings], ["UI_SCALE_ZERO"])
 
 
 if __name__ == "__main__":

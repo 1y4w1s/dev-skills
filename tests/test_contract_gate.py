@@ -98,6 +98,30 @@ class TestContractGate(unittest.TestCase):
                 ["CONTRACT_ARCH_BOUNDARY_VIOLATION"] * 2,
             )
 
+    def test_skips_test_and_fixture_files_unless_include_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "virtual-list-boundary.test.mjs").write_text(
+                "const x = process.env.ONLY_TEST_ENV;\n", encoding="utf-8"
+            )
+            (base / "sub").mkdir()
+            (base / "sub" / "helper.spec.ts").write_text(
+                "const y = process.env.TEST_HELPER_ENV;\n", encoding="utf-8"
+            )
+            (base / "__tests__").mkdir()
+            (base / "__tests__" / "helper.ts").write_text(
+                "const z = process.env.TEST_HELPER_ENV;\n", encoding="utf-8"
+            )
+            (base / ".env.example").write_text("PORT=3000\n", encoding="utf-8")
+            (base / "prod.ts").write_text("const p = process.env.PORT;\n", encoding="utf-8")
+            rep_default = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_default.status, "PASS")
+            self.assertEqual(rep_default.scanned_files, 1)
+
+            rep_inc = contract_gate.check_path_report(base, lang="en", include_tests=True)
+            self.assertEqual(rep_inc.status, "FAIL")
+            self.assertEqual(rep_inc.scanned_files, 3)
+
     def test_openapi_ts_schema_field_drift_detected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

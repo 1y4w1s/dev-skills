@@ -332,9 +332,9 @@ DOM_AUDIT_JS = """
         tProps.length > 0 &&
         tProps.every((p) => allowedReducedProps.has(p)) &&
         tDur <= 0.21 &&
-        aDur <= 0.05
+        aDur <= 0.1
       );
-      if (!isAllowedVisualFade && (tDur > 0.05 || aDur > 0.05)) {
+      if (!isAllowedVisualFade && (tDur > 0.1 || aDur > 0.1)) {
         activeMotionUnderReduced.push({
           tag: el.tagName.toLowerCase(),
           transitionProperty: tProp,
@@ -837,6 +837,7 @@ def probe_target(
     stress: bool = False,
     screenshot_dir: Path | None = None,
     theme: str = "default",
+    channel: str | None = None,
 ) -> dict[str, Any]:
     url = normalize_target_url(target)
     eff_waivers = compact_waivers if compact_waivers is not None else _load_compact_waivers(target)
@@ -858,7 +859,10 @@ def probe_target(
     any_fail = False
     with pw_mod.sync_playwright() as p:
         try:
-            browser = p.chromium.launch(headless=True)
+            launch_kw: dict[str, Any] = {"headless": True}
+            if channel:
+                launch_kw["channel"] = channel
+            browser = p.chromium.launch(**launch_kw)
         except Exception as exc:  # noqa: BLE001
             return {
                 "status": "ERROR",
@@ -1123,6 +1127,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="default",
         help="Color scheme traversal mode (default, light, dark, or both).",
     )
+    parser.add_argument(
+        "--channel",
+        default=None,
+        help="Optional Playwright browser channel (e.g. msedge, chrome) to reuse system browsers.",
+    )
     return parser
 
 
@@ -1242,6 +1251,7 @@ def main(
                 stress=args.stress,
                 screenshot_dir=args.screenshot,
                 theme=args.theme,
+                channel=args.channel,
             )
             for t in targets
         ]

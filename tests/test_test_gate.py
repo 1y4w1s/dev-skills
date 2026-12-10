@@ -338,6 +338,30 @@ class TestTestGate(unittest.TestCase):
             self.assertEqual(rep_mock.status, "PASS")
             self.assertEqual([w.rule_id for w in rep_mock.warnings], ["TEST_OVERMOCKED_CORE"])
 
+            passthrough_spy = base / "spy.spec.ts"
+            passthrough_spy.write_text(
+                "it('observes real objects', () => {\n"
+                "  vi.spyOn(qc, 'invalidateQueries');\n"
+                "  vi.spyOn(notify, 'success');\n"
+                "  vi.spyOn(audit, 'record');\n"
+                "  expect(res).toBe(2);\n"
+                "});\n"
+            )
+            rep_spy = test_gate.check_path_report(passthrough_spy, lang="en")
+            self.assertEqual(rep_spy.warnings, [])
+
+            stubbed_spy = base / "stub_spy.spec.ts"
+            stubbed_spy.write_text(
+                "it('stubs', () => {\n"
+                "  vi.spyOn(a, 'f').mockReturnValue(1);\n"
+                "  vi.spyOn(b, 'g').mockResolvedValue(2);\n"
+                "  vi.spyOn(c, 'h').mockImplementation(() => 3);\n"
+                "  expect(res).toBe(2);\n"
+                "});\n"
+            )
+            rep_stub = test_gate.check_path_report(stubbed_spy, lang="en")
+            self.assertEqual([w.rule_id for w in rep_stub.warnings], ["TEST_OVERMOCKED_CORE"])
+
 
 if __name__ == "__main__":
     unittest.main()

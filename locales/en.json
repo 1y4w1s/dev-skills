@@ -128,6 +128,7 @@
     "SEC_CLIENT_BUNDLE_SECRET": "Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle",
     "SEC_SECRET_LITERAL": "Hardcoded secret, API key, or bearer token literal detected",
     "DB_GLOBAL_IDEMPOTENCY_KEY": "Idempotency key UNIQUE constraint lacks tenant/user scope; scope it with user_id/tenant_id",
+    "DB_MIGRATION_PARAM_QUERY": "Migration SQL mixes DDL with parameterized DML/query placeholders (:param or $N); keep queries out of migration scripts",
     "BE_JSONB_STRINGIFY_EQUALITY": "JSON.stringify equality fails on JSONB key-order normalization; use deep equality",
     "BE_BATCH_UNISOLATED_LOOP": "Worker/batch loop executes async I/O without per-item try/catch isolation",
     "BE_RAW_ERROR_LEAK": "Raw internal error message or stack trace leaked in HTTP response",
@@ -137,6 +138,7 @@
     "UI_KEEPALIVE_UNGATED_EFFECT": "KeepAlive component effect/listener lacks deactivation or cleanup guard",
     "UI_PASTE_UNSANITIZED_HTML": "Clipboard HTML inserted into DOM without sanitization",
     "UI_HOVER_LAYOUT_SHIFT": "Hover style mutates layout geometry (border-width, padding, margin, font-size, width/height)",
+    "UI_HIGH_RISK_FORM_GUARD": "Monetary input uses type='number' or loading button uses native disabled without aria-disabled/aria-busy",
     "AI_PROMPT_USER_INJECTION_DELIM": "Unescaped user input interpolated into delimiter-structured prompt template"
   }
 }

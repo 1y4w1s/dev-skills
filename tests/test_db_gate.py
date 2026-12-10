@@ -32,6 +32,7 @@ class TestDbGate(unittest.TestCase):
                 "DB_DECODE_ERROR",
                 "DB_UNSAFE_RLS_OR_DROP_ALL",
                 "DB_GLOBAL_IDEMPOTENCY_KEY",
+                "DB_MIGRATION_PARAM_QUERY",
             }
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
 
@@ -168,6 +169,46 @@ class TestDbGate(unittest.TestCase):
                 "CREATE INDEX idx_memo_creator ON memo (creator_id);\n", encoding="utf-8"
             )
             self.assertEqual(db_gate.check_path_report(base, lang="en").status, "PASS")
+
+    def test_migration_param_query_catches_mixed_ddl_and_allows_pg_cast(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "001_orders.sql"
+            bad.write_text(
+                "CREATE TABLE orders (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL);\n"
+                "SELECT id FROM orders WHERE user_id = :user_id;\n",
+                encoding="utf-8",
+            )
+            rep_bad = db_gate.check_path_report(bad, lang="en")
+            self.assertEqual(rep_bad.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_bad.findings], ["DB_MIGRATION_PARAM_QUERY"])
+
+            clean = Path(tmp) / "002_orders.sql"
+            clean.write_text(
+                "CREATE TABLE orders (id BIGINT PRIMARY KEY, "
+                "created_at TIMESTAMPTZ DEFAULT now()::timestamptz);\n"
+                "SELECT id, '2026-01-01T12:00:00' FROM orders;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(clean, lang="en").status, "PASS")
+
+    def test_rls_on_newly_created_table_exempt_from_lock_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            new_rls = Path(tmp) / "003_rls_new.sql"
+            new_rls.write_text(
+                "CREATE TABLE accounts (id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL);\n"
+                "ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(new_rls, lang="en").status, "PASS")
+
+            old_rls = Path(tmp) / "004_rls_existing.sql"
+            old_rls.write_text(
+                "ALTER TABLE existing_accounts ENABLE ROW LEVEL SECURITY;\n",
+                encoding="utf-8",
+            )
+            rep_old = db_gate.check_path_report(old_rls, lang="en")
+            self.assertEqual(rep_old.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_old.findings], ["DB_DDL_MISSING_LOCK_TIMEOUT"])
 
 
 if __name__ == "__main__":

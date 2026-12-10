@@ -151,6 +151,12 @@ class GateReport:
     unknowns: list[UnknownItem]
     warnings: list[Finding] = field(default_factory=list)
     engine: str = "ast_only"
+    blind_spots: list[str] = field(
+        default_factory=lambda: [
+            "Cross-layer business logic and multi-step session state are outside "
+            "static AST scope; review manually."
+        ]
+    )
 
 
 def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
@@ -1020,6 +1026,8 @@ def _scan_python(
             cname.lower().endswith(("session", "asyncclient", "client", "clientsession"))
         ):
             return True
+        if cname == "urllib.request.build_opener":
+            return True
         return False
 
     has_ip_token = _has_any_ip_prop_token(text)
@@ -1872,6 +1880,7 @@ def _scan_python(
                             ".head",
                             ".request",
                             ".urlopen",
+                            ".open",
                         )
                     ):
                         if fname.endswith(".request"):
@@ -2838,6 +2847,7 @@ def _scan_js_ts(
                         ln_no,
                         f"Unanchored path prefix {recv}.startsWith({val!r})",
                     )
+    sql_var_exprs: dict[str, str] = {}
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
         eff_line = line
@@ -2866,6 +2876,7 @@ def _scan_js_ts(
         if m_assign:
             lhs = m_assign.group(1)
             rhs = m_assign.group(2).strip().rstrip(";")
+            sql_var_exprs[lhs] = rhs
             rhs_root = rhs.split(".", 1)[0].strip()
             if (
                 "`" in eff_raw
@@ -2894,10 +2905,15 @@ def _scan_js_ts(
                     f"Blocklist-only authorization !{cname}; use explicit allowlist",
                 )
         if not _is_test_rel(rel):
-            if re.search(r"\bnew\s+Function\s*\(", line):
+            code_eval_line = re.sub(
+                r"(?<![A-Za-z0-9_$\)])/(?:\\.|[^/\\\n])+/[dgimsuvy]*",
+                " ",
+                _strip_c_strings_keep_lines(line),
+            )
+            if re.search(r"\bnew\s+Function\s*\(", code_eval_line):
                 add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
-            if re.search(r"\beval\s*\(\s*[A-Za-z_$]", line) or re.search(
-                r"\bvm\.runIn(?:New|This)Context\s*\(", line
+            if re.search(r"\beval\s*\(\s*[A-Za-z_$]", code_eval_line) or re.search(
+                r"\bvm\.runIn(?:New|This)Context\s*\(", code_eval_line
             ):
                 add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic eval()/vm.runIn*Context()")
         if re.search(r"\bMath\.random\s*\(", line) and SECRET_NAME_RE.search(line):
@@ -2955,11 +2971,46 @@ def _scan_js_ts(
                 cl_sq.strip(),
             ):
                 continue
-            first_sq_arg = cl_sq.split(",", 1)[0].strip()
+            depth_sq = 0
+            in_q_sq: str | None = None
+            split_at = len(cl_sq)
+            for ci, ch in enumerate(cl_sq):
+                if in_q_sq is not None:
+                    if ch == "\\" and ci + 1 < len(cl_sq):
+                        continue
+                    if ch == in_q_sq and cl_sq[ci - 1 : ci] != "\\":
+                        in_q_sq = None
+                    continue
+                if ch in ("'", '"', "`"):
+                    in_q_sq = ch
+                elif ch in "([{":
+                    depth_sq += 1
+                elif ch in ")]}":
+                    depth_sq = max(0, depth_sq - 1)
+                elif ch == "," and depth_sq == 0:
+                    split_at = ci
+                    break
+            first_sq_arg = cl_sq[:split_at].strip()
             first_sq_root = first_sq_arg.split(".", 1)[0].strip()
+            expr_sq = (
+                sql_var_exprs.get(first_sq_arg, first_sq_arg)
+                if re.fullmatch(r"[A-Za-z_$][\w$]*", first_sq_arg)
+                else first_sq_arg
+            )
+            has_unsafe_interp = False
+            if ("$" + "{") in expr_sq:
+                interps = re.findall(r"\$\{([^}]+)\}", expr_sq)
+                has_unsafe_interp = any(
+                    not re.fullmatch(
+                        r"(?:t|tbl|tables|schema|db_tables|tableMap)\.[A-Za-z_]\w*|TABLE_[A-Z0-9_]+",
+                        expr.strip(),
+                    )
+                    or expr.strip().split(".", 1)[0] in tainted_js_vars
+                    for expr in interps
+                )
             if (
-                ("$" + "{") in cl_sq
-                or "+" in cl_sq
+                has_unsafe_interp
+                or "+" in expr_sq
                 or first_sq_arg in tainted_js_vars
                 or first_sq_root in tainted_js_vars
             ):
@@ -3060,11 +3111,25 @@ def _scan_js_ts(
                 "cors({ origin: *, credentials: true })",
             )
     if not _is_test_rel(rel):
+        guarded_routers: set[str] = set()
+        for mg in re.finditer(
+            r"\binstallAccountGuard\s*\(\s*([A-Za-z_$][\w$]*)\b",
+            cleaned,
+        ):
+            guarded_routers.add(mg.group(1))
+        for mg in re.finditer(
+            r"\b([A-Za-z_$][\w$]*)\.(?:use|addHook)\s*\([^)]*(?:auth|guard|session|tenant|requireAuth|installAccountGuard)",
+            cleaned,
+            re.IGNORECASE,
+        ):
+            guarded_routers.add(mg.group(1))
         for m_route in re.finditer(
-            r"\b(?:app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]*\/:[a-zA-Z_]*id\b[^'\"]*)['\"]\s*,",
+            r"\b(app|router|fastify)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]*\/:[a-zA-Z_]*id\b[^'\"]*)['\"]\s*,",
             text,
             re.IGNORECASE,
         ):
+            if m_route.group(1) in guarded_routers:
+                continue
             ln = text[: m_route.start()].count("\n") + 1
             open_p = text.find("(", m_route.start())
             end_p = _extract_balanced_call(text, open_p) if open_p != -1 else -1
@@ -3077,7 +3142,9 @@ def _scan_js_ts(
             if (
                 not BOLA_AUTHZ_RE.search(code_tail)
                 and not re.search(
-                    r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId)\b",
+                    r"\b(?:req\.(?:user|auth|session)|requireAuth|authMiddleware|tenantId|ownerId|userId|"
+                    r"currentUserId|installAccountGuard)\b|scope\.asUser|service\.own|"
+                    r"FORCE\s+(?:RLS|ROW\s+LEVEL\s+SECURITY)",
                     code_tail,
                 )
                 and not _js_snip_has_authz_helper(
@@ -3087,7 +3154,7 @@ def _scan_js_ts(
                 add(
                     "SEC_APP_BOLA_MISSING_AUTHZ",
                     ln,
-                    f"Route '{m_route.group(1)}' handler missing auth/tenant ownership check",
+                    f"Route '{m_route.group(2)}' handler missing auth/tenant ownership check",
                 )
         if "@Controller" in text:
             for m_nest in re.finditer(
@@ -4287,6 +4354,7 @@ def main(argv: list[str] | None = None) -> int:
                 "findings": [asdict(f) for f in findings],
                 "unknowns": [asdict(u) for u in rep.unknowns],
                 "warnings": [asdict(w) for w in rep.warnings],
+                "blind_spots": list(rep.blind_spots),
             }
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         elif args.format == "sarif":
@@ -4307,6 +4375,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - [UNKNOWN:{u.code}] {u.file}:{u.line} {u.detail}")
             for w in rep.warnings:
                 print(f"  - [WARNING:{w.rule_id}] {w.file}:{w.line} {w.message} ({w.detail})")
+            for note in rep.blind_spots:
+                print(f"  - [NOTE] Blind spot: {note}")
         if status == "FAIL" or (status == "UNKNOWN" and args.strict_unknown):
             return 1
         return 0

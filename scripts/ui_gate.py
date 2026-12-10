@@ -67,6 +67,7 @@ UI_RULE_IDS = (
     "UI_KEEPALIVE_UNGATED_EFFECT",
     "UI_PASTE_UNSANITIZED_HTML",
     "UI_HOVER_LAYOUT_SHIFT",
+    "UI_HIGH_RISK_FORM_GUARD",
 )
 
 _HOVER_SHIFT_CSS_PROPS = {
@@ -116,6 +117,7 @@ REFLOW_PROPS = {
 }
 REDUCED_MOTION_RE = re.compile(r"prefers-reduced-motion\s*:\s*reduce", re.IGNORECASE)
 CSS_DURATION_RE = re.compile(r"(?<![a-z0-9_.-])(\d+(?:\.\d+)?|\.\d+)(m?s)\b", re.IGNORECASE)
+CSS_VAR_REF_RE = re.compile(r"var\(\s*(--[a-z0-9_-]+)\s*(?:,[^)]*)?\)", re.IGNORECASE)
 TW_DURATION_ARB_RE = re.compile(r"^duration-\[([^\]]+)\]$", re.IGNORECASE)
 OFF_SCALE_TW_VAR_RE = re.compile(
     r"^-?(?:m|mt|mr|mb|ml|mx|my|p|pt|pr|pb|pl|px|py|gap|gap-x|gap-y|space-x|space-y)-\((--[^)]+)\)$"
@@ -561,18 +563,23 @@ def _parse_css_transition_part(part_lower: str) -> tuple[str, float | None]:
     first_dur = _first_duration_ms(cleaned)
     dur_ms = None if ("var(" in cleaned and first_dur is None) else (first_dur or 0.0)
     prop_name = "all"
+    first_var: str | None = None
     for tok in cleaned.split():
         if tok == "none":
             return "none", 0.0
         if tok.startswith("var("):
-            prop_name = tok
-            break
+            if first_var is None:
+                first_var = tok
+            continue
         if tok in CSS_TIMING_KEYWORDS or "(" in tok:
             continue
         if CSS_DURATION_RE.fullmatch(tok) or tok == "0":
             continue
         prop_name = tok
         break
+    else:
+        if first_var is not None:
+            prop_name = first_var
     return prop_name, dur_ms
 
 
@@ -605,10 +612,16 @@ def _check_css_text(
     messages: dict[str, str],
     wrapped_classes: set[str] | None = None,
     extra_scroll_wrappers: set[str] | None = None,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     blocks = _iter_css_blocks(css_text, base_line)
     scroll_wrappers = _collect_scroll_wrapper_classes(blocks) | (extra_scroll_wrappers or set())
     wrapped = wrapped_classes or set()
+    local_vars = dict(defined_css_vars or {})
+    for blk in blocks:
+        for _b_ln, b_prop, b_val in blk.decls:
+            if b_prop.startswith("--") and b_val.strip():
+                local_vars[b_prop.lower()] = b_val.strip().lower()
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
     cleaned_for_import = strip_css_comments(css_text)
@@ -677,6 +690,28 @@ def _check_css_text(
                     paired_dur = dur_list[idx % len(dur_list)] if dur_list else ""
                     dur_ms = _parse_css_duration_or_default(paired_dur)
                     if "var(" in p_name:
+                        var_refs = CSS_VAR_REF_RE.findall(p_name)
+                        if var_refs and all(v.lower() in local_vars for v in var_refs):
+                            resolved_p = local_vars[var_refs[0].lower()]
+                            if resolved_p != "all" and resolved_p not in REFLOW_PROPS:
+                                continue
+                            if dur_ms is not None and dur_ms > 1.0:
+                                rid = (
+                                    "UI_TRANSITION_ALL"
+                                    if resolved_p == "all"
+                                    else "UI_REFLOW_ANIMATION"
+                                )
+                                findings.append(
+                                    UiFinding(
+                                        rid,
+                                        "error",
+                                        rel_file,
+                                        line_no,
+                                        messages[rid],
+                                        f"{prop}: {p_name}",
+                                    )
+                                )
+                            continue
                         if dur_ms is None or dur_ms > 1.0:
                             unknowns.append(
                                 UiFinding(
@@ -738,6 +773,37 @@ def _check_css_text(
                     if p_name == "none":
                         continue
                     if "var(" in p_name:
+                        var_refs = CSS_VAR_REF_RE.findall(p_name)
+                        if var_refs and all(v.lower() in local_vars for v in var_refs):
+                            r_part = local_vars[var_refs[0].lower()]
+                            rp_name, r_dur = _parse_css_transition_part(r_part)
+                            if rp_name == "none" or (
+                                rp_name != "all"
+                                and rp_name not in REFLOW_PROPS
+                                and "var(" not in rp_name
+                            ):
+                                continue
+                            if (
+                                r_dur is not None
+                                and r_dur > 1.0
+                                and (rp_name == "all" or rp_name in REFLOW_PROPS)
+                            ):
+                                rid = (
+                                    "UI_TRANSITION_ALL"
+                                    if rp_name == "all"
+                                    else "UI_REFLOW_ANIMATION"
+                                )
+                                findings.append(
+                                    UiFinding(
+                                        rid,
+                                        "error",
+                                        rel_file,
+                                        line_no,
+                                        messages[rid],
+                                        f"{prop}: {part}",
+                                    )
+                                )
+                                continue
                         if dur_ms is None or dur_ms > 1.0:
                             unknowns.append(
                                 UiFinding(
@@ -807,6 +873,25 @@ def _check_css_text(
                         )
                         break
                     if _has_dynamic_or_unresolved_scale(arg):
+                        var_refs = CSS_VAR_REF_RE.findall(arg)
+                        if (
+                            var_refs
+                            and "calc(" not in arg
+                            and all(v.lower() in local_vars for v in var_refs)
+                        ):
+                            if any(_is_zero_scale_value(local_vars[v.lower()]) for v in var_refs):
+                                findings.append(
+                                    UiFinding(
+                                        "UI_SCALE_ZERO",
+                                        "error",
+                                        rel_file,
+                                        line_no,
+                                        messages["UI_SCALE_ZERO"],
+                                        f"{prop}: {val}",
+                                    )
+                                )
+                                break
+                            continue
                         unknowns.append(
                             UiFinding(
                                 "UI_SCALE_ZERO",
@@ -831,16 +916,34 @@ def _check_css_text(
                         )
                     )
                 elif _has_dynamic_or_unresolved_scale(val_lower):
-                    unknowns.append(
-                        UiFinding(
-                            "UI_SCALE_ZERO",
-                            "unknown",
-                            rel_file,
-                            line_no,
-                            messages["UI_SCALE_ZERO"],
-                            f"{prop}: {val}",
+                    var_refs = CSS_VAR_REF_RE.findall(val_lower)
+                    if (
+                        var_refs
+                        and "calc(" not in val_lower
+                        and all(v.lower() in local_vars for v in var_refs)
+                    ):
+                        if any(_is_zero_scale_value(local_vars[v.lower()]) for v in var_refs):
+                            findings.append(
+                                UiFinding(
+                                    "UI_SCALE_ZERO",
+                                    "error",
+                                    rel_file,
+                                    line_no,
+                                    messages["UI_SCALE_ZERO"],
+                                    f"{prop}: {val}",
+                                )
+                            )
+                    else:
+                        unknowns.append(
+                            UiFinding(
+                                "UI_SCALE_ZERO",
+                                "unknown",
+                                rel_file,
+                                line_no,
+                                messages["UI_SCALE_ZERO"],
+                                f"{prop}: {val}",
+                            )
                         )
-                    )
 
             if prop == "white-space" and "nowrap" in val_lower:
                 sel_classes = CLASS_SELECTOR_RE.findall(selector)
@@ -873,6 +976,7 @@ def _check_class_tokens(
     line_no: int,
     messages: dict[str, str],
     ancestor_has_overflow_guard: bool = False,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
@@ -938,16 +1042,35 @@ def _check_class_tokens(
                         )
                     )
                 elif _has_dynamic_or_unresolved_scale(raw_scale):
-                    unknowns.append(
-                        UiFinding(
-                            "UI_SCALE_ZERO",
-                            "unknown",
-                            rel_file,
-                            line_no,
-                            messages["UI_SCALE_ZERO"],
-                            tok,
+                    var_refs = CSS_VAR_REF_RE.findall(raw_scale)
+                    if (
+                        defined_css_vars
+                        and var_refs
+                        and "calc(" not in raw_scale.lower()
+                        and all(v.lower() in defined_css_vars for v in var_refs)
+                    ):
+                        if any(_is_zero_scale_value(defined_css_vars[v.lower()]) for v in var_refs):
+                            findings.append(
+                                UiFinding(
+                                    "UI_SCALE_ZERO",
+                                    "error",
+                                    rel_file,
+                                    line_no,
+                                    messages["UI_SCALE_ZERO"],
+                                    tok,
+                                )
+                            )
+                    else:
+                        unknowns.append(
+                            UiFinding(
+                                "UI_SCALE_ZERO",
+                                "unknown",
+                                rel_file,
+                                line_no,
+                                messages["UI_SCALE_ZERO"],
+                                tok,
+                            )
                         )
-                    )
         elif base_tok == "whitespace-nowrap" and not has_nowrap_guard:
             findings.append(
                 UiFinding(
@@ -978,6 +1101,21 @@ def _check_class_tokens(
                 continue
             vm = OFF_SCALE_TW_VAR_RE.match(base_tok)
             if vm:
+                var_name = vm.group(1).lower()
+                if defined_css_vars and var_name in defined_css_vars:
+                    px_val = _eval_const_expr(defined_css_vars[var_name], "px")
+                    if px_val is not None and abs(px_val % 4) > 1e-9:
+                        findings.append(
+                            UiFinding(
+                                "UI_OFF_SCALE_SPACING",
+                                "error",
+                                rel_file,
+                                line_no,
+                                messages["UI_OFF_SCALE_SPACING"],
+                                tok,
+                            )
+                        )
+                    continue
                 unknowns.append(
                     UiFinding(
                         "UI_OFF_SCALE_SPACING",
@@ -1287,12 +1425,19 @@ def _check_template_html(
     base_line: int,
     messages: dict[str, str],
     extra_scroll_wrappers: set[str] | None = None,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     pre = _TemplateCollector(base_line=base_line)
     pre.feed(html_text)
     local_wrappers = set(extra_scroll_wrappers or set())
+    local_vars = dict(defined_css_vars or {})
     for style_line, css_body in pre.style_blocks:
-        local_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(css_body, style_line))
+        blocks = _iter_css_blocks(css_body, style_line)
+        local_wrappers |= _collect_scroll_wrapper_classes(blocks)
+        for blk in blocks:
+            for _b_ln, b_prop, b_val in blk.decls:
+                if b_prop.startswith("--") and b_val.strip():
+                    local_vars[b_prop.lower()] = b_val.strip().lower()
 
     collector = _TemplateCollector(base_line=base_line, scroll_wrapper_classes=local_wrappers)
     collector.feed(html_text)
@@ -1337,6 +1482,7 @@ def _check_template_html(
                 line_no,
                 messages,
                 ancestor_has_overflow_guard=ancestor_guarded,
+                defined_css_vars=local_vars,
             )
             findings.extend(f_tok)
             unknowns.extend(u_tok)
@@ -1349,6 +1495,7 @@ def _check_template_html(
                 line_no,
                 messages,
                 wrapped_classes=inline_wrapped,
+                defined_css_vars=local_vars,
             )
             findings.extend(f_css)
             unknowns.extend(u_css)
@@ -1360,6 +1507,7 @@ def _check_template_html(
             messages,
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=local_wrappers,
+            defined_css_vars=local_vars,
         )
         findings.extend(f_css)
         unknowns.extend(u_css)
@@ -1602,6 +1750,7 @@ def _check_jsx_file(
     rel_file: str,
     messages: dict[str, str],
     extra_scroll_wrappers: set[str] | None = None,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
@@ -1652,6 +1801,7 @@ def _check_jsx_file(
                 line_no,
                 messages,
                 ancestor_has_overflow_guard=ancestor_guarded,
+                defined_css_vars=defined_css_vars,
             )
             findings.extend(f_tok)
             unknowns.extend(u_tok)
@@ -1665,6 +1815,7 @@ def _check_jsx_file(
                     line_no,
                     messages,
                     wrapped_classes={"__inline__"} if ancestor_guarded else set(),
+                    defined_css_vars=defined_css_vars,
                 )
                 findings.extend(f_css)
                 unknowns.extend(u_css)
@@ -1721,16 +1872,23 @@ def _check_vue_file(
     rel_file: str,
     messages: dict[str, str],
     extra_scroll_wrappers: set[str] | None = None,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
     local_wrappers = set(extra_scroll_wrappers or set())
+    local_vars = dict(defined_css_vars or {})
     style_blocks: list[tuple[int, str]] = []
     for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
         base_line = text[: m.start(1)].count("\n") + 1
         body = m.group(1)
         style_blocks.append((base_line, body))
-        local_wrappers |= _collect_scroll_wrapper_classes(_iter_css_blocks(body, base_line))
+        blocks = _iter_css_blocks(body, base_line)
+        local_wrappers |= _collect_scroll_wrapper_classes(blocks)
+        for blk in blocks:
+            for _b_ln, b_prop, b_val in blk.decls:
+                if b_prop.startswith("--") and b_val.strip():
+                    local_vars[b_prop.lower()] = b_val.strip().lower()
 
     class_wrap_states: dict[str, list[bool]] = {}
     for base_line, tpl in _extract_vue_templates(text):
@@ -1738,7 +1896,14 @@ def _check_vue_file(
         col.feed(tpl)
         for cls, states in col.class_wrap_states.items():
             class_wrap_states.setdefault(cls, []).extend(states)
-        f_tpl, u_tpl = _check_template_html(tpl, rel_file, base_line, messages, local_wrappers)
+        f_tpl, u_tpl = _check_template_html(
+            tpl,
+            rel_file,
+            base_line,
+            messages,
+            local_wrappers,
+            defined_css_vars=local_vars,
+        )
         findings.extend(f_tpl)
         unknowns.extend(u_tpl)
 
@@ -1751,6 +1916,7 @@ def _check_vue_file(
             messages,
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=local_wrappers,
+            defined_css_vars=local_vars,
         )
         findings.extend(f_css)
         unknowns.extend(u_css)
@@ -1778,6 +1944,31 @@ def _check_vue_file(
             )
         )
     return findings, unknowns
+
+
+def _collect_css_vars(files: list[Path]) -> dict[str, str]:
+    css_vars: dict[str, str] = {}
+    for p in files:
+        suffix = p.suffix.lower()
+        text, _ = _read_text_safely(p)
+        if text is None:
+            continue
+        blocks = []
+        if suffix in (".css", ".scss"):
+            blocks = list(_iter_css_blocks(text, 1))
+        elif suffix in (".html", ".htm"):
+            col = _TemplateCollector(base_line=1)
+            col.feed(text)
+            for s_line, body in col.style_blocks:
+                blocks.extend(_iter_css_blocks(body, s_line))
+        elif suffix == ".vue":
+            for m in re.finditer(r"<style\b[^>]*>(.*?)</style>", text, re.DOTALL | re.IGNORECASE):
+                blocks.extend(_iter_css_blocks(m.group(1), 1))
+        for blk in blocks:
+            for _b_ln, b_prop, b_val in blk.decls:
+                if b_prop.startswith("--") and b_val.strip():
+                    css_vars[b_prop.lower()] = b_val.strip().lower()
+    return css_vars
 
 
 def _collect_dir_context(files: list[Path]) -> tuple[set[str], set[str]]:
@@ -1884,6 +2075,7 @@ def _check_script_ui_lines(
     *,
     is_jsx: bool = False,
     scan_class_strings: bool = False,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     findings: list[UiFinding] = []
     unknowns: list[UiFinding] = []
@@ -1949,7 +2141,13 @@ def _check_script_ui_lines(
             for sm in _STR_LITERAL_RE.finditer(line):
                 lit = sm.group(2)
                 if _TW_LIKELY_TOKEN_RE.search(lit):
-                    f_tok, u_tok = _check_class_tokens(lit.split(), rel_file, idx, messages)
+                    f_tok, u_tok = _check_class_tokens(
+                        lit.split(),
+                        rel_file,
+                        idx,
+                        messages,
+                        defined_css_vars=defined_css_vars,
+                    )
                     findings.extend(f_tok)
                     unknowns.extend(u_tok)
         if re.search(
@@ -2019,6 +2217,49 @@ def _check_script_ui_lines(
                         )
                     )
                     break
+    for m_inp in re.finditer(r"<input\b[^>]*>", text, re.I | re.S):
+        tag = m_inp.group(0)
+        if re.search(r'\btype\s*=\s*["\']number["\']', tag, re.I) and re.search(
+            r"\b(?:amount|price|money|currency|cents|total|payment|pay|fee|cost|balance)\b",
+            tag,
+            re.I,
+        ):
+            findings.append(
+                UiFinding(
+                    "UI_HIGH_RISK_FORM_GUARD",
+                    "error",
+                    rel_file,
+                    text[: m_inp.start()].count("\n") + 1,
+                    messages.get(
+                        "UI_HIGH_RISK_FORM_GUARD",
+                        "Unsafe type='number' on money input or disabled={loading}",
+                    ),
+                    tag.splitlines()[0].strip()[:80],
+                )
+            )
+    for m_btn in re.finditer(r"<button\b[^>]*>", text, re.I | re.S):
+        tag = m_btn.group(0)
+        if (
+            re.search(
+                r"\bdisabled\s*=\s*\{[^}]*\b(?:loading|isLoading|isSubmitting|submitting|pending|isPending)\b[^}]*\}",
+                tag,
+                re.I,
+            )
+            and not re.search(r"\baria-(?:disabled|busy)\b", tag, re.I)
+        ):
+            findings.append(
+                UiFinding(
+                    "UI_HIGH_RISK_FORM_GUARD",
+                    "error",
+                    rel_file,
+                    text[: m_btn.start()].count("\n") + 1,
+                    messages.get(
+                        "UI_HIGH_RISK_FORM_GUARD",
+                        "Unsafe type='number' on money input or disabled={loading}",
+                    ),
+                    tag.splitlines()[0].strip()[:80],
+                )
+            )
     return findings, unknowns
 
 
@@ -2028,6 +2269,7 @@ def _check_file_full(
     messages: dict[str, str],
     wrapped_classes: set[str] | None = None,
     extra_scroll_wrappers: set[str] | None = None,
+    defined_css_vars: dict[str, str] | None = None,
 ) -> tuple[list[UiFinding], list[UiFinding]]:
     suffix = file_path.suffix.lower()
     text, err = _read_text_safely(file_path)
@@ -2050,18 +2292,45 @@ def _check_file_full(
             messages,
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=extra_scroll_wrappers,
+            defined_css_vars=defined_css_vars,
         )
     if suffix in (".html", ".htm"):
-        f_h, u_h = _check_template_html(text, rel_file, 1, messages, extra_scroll_wrappers)
-        f_s, u_s = _check_script_ui_lines(text, rel_file, messages)
+        f_h, u_h = _check_template_html(
+            text,
+            rel_file,
+            1,
+            messages,
+            extra_scroll_wrappers,
+            defined_css_vars=defined_css_vars,
+        )
+        f_s, u_s = _check_script_ui_lines(
+            text, rel_file, messages, defined_css_vars=defined_css_vars
+        )
         return [*f_h, *f_s], [*u_h, *u_s]
     if suffix in (".tsx", ".jsx"):
-        return _check_jsx_file(text, rel_file, messages, extra_scroll_wrappers)
+        return _check_jsx_file(
+            text,
+            rel_file,
+            messages,
+            extra_scroll_wrappers,
+            defined_css_vars=defined_css_vars,
+        )
     if suffix == ".vue":
-        return _check_vue_file(text, rel_file, messages, extra_scroll_wrappers)
+        return _check_vue_file(
+            text,
+            rel_file,
+            messages,
+            extra_scroll_wrappers,
+            defined_css_vars=defined_css_vars,
+        )
     if suffix in (".ts", ".js", ".mjs", ".mts", ".cjs"):
         return _check_script_ui_lines(
-            text, rel_file, messages, is_jsx=False, scan_class_strings=True
+            text,
+            rel_file,
+            messages,
+            is_jsx=False,
+            scan_class_strings=True,
+            defined_css_vars=defined_css_vars,
         )
     return [], []
 
@@ -2377,12 +2646,14 @@ def check_path_report(
             if p.is_file() and p.suffix.lower() in UI_EXTENSIONS
         ]
         scroll_wrappers, wrapped_classes = _collect_dir_context(siblings)
+        defined_css_vars = _collect_css_vars(siblings)
         findings, unknowns = _check_file_full(
             target,
             target.name,
             messages,
             wrapped_classes=wrapped_classes,
             extra_scroll_wrappers=scroll_wrappers,
+            defined_css_vars=defined_css_vars,
         )
         file_warns = [f for f in findings if f.severity == "warning"]
         findings = [f for f in findings if f.severity != "warning"]
@@ -2419,6 +2690,7 @@ def check_path_report(
                 ],
             )
         scroll_wrappers, wrapped_classes = _collect_dir_context(ui_files)
+        defined_css_vars = _collect_css_vars(ui_files)
         findings = []
         unknowns = []
         warnings_list: list[UiFinding] = []
@@ -2430,6 +2702,7 @@ def check_path_report(
                 messages,
                 wrapped_classes=wrapped_classes,
                 extra_scroll_wrappers=scroll_wrappers,
+                defined_css_vars=defined_css_vars,
             )
             findings.extend(f for f in f_file if f.severity != "warning")
             warnings_list.extend(f for f in f_file if f.severity == "warning")

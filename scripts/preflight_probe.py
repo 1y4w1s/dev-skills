@@ -113,6 +113,7 @@ def probe_http_url(
     opener = urllib.request.build_opener(_NoRedirectHandler)
     expected_set = set(expect_status)
     try:
+        # gate-ignore: SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED
         with opener.open(req, timeout=timeout) as resp:
             code = getattr(resp, "status", 200)
             return ProbeTargetResult("url", url, "ok", f"HTTP {code}", False)

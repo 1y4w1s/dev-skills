@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import gate_common
+
 CAP_RE = re.compile(r"\bCAP-\d{2,3}\b")
 BND_RE = re.compile(r"\bBND-\d{2,3}\b")
 PRD_RE = re.compile(r"\bPRD-\d{2,3}\b")
@@ -472,8 +474,11 @@ def check_handoff(
     impl_paths: list[Path] | tuple[Path, ...] = (),
     manifest_path: Path | None = None,
     test_paths: list[Path] | tuple[Path, ...] = (),
+    baseline_path: Path | None = None,
+    baseline_root: str | None = None,
 ) -> dict[str, Any]:
     findings: list[HandoffFinding] = []
+    warnings: list[HandoffFinding] = []
     for label, p in (("prd", prd_path), ("arch", arch_path)):
         if not p.is_file():
             return {
@@ -648,6 +653,16 @@ def check_handoff(
                     )
                 )
             else:
+                if any(k not in manifest for k in ("version", "caps", "bnds")):
+                    warnings.append(
+                        HandoffFinding(
+                            "HANDOFF_LEGACY_MANIFEST",
+                            "warning",
+                            manifest_path.as_posix(),
+                            "Legacy handoff manifest missing newer metadata (version/caps/bnds); "
+                            "core hashes still checked",
+                        )
+                    )
                 if manifest["prd_sha256"] != _sha256(prd_path):
                     findings.append(
                         HandoffFinding(
@@ -701,7 +716,6 @@ def check_handoff(
                     )
                 )
 
-    warnings: list[HandoffFinding] = []
     if test_paths and caps:
         tested_ids, no_assert_ids = _collect_test_ids(test_paths)
         for cap in caps:
@@ -723,6 +737,12 @@ def check_handoff(
                         f"{cap} declared in PRD has no matching test reference",
                     )
                 )
+
+    if baseline_path is not None:
+        findings, _ = gate_common.filter_baseline(
+            findings,
+            gate_common.load_baseline(baseline_path, expected_root=baseline_root),
+        )
 
     passed = len(findings) == 0
     status = "PASS" if passed else ("UNKNOWN" if not caps and len(findings) == 1 else "FAIL")
@@ -809,6 +829,13 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--impl", type=Path, action="append", default=[])
     chk.add_argument("--test", type=Path, action="append", default=[], dest="tests")
     chk.add_argument("--manifest", type=Path, default=None)
+    chk.add_argument("--baseline", type=Path, default=None, help="Baseline JSON to suppress.")
+    chk.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        help="Write current findings to baseline JSON and exit 0.",
+    )
     chk.add_argument("--format", choices=["text", "json"], default="text")
 
     stp = sub.add_parser("stamp", help="Record upstream PRD/Arch hashes into handoff manifest.")
@@ -834,7 +861,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[PASS] stamped handoff manifest ({len(payload['caps'])} CAPs) -> {args.manifest}")
         return 0
     if args.command == "check":
-        rep = check_handoff(args.prd, args.arch, args.impl, args.manifest, args.tests)
+        rep = check_handoff(
+            args.prd,
+            args.arch,
+            args.impl,
+            args.manifest,
+            args.tests,
+            baseline_path=None if args.write_baseline is not None else args.baseline,
+            baseline_root=args.prd.resolve().parent.name,
+        )
+        if args.write_baseline is not None:
+            if rep["status"] == "ERROR":
+                print("[ERROR] Cannot write baseline when ERROR findings exist", file=sys.stderr)
+                return 2
+            written = gate_common.write_baseline(
+                args.write_baseline,
+                [HandoffFinding(**f) for f in rep["findings"]],
+                root_id=args.prd.resolve().parent.name,
+            )
+            print(f"[PASS] wrote {written} baseline finding(s) to {args.write_baseline}")
+            return 0
         if args.format == "json":
             print(json.dumps(rep, ensure_ascii=False, indent=2))
         else:

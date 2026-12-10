@@ -1594,7 +1594,15 @@ def _run_deliver_gate_inner(
     elif prd is not None and arch is not None:
         checked.append("handoff_gate")
         t_paths = [d for d in (root / "tests", root / "test") if d.is_dir()]
-        hf = handoff_gate.check_handoff(prd, arch, impl or [], manifest, test_paths=t_paths)
+        hf = handoff_gate.check_handoff(
+            prd,
+            arch,
+            impl or [],
+            manifest,
+            test_paths=t_paths,
+            baseline_path=baseline_path,
+            baseline_root=root.name,
+        )
         for h_item in hf.get("findings", []):
             all_findings.append(
                 {
@@ -1764,6 +1772,7 @@ def _run_deliver_gate_inner(
             "ai_gate",
             "rel_gate",
             "contract_gate",
+            "handoff_gate",
             "diff_anti_cheat",
         }
         for item in failures:

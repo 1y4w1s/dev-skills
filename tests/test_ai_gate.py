@@ -190,6 +190,7 @@ class TestAiGate(unittest.TestCase):
                 {f.rule_id for f in rep_bad.findings},
                 {"AI_PROMPT_USER_INJECTION_DELIM"},
             )
+            self.assertTrue(len(rep_bad.blind_spots) >= 1)
 
 
 if __name__ == "__main__":

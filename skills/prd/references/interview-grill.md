@@ -1,9 +1,10 @@
 # Adversarial Requirement & Architecture Interview (`interview-grill`)
 
 > **Load when**: starting a greenfield or ambiguous feature/system (`prd` or `arch`), or whenever blocking `OQ-xx` items remain unresolved.
-> **Do NOT load when**: executing a well-specified bug fix or editing an already-confirmed spec with zero open questions.
+> **Do NOT load when**: executing a well-specified bug fix, localized single-file edit (`router` Fast Path), Q&A, or editing an already-confirmed spec with zero open questions.
 
 ## 1. Anti-Premature-Closure Rule (Hard Constraint)
+- **Internal quality gates != Owner approval**: Deterministic gates (`doc_gate`, `handoff_gate`, `docs-reviewer` L3c) validate artifact structure and traceability only — they **never** substitute for explicit Owner confirmation (`owner_confirmation` / `OQ-xx` sign-off).
 - **Never close early and fabricate**: As long as any blocking business, RBAC, failure, NFR, or stack decision remains unconfirmed, **keep asking** instead of wrapping up prematurely to produce a "complete-looking" draft full of silent assumptions.
 - **Explicit exit criteria** — exit the interview loop and start drafting the PRD/ADR **only** when one of two conditions holds:
   1. **Zero blocking unknowns remain**: every decision-shaping branch is answered by the Owner or verified from the codebase/docs; OR

@@ -624,6 +624,31 @@ class TestUiRuntimeProbe(unittest.TestCase):
             fn(_Resp(410, "http://127.0.0.1/api/gone"))
         self.assertEqual(n2, ["410 GET /api/gone"])
 
+    def test_channel_option_forwarded_to_chromium_launch(self) -> None:
+        launch_calls: list[dict[str, Any]] = []
+
+        class _ChanPW:
+            def sync_playwright(self) -> Any:
+                class _C:
+                    def __enter__(self_inner):
+                        def _launch(**kwargs: Any) -> _FakeBrowser:
+                            launch_calls.append(kwargs)
+                            return _FakeBrowser(CLEAN_METRICS)
+                        ch = type("Ch", (), {"launch": staticmethod(_launch)})
+                        return type("P", (), {"chromium": ch})()
+                    def __exit__(self_inner, *_a): return None
+                return _C()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            html = Path(tmp) / "i.html"
+            html.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            rep = ui_runtime_probe.probe_target(
+                str(html), playwright_loader=lambda: _ChanPW(), channel="msedge"
+            )
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(len(launch_calls), 1)
+            self.assertEqual(launch_calls[0].get("channel"), "msedge")
+
 
 if __name__ == "__main__":
     unittest.main()

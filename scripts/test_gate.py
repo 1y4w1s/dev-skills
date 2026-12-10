@@ -728,7 +728,13 @@ def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                     "JS/TS test block has no expect/assert",
                 )
             )
-        js_mocks = len(re.findall(r"\b(?:vi|jest)\.(?:mock|spyOn)\s*\(", body))
+        js_mocks = len(re.findall(r"\b(?:vi|jest)\.mock\s*\(", body)) + len(
+            re.findall(
+                r"\b(?:vi|jest)\.spyOn\s*\([^)]*\)\s*\.\s*mock"
+                r"(?:Implementation|ReturnValue|ResolvedValue|RejectedValue)(?:Once)?\b",
+                body,
+            )
+        )
         if js_mocks >= 3:
             ln = raw[: m_it.start()].count("\n") + 1
             findings.append(

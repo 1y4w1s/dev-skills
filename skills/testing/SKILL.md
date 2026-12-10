@@ -24,7 +24,7 @@ description: QA and testing engineering skill covering business invariant tracea
 | Test linters (Ruff PT/S101, ESLint), test_gate.py & L3C-TEST-01..06 | `skills/testing/references/gates-and-review.md` |
 
 ## Deterministic Gate & Independent Review
-- **Mandatory Live Upstream Smoke**: Green mocks do NOT prove production readiness. Always report **Mock/Unit PASS** separately from **Real-Environment Live Smoke**; any integration with external LLM, payment, upload/download, or gateway APIs MUST pass at least 1 real end-to-end smoke check verifying required parameters, account enablement, and actual response keys (with owner approval if paid credits apply) before claiming completion.
+- **Mandatory Live Upstream Smoke**: Green mocks != completion. Report **Mock/Unit PASS** separately from **Real-Environment Live Smoke**; external LLM, payment, upload/download, or gateway APIs MUST keep and pass >=1 low-cost real E2E smoke test verifying required params, account enablement, and response keys (with owner approval if paid).
 - Run `python scripts/test_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
 - **No-Python Fallback**: When `test_gate.py` cannot run locally, verify in a container or run native test linters (`eslint-plugin-vitest`/Ruff `PT`) and manually audit assertion presence, hermetic isolation, and live smoke evidence.
 - Complete independent read-only zero-spoiler `L3C-TEST-01..06` review (`Writer != Reviewer`, raw diff + original requirement only on high-blast-radius changes, checking regressions, preserved intentional designs, and silent error swallowing) and disclose any unverified runtime or business parity gaps explicitly.

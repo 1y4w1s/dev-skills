@@ -304,6 +304,14 @@ def _load_declared_envs(root: Path) -> tuple[bool, set[str]]:
     return True, declared
 
 
+def _is_test_or_fixture(rel: Path) -> bool:
+    parts_low = {part.lower() for part in rel.parts[:-1]}
+    if parts_low & {"__tests__", "fixtures", "__fixtures__"}:
+        return True
+    name_low = rel.name.lower()
+    return ".test." in name_low or ".spec." in name_low
+
+
 def check_path_report(
     target: Path,
     lang: str = "zh-CN",
@@ -311,6 +319,7 @@ def check_path_report(
     exclude_paths: list[str] | tuple[str, ...] = (),
     baseline_path: Path | None = None,
     no_suppress: bool = False,
+    include_tests: bool = False,
 ) -> GateReport:
     target = target.resolve()
     locale = load_locale(lang, locales_dir=locales_dir)
@@ -330,7 +339,9 @@ def check_path_report(
         else [
             (p, p.relative_to(target))
             for p in gate_common.walk_files_pruned(target, SKIP_DIRS, exclude_paths=exclude_paths)
-            if p.is_file() and p.suffix.lower() in CODE_EXTS
+            if p.is_file()
+            and p.suffix.lower() in CODE_EXTS
+            and (include_tests or not _is_test_or_fixture(p.relative_to(target)))
         ]
     )
     if not files:
@@ -509,10 +520,20 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("--lang", default="zh-CN")
     chk.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     chk.add_argument("--no-suppress", action="store_true")
+    chk.add_argument(
+        "--include-tests",
+        action="store_true",
+        help="Include *.test.*/__tests__/fixtures files when scanning.",
+    )
     args = p.parse_args(argv)
     if args.command == "self-test":
         return run_self_test()
-    rep = check_path_report(args.target, lang=args.lang, no_suppress=args.no_suppress)
+    rep = check_path_report(
+        args.target,
+        lang=args.lang,
+        no_suppress=args.no_suppress,
+        include_tests=args.include_tests,
+    )
     if args.format == "json":
         print(json.dumps(asdict(rep), ensure_ascii=False, indent=2))
     elif args.format == "sarif":

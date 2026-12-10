@@ -69,6 +69,12 @@ class GateReport:
     findings: list[Finding]
     unknowns: list[UnknownItem]
     warnings: list[Finding] = field(default_factory=list)
+    blind_spots: list[str] = field(
+        default_factory=lambda: [
+            "Cross-layer business logic and multi-step session state are outside "
+            "static AST scope; review manually."
+        ]
+    )
 
 
 def load_locale(lang: str, locales_dir: Path | None = None) -> dict[str, Any]:
