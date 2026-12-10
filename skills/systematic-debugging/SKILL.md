@@ -11,6 +11,7 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
 
 ## Mandatory 4-Step Convergence Protocol
 1. **Reproduce First (Zero Guess-Patching)**:
+   - Verify data & environment baseline first (fresh vs. legacy/stale data, test-env config, expected behavior) before blaming code from a screenshot or symptom.
    - Establish a minimal, repeatable failing command, request, or test case before editing any file.
    - If the failure is not yet reproducible, add targeted logging or isolate inputs first—never edit code on a hunch.
 2. **Hypothesize With Evidence (`<= 2` Hypotheses)**:
@@ -21,7 +22,7 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
    - Discard the failed patch, challenge your assumptions about callers/state/environment, and load `references/root-cause-checklist.md`.
 4. **Fix Root Cause + Regression Guard**:
    - Fix the underlying cause—never silence exceptions (`except Exception: pass`) or add speculative fake fallbacks (`BE_BARE_OR_SILENT_EXCEPT`).
-   - Add a targeted regression test proving the failure cannot silently return, then run `deliver_gate`.
+   - Add a targeted regression test proving the failure cannot silently return, then verify with the relevant check (unit/syntax tests for standalone files; `deliver_gate` for multi-file/repo work).
 
 ## Progressive Reference Loading
 | Task Facet | Load Reference |

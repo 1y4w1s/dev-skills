@@ -54,7 +54,7 @@ source_files:
 | 路径 | 职责 | 边界约束 |
 |---|---|---|
 | `skills/router/SKILL.md` | 总自动路由器：映射上漏斗（`systematic-debugging`/`change-impact`/`legacy-refactor`/`rigor-audit`）、11 个领域与 `docs-*` 五入口子路由；直接按需读取 `SKILL.md`（仅在具体需要时懒加载 `references/*.md`，纯查询不加载），负责 `Diagnose & Guide`、`Pushback` 纠偏、静默下限兜底、统一 `deliver_gate.py check` 入口与 3 行诚实结案（写审分离仅限 `Production`/`--review`） | 严格 `<= 80` 行、`<= 4500` 字符；`planned` 域显式提示缺口，不虚构规则 |
-| `skills/systematic-debugging/SKILL.md` & `references/` | 上漏斗排障流程：最小复现优先、最多 2 个有证据根因假设、2 次失败强制止损与防回归测试 | 仅在排障/回归/崩溃时触发，纯查询与绿地新功能旁路 |
+| `skills/systematic-debugging/SKILL.md` & `references/` | 上漏斗排障流程：最小复现优先、最多 2 个有证据根因假设、2 次失败强制止损、防回归测试与分级验证（单文件跑单测/语法检查，多文件或仓库改动跑 `deliver_gate`） | 仅在排障/回归/崩溃时触发，纯查询与绿地新功能旁路 |
 | `skills/change-impact/SKILL.md` & `references/` | 上漏斗影响面流程：改前扫描 callers/消费端/持久化边界、组合激活多领域 `SKILL.md`、可逆直通与不可逆停下确认 | 仅在改共享符号/契约/Schema/跨模块时触发，孤立单文件新增旁路 |
 | `skills/prd/SKILL.md` & `references/` | 产品与 PRD 设计：前置追问防提前收口协议（`interview-grill.md`）、问题与 Non-Goals、多租户 RBAC 与业务键唯一性、`CAP-xx`、四负向列 `PRD-xx` 与 `L3C-PRD-01..05` | 存在未敲定阻塞项时持续提问、严禁提前收口意淫；不越权定义技术栈或表级单写入者 |
 | `skills/ux-design/SKILL.md` & `references/` | UI/UX 设计决策：4 种 Surface Mode、Refinement/Redesign、OKLCH/WCAG、CJK 排版、真实视觉资产与反 AI 味 | 仅管设计决策，明确页面级零溢出与组件级横向滚动容器的边界 |

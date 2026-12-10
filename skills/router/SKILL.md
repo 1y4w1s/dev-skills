@@ -12,9 +12,9 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 4. **Precedence**: UI: `Accessibility > Surface > Frequency > Polish`; `prd`+`arch`: `Integrity/Sec > Scope > Arch`; BE/Sec: `Fail-Closed > Reliability > Subtraction`; QA: `Invariants > Fidelity > Determinism > Speed`; Docs: `prd`/`arch` content, `docs-orchestrator` `INDEX.md`, `docs-reviewer` L3c.
 
 ## Task Intake, Guidance & Pushback
-- **Probe First**: on code/bug/UI tasks, read targets/callers/helpers before editing; flag missing env/creds upfront.
-- **Diagnose & Guide** (multi-file/ambiguous/risky): summarize state & coupling plainly, recommend **Scope** (`Surgical`|`Tidy`|`Overhaul`, default `Surgical`) + **Rigor** (`Light` solo vs `Production` public/money), note **Sacred Seams**, ask **1** focused confirmation.
-- **Pushback**: if user direction risks regressions, conflicts with code, or adds bloat, flag the risk and offer a safer alternative before coding.
+- **Probe First**: on code/bug/UI tasks, read targets/callers/helpers before editing; flag missing env/creds/quotas upfront.
+- **Diagnose & Guide** (multi-file/ambiguous/risky): summarize state plainly, recommend **Scope** (`Surgical`|`Tidy`|`Overhaul`) + **Rigor** (`Light`|`Production`), note **Sacred Seams** + **Autonomy** (auto-fix bugs vs escalate product/schema/ops), ask **1** confirmation.
+- **Pushback**: if direction risks regressions, bloats scope, or mixes unrelated tasks on one branch/session, flag risk, suggest a safer path, and emit a paste-ready handoff brief when splitting.
 
 ## Upper Funnel
 | Workflow | Signals | Entry |
@@ -45,5 +45,5 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## Guardrails
 - >2 domains: `skills/router/references/cross-domain-clusters.md`. `User+Project > Skill`; unknowns `[UNKNOWN]`.
 - Scale-matched: Q&A/local edit skips discovery/PRD/arch/docs-review. Opt-in docs: no `doc_gate` without `docs/INDEX.md`.
-- Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`. Use `scripts/deliver_gate.py check <path>` as the unified gate entry; report 3-line exit (**Changed**, **NOT_VERIFIED**, **Tradeoffs**), and reserve `Writer != Reviewer` splits for `Production`/`--review`. `be_gate.py` covers TS/JS/Python/Go/Rust (say `Unverified (missing python)` if absent). MVP valve: single-node primitives first.
+- Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`; objective severity. Use `scripts/deliver_gate.py check <path>` as unified gate; report 3-line exit (**Changed**, **NOT_VERIFIED**, **Tradeoffs**), and `Writer != Reviewer` only on `Production`/`--review`. `be_gate.py` covers TS/JS/Py/Go/Rust. MVP valve: single-node primitives first.
 - Silent floor: preserve visual tokens/layout, accessibility/IME, fail-closed auth/money/data, and zero-fabrication automatically. Swarm: disjoint paths; shared files via 1 coordinator.

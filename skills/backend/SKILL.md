@@ -33,6 +33,6 @@ description: "Language-agnostic backend engineering (Python/Go/TS/JVM/Rust): 3 t
 - **Shared Validation & Media**: Share one canonical validation schema across handlers/workers; test media pipelines against `rotate=90/270`, VFR, `<0.05s` EOF, silent inputs.
 
 ## Static Gates & Review
-- **All Backends (TS/JS/Python/Go/Rust)**: ALWAYS run `python scripts/be_gate.py check <path> --lang <lang> --strict-unknown` (never skip `be_gate.py` for TS/JS backends). If Python is unavailable, explicitly report `Unverified (missing python)` in `L3C-BE-06`.
+- **All Backends (TS/JS/Python/Go/Rust)**: Run `python scripts/be_gate.py check <path> --lang <python|ts|go|rust> --strict-unknown` (`--lang` is the code language, not human locale; skip running `be_gate.py` separately if `deliver_gate.py` is already run for closeout). If Python is unavailable, explicitly report `Unverified (missing python)` in `L3C-BE-06`.
 - **Language Linters** (no external package installs for standalone files): Python (`ruff check` + `py_compile`), TS/JS (`tsc --noEmit`/`eslint`), Go (`go vet`/`golangci-lint`), Rust (`cargo clippy`/`audit`).
 - Run `L3C-BE-01..06` review (`Writer != Reviewer`) on `Production`/explicit `--review` changes; otherwise pair `be_gate.py` with a 3-line summary (`Changed`, `NOT_VERIFIED`, `Tradeoffs`) and `Declared Tier`.

@@ -36,7 +36,7 @@ source_files:
 
 ## 4. 按需启用原则（防过度工程）
 微架构提供的是**统一接口**，不是要求 11 个域强行填满 4 层：
-- **所有 11 个域必选底座**：`L1（合约）` + `L2（按需切片）` + `L3a/L3b` 确定性验证与 3 行诚实结案（`L3c` 写审分离仅在 `Production`/显式 `--review` 时按需开启，避免 `Light` 任务空转互审）。
+- **所有 11 个域必选底座**：`L1（合约）` + `L2（按需切片）` + `L3a/L3b` 确定性验证与 3 行诚实结案（已跑 `deliver_gate` 时不重复单跑 `be_gate`，`L3c` 写审分离仅在 `Production`/显式 `--review` 时按需开启，避免 `Light` 任务空转互审）。
 - **按确定性硬不变量按需启用 `L3a` / `L3b`**：
   - 适合建 `L3a`/`L3b` 的域：`docs`、`frontend`、`backend`（并发锁/幂等）、`storage`（迁移/原子写）、`security`（密钥/注入/路径穿越）、`testing`、`release`。
   - 偏决策不强造脆弱脚本的域：`prd`、`ux-design`（与 `frontend` 共享探针）、`arch`。

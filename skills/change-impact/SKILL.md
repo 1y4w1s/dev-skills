@@ -27,6 +27,7 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 5. **Opportunistic Ban**: Keep unrelated smells in a read-only note, never in the active diff.
 6. **Zombie Layer (`legacy_*`/`v1_*`)**: Verify zero consumers before deleting; unverified consumers stay `HOLD_UNKNOWN`.
 7. **2-Failure Spiral**: After 2 failed fix attempts, freeze scope and inspect minimal repro + runtime state (`systematic-debugging`).
+8. **Scope-Creep Split**: If unrelated tasks pile onto one branch/session, flag blast-radius risk and provide a paste-ready handoff brief for a clean split.
 
 ## Progressive Reference Loading
 Load only when executing a multi-module or contract-level refactor (skip for lookups or single-area diagnosis):
