@@ -1,6 +1,6 @@
 ---
 name: frontend
-description: Frontend/desktop UI execution: 6-state flows, URL state, AbortController, motion physics, tabular-nums, CJK safety, UI gates. Visual direction: skills/ux-design/SKILL.md.
+description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortController, motion physics, tabular-nums, CJK safety, UI gates. Visual direction: skills/ux-design/SKILL.md."
 ---
 
 # Frontend Engineering Skill

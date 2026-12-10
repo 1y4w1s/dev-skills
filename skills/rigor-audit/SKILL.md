@@ -1,6 +1,6 @@
 ---
 name: rigor-audit
-description: Upper-funnel workflow for extreme engineering stress-tests: 100x performance profiling, safe codebase subtraction ("delete half without breaking"), converting bug fixes into property-based tests, and finding implicit-invariant counterexamples.
+description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x performance profiling, safe codebase subtraction ("delete half without breaking"), converting bug fixes into property-based tests, and finding implicit-invariant counterexamples.'
 ---
 
 # Rigor Audit & Extreme Stress-Testing (`rigor-audit`)

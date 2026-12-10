@@ -1,6 +1,6 @@
 ---
 name: backend
-description: Language-agnostic backend engineering (Python/Go/TS/JVM/Rust): 3 tiers, subtraction, API contracts, concurrency, I/O resilience, operability, be_gate.py, L3C-BE-01..06.
+description: "Language-agnostic backend engineering (Python/Go/TS/JVM/Rust): 3 tiers, subtraction, API contracts, concurrency, I/O resilience, operability, be_gate.py, L3C-BE-01..06."
 ---
 
 # Backend & Concurrency Skill (`backend`)

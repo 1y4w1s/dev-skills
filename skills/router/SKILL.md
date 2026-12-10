@@ -1,6 +1,6 @@
 ---
 name: router
-description: Master router for dev-skills: classifies tasks by domain/signals, loading 1-2 active skills per phase.
+description: "Master router for dev-skills: classifies tasks by domain/signals, loading 1-2 active skills per phase."
 ---
 
 # dev-skills Master Router

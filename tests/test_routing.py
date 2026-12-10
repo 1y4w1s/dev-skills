@@ -145,6 +145,17 @@ class TestRouting(unittest.TestCase):
         self.assertEqual(plugin["license"], "MIT")
         for skill_md in sorted((ROOT / "skills").glob("*/SKILL.md")):
             raw = skill_md.read_text(encoding="utf-8")
+            fm_match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---", raw)
+            self.assertIsNotNone(fm_match, f"{skill_md} missing YAML frontmatter")
+            for fm_line in fm_match.group(1).splitlines():
+                kv = re.match(r"^[a-zA-Z0-9_-]+:\s*(.*)$", fm_line)
+                if not kv:
+                    continue
+                val = kv.group(1).strip()
+                if val and val[0] not in ('"', "'", "|", ">"):
+                    msg = f"{skill_md} unquoted colon breaks strict YAML parsers"
+                    self.assertNotIn(": ", val, msg)
+                    self.assertFalse(val.endswith(":"), msg)
             m = re.search(r"^name:\s*(.+)$", raw, re.MULTILINE)
             self.assertIsNotNone(m, f"{skill_md} missing name")
             self.assertEqual(m.group(1).strip(), skill_md.parent.name)
