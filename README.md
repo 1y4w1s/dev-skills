@@ -2,33 +2,47 @@
 
 [English](README.en.md)
 
-给 **Claude Code / Codex / Cursor** 用的工程 Skills 与本地静态门禁（Python 3.10+，核心门禁零第三方依赖）。
+**把 AI 写代码最爱犯的静默吞异常、假测试、锁表迁移和 SSRF 漏洞，在提交前直接拦下来。**
 
-规则按领域拆在 `skills/` 下，不靠一条超长 `CLAUDE.md` 硬撑。本地 Hook 和 `deliver_gate.py` 会在接单、改文件前和收尾时卡点——默认配合 `--diff-base` 只查你本次改动的行，小项目用 `--profile auto` 自动降为轻量检查。
+面向 **Claude Code / Codex / Cursor** 的零依赖本地静态门禁与按需加载工程 Skills（Python 3.10+，核心门禁无需安装第三方包）。纯 Prompt 型 Skill 只能“劝 AI 仔细点”，`dev-skills` 则默认只查 `--diff-base` 改动行，用确定性门禁把关，不接管你的日常开发流，需要时再开 Hook。
 
-## 怎么工作
+## 它能抓出什么（以及不误报）
 
-| 阶段 | 触发入口 | 实际动作 |
+真实终端拦截输出示例（`deliver-gate check evals/canaries/ui-slop-before --profile lite`）：
+
+```text
+[FAIL] ui_gate: 7 finding(s), 0 unknown(s) [UI_TRANSITION_ALL@index.html:26, UI_REFLOW_ANIMATION@index.html:29, UI_SCALE_ZERO@index.html:32]
+  - UI_IMG_MISSING_ALT (1): index.html:53
+  - UI_OFF_SCALE_SPACING (1): index.html:46
+  - UI_REFLOW_ANIMATION (1): index.html:29
+  - UI_SCALE_ZERO (1): index.html:32
+  - UI_TRANSITION_ALL (2): index.html:26, index.html:51
+  - UI_UNSAFE_NOWRAP (1): index.html:35
+```
+
+| 常见 AI 翻车点 | 门禁怎么拦 | 实测对照（Bare vs. With-Skill） |
 |---|---|---|
-| 收到指令 | `UserPromptSubmit` hook | 按意图与模式关键词（`normal` / `rush` / `strict` / `overhaul`）自动注入对应 `SKILL.md`；短确认直接放行已对齐任务 |
-| 语义定级 | `deliver-gate intake` | 记录本次任务的风险等级（`low` / `high`）、模式和涉及领域，决定直接修改还是先停一步对齐 |
-| 改文件前 | `PreToolUse` hook | 只扫描目标文件；若定级为低风险却改到 `.sql`、迁移、鉴权、支付、订单、锁等路径，强制弹出运行时风险提醒；`overhaul` 模式下未先出 `.html` 预览就改前端生产文件时提醒先出预览 |
-| 收尾 / CI | `Stop` hook · `check` | 按 `--diff-base` 跑对应门禁；`rush` 模式仅阻断 `critical` 并把非致命项记入延迟队列，切回 `normal` 时回放 |
+| **静默吞异常**（`.catch(() => {})` / `except: pass`） | `be_gate.py` 在收尾前直接阻断 `BE_BARE_OR_SILENT_EXCEPT` | `S-02` 后端异步任务：Bare 翻车，With-Skill 拦截并修过 |
+| **高危表单 / IME 误触发**（无 `aria-busy` 护栏、中文回车误发送） | `ui_gate.py` 静态扫描 + `ui_runtime_probe.py` 4 视口真机探针 | `S-01`/`S-04` 前端组件：Bare 漏防护，With-Skill 全过 |
+| **多租户与在线锁表迁移**（缺 `tenant_id`、未用 `CONCURRENTLY`） | `db_gate.py` + `l3b_runner.py` 本地迁移回放 | `S-03` SQL 迁移：Bare 卡死，With-Skill 复合主键 + 无锁索引一次过 |
+| **安全与假测试**（SSRF 重定向绕过、永真断言、`shell=True`） | `sec_gate.py` / `test_gate.py` 跨语言规则校验 | 6 组隔离 A/B 基准：Bare **2/6** PASS，With-Skill **6/6** PASS |
 
-## 30 秒试跑
+> **低误报实测**：对 `fastapi/full-stack-fastapi-template`（737 文件，**1.43s**）、`gin-gonic/gin`（99 文件）、`serde-rs/json`（72 文件，**0.12s**）全量扫描均为 **0 条误报**；9,550 文件存量仓库增量钩子单次 **0.27s–0.29s**。详细基准见 [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md)。
 
-不需要克隆仓库，直接在现有项目根目录试跑（只检查相对 `origin/main` 的新增/修改行）：
+## 30 秒无侵入试跑
+
+不需要克隆仓库，也不改任何宿主配置，直接在你的项目根目录只查当前改动行：
 
 ```bash
-# 1) 一键接入当前项目（自动写宿主 Hook、生成 .dev-skills.json 并封存历史存量告警）
+# 1) 零配置试跑：只检查相对默认主分支的新增/修改行（小项目自动降级为轻量检查）
+uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
+# 未装 uv 时可用 pipx：
+# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
+
+# 2) 觉得顺手后再一键接入本地 Hook 与存量基线（自动封存历史告警，只卡新代码）
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
 # 文件重命名/重构后仅刷新存量基线（不重写 Hook）：
 # uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init . --refresh
-# 未装 uv 时可用 pipx：
-# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate init .
-
-# 2) 或者不写任何配置，直接只查本次改动行
-uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
 ```
 
 接入 GitHub PR（输出 SARIF 2.1.0 行级告警）：
@@ -46,6 +60,19 @@ uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-
 python scripts/install_skills.py --host claude --dry-run
 python scripts/install_skills.py --host claude   # 支持 claude | codex | cursor | --dest <目录>
 ```
+
+---
+
+## 可选：Hook 自动化流程（`deliver-gate init` 后启用）
+
+规则按领域拆在 `skills/` 下，不靠一条超长 `CLAUDE.md` 硬撑；接入 Hook 后会在接单、改文件前和收尾时按需介入：
+
+| 阶段 | 触发入口 | 实际动作 |
+|---|---|---|
+| 收到指令 | `UserPromptSubmit` hook | 按意图与模式关键词（`normal` / `rush` / `strict` / `overhaul`）自动注入对应 `SKILL.md`；短确认直接放行已对齐任务 |
+| 语义定级 | `deliver-gate intake` | 记录本次任务的风险等级（`low` / `high`）、模式和涉及领域，决定直接修改还是先停一步对齐 |
+| 改文件前 | `PreToolUse` hook | 只扫描目标文件；若定级为低风险却改到 `.sql`、迁移、鉴权、支付、订单、锁等路径，强制弹出运行时风险提醒；`overhaul` 模式下未先出 `.html` 预览就改前端生产文件时提醒先出预览 |
+| 收尾 / CI | `Stop` hook · `check` | 按 `--diff-base` 跑对应门禁；`rush` 模式仅阻断 `critical` 并把非致命项记入延迟队列，切回 `normal` 时回放 |
 
 ---
 
@@ -116,3 +143,13 @@ python evals/run_eval.py validate && python evals/run_eval.py smoke && python sc
 | 文档治理与漂移审计 | `skills/docs-{init,orchestrator,worker,reviewer,audit}/` | `scripts/doc_gate.py`（13） |
 
 完整文档索引见 [docs/INDEX.md](docs/INDEX.md)。
+
+---
+
+## 徽章（Badge）
+
+如果你在项目或 CI 中接入了 `dev-skills`，欢迎在自己的 README 中附上徽章：
+
+```markdown
+[![Protected by dev-skills](https://img.shields.io/badge/protected%20by-dev--skills-111827?style=flat-square)](https://github.com/1y4w1s/dev-skills)
+```

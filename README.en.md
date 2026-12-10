@@ -2,33 +2,47 @@
 
 [中文说明 (README.md)](README.md)
 
-Engineering skills and local static gates for **Claude Code / Codex / Cursor** (Python 3.10+, zero third-party dependencies for core gates).
+**Catch silent exception swallowing, fake tests, table-locking migrations, and SSRF bugs before AI-written code gets committed.**
 
-Rules are split by domain under `skills/` instead of relying on a single bloated `CLAUDE.md`. Local hooks and `deliver_gate.py` enforce checkpoints at intake, before file edits, and at handoff—defaulting to `--diff-base` to check only your changed lines and `--profile auto` to scale down checks for small projects.
+Zero-dependency local static gates (`deliver-gate`) and lazy-loaded engineering skills for **Claude Code / Codex / Cursor** (Python 3.10+). Prompt-only skills only *ask* your agent to be careful; `dev-skills` enforces deterministic checks on your `--diff-base` changed lines without taking over your workflow unless you opt into hooks.
 
-## How It Works
+## What It Catches (and Zero-FP Benchmarks)
 
-| Stage | Trigger | What Happens |
+Sample CLI interception output (`deliver-gate check evals/canaries/ui-slop-before --profile lite`):
+
+```text
+[FAIL] ui_gate: 7 finding(s), 0 unknown(s) [UI_TRANSITION_ALL@index.html:26, UI_REFLOW_ANIMATION@index.html:29, UI_SCALE_ZERO@index.html:32]
+  - UI_IMG_MISSING_ALT (1): index.html:53
+  - UI_OFF_SCALE_SPACING (1): index.html:46
+  - UI_REFLOW_ANIMATION (1): index.html:29
+  - UI_SCALE_ZERO (1): index.html:32
+  - UI_TRANSITION_ALL (2): index.html:26, index.html:51
+  - UI_UNSAFE_NOWRAP (1): index.html:35
+```
+
+| Common AI Failure Mode | How `dev-skills` Blocks It | Controlled A/B Proof (`Bare` vs. `With-Skill`) |
 |---|---|---|
-| Prompt Intake | `UserPromptSubmit` hook | Injects matching `SKILL.md` files by intent and mode keywords (`normal` / `rush` / `strict` / `overhaul`); short confirmations pass aligned tasks directly |
-| Semantic Triage | `deliver-gate intake` | Records task risk level (`low` / `high`), mode, and touched domains to decide whether to edit directly or pause for alignment |
-| Pre-Edit Guard | `PreToolUse` hook | Scans only the target file; forces a runtime risk prompt if a low-risk task touches `.sql`, migrations, auth, payments, orders, or locks; reminds preview-first in `overhaul` mode before editing frontend production files without an `.html` preview |
-| Handoff / CI | `Stop` hook · `check` | Runs gates against `--diff-base`; `rush` mode blocks only `critical` findings and queues non-fatal items for replay when switching back to `normal` |
+| **Silent error swallowing** (`.catch(() => {})`, `except: pass`) | `be_gate.py` blocks `BE_BARE_OR_SILENT_EXCEPT` before handoff | `S-02` async backend task: Bare failed, With-Skill caught & fixed |
+| **Unsafe forms / IME misfires** (missing `aria-busy`, CJK Enter submit) | `ui_gate.py` + `ui_runtime_probe.py` 4-viewport probe | `S-01`/`S-04` frontend UI: Bare missed guards, With-Skill passed |
+| **Multi-tenant & locking migrations** (missing `tenant_id`, no `CONCURRENTLY`) | `db_gate.py` + `l3b_runner.py` local migration replay | `S-03` SQL migration: Bare stalled, With-Skill passed with composite PK |
+| **Security & fake tests** (SSRF redirects, tautology asserts, `shell=True`) | `sec_gate.py` / `test_gate.py` cross-language rules | 6-task isolated A/B suite: Bare **2/6** PASS, With-Skill **6/6** PASS |
 
-## 30-Second Quickstart
+> **Low false-positive rate**: **0 findings** across full scans of `fastapi/full-stack-fastapi-template` (737 files in **1.43s**), `gin-gonic/gin` (99 Go files), and `serde-rs/json` (72 Rust files in **0.12s**); **0.27s–0.29s** per incremental hook on a 9,550-file repo. See [docs/research/external-benchmark-v05.md](docs/research/external-benchmark-v05.md).
 
-Run directly on any repository without cloning (checks only lines changed relative to `origin/main`):
+## 30-Second Non-Intrusive Trial
+
+Run directly on any repository without cloning or modifying host configs (checks only lines changed relative to your default branch):
 
 ```bash
-# 1) One-command setup (writes host hooks, .dev-skills.json, and seals legacy baseline)
+# 1) Zero-config diff-only check (scales down automatically on small repos)
+uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
+# Or without uv, using pipx:
+# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
+
+# 2) Optional: install local hooks and seal existing legacy warnings into a baseline
 uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init .
 # Refresh only .dev-skills-baseline.json after file renames/refactors (keeps hooks intact):
 # uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate init . --refresh
-# Or without uv, using pipx:
-# pipx run --spec git+https://github.com/1y4w1s/dev-skills deliver-gate init .
-
-# 2) Or run zero-config diff-only check right away
-uvx --from git+https://github.com/1y4w1s/dev-skills deliver-gate check . --diff-base auto --profile auto
 ```
 
 Or wire the composite GitHub Action into PRs (emits SARIF 2.1.0 annotations):
@@ -46,6 +60,19 @@ Sync skills to your local host (automatically runs `sec_gate.py` against prompt 
 python scripts/install_skills.py --host claude --dry-run
 python scripts/install_skills.py --host claude   # supports claude | codex | cursor | --dest <dir>
 ```
+
+---
+
+## Optional: Hook Automation (`deliver-gate init`)
+
+Rules are split by domain under `skills/` instead of relying on a single bloated `CLAUDE.md`. If you opt into local hooks, `deliver_gate.py` enforces checkpoints at intake, before file edits, and at handoff:
+
+| Stage | Trigger | What Happens |
+|---|---|---|
+| Prompt Intake | `UserPromptSubmit` hook | Injects matching `SKILL.md` files by intent and mode keywords (`normal` / `rush` / `strict` / `overhaul`); short confirmations pass aligned tasks directly |
+| Semantic Triage | `deliver-gate intake` | Records task risk level (`low` / `high`), mode, and touched domains to decide whether to edit directly or pause for alignment |
+| Pre-Edit Guard | `PreToolUse` hook | Scans only the target file; forces a runtime risk prompt if a low-risk task touches `.sql`, migrations, auth, payments, orders, or locks; reminds preview-first in `overhaul` mode before editing frontend production files without an `.html` preview |
+| Handoff / CI | `Stop` hook · `check` | Runs gates against `--diff-base`; `rush` mode blocks only `critical` findings and queues non-fatal items for replay when switching back to `normal` |
 
 ---
 
@@ -116,3 +143,13 @@ Pre-triage workflows (`systematic-debugging` 2-failure stop-loss, `change-impact
 | Docs & Drift Audit | `skills/docs-{init,orchestrator,worker,reviewer,audit}/` | `scripts/doc_gate.py` (13) |
 
 Full architecture and index: [docs/INDEX.md](docs/INDEX.md).
+
+---
+
+## Badge
+
+If you run `dev-skills` in your repo or CI, add a badge to your README:
+
+```markdown
+[![Protected by dev-skills](https://img.shields.io/badge/protected%20by-dev--skills-111827?style=flat-square)](https://github.com/1y4w1s/dev-skills)
+```
