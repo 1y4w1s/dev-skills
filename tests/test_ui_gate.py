@@ -1265,6 +1265,26 @@ class TestUiGate(unittest.TestCase):
             self.assertEqual(rep_zero.status, "FAIL")
             self.assertEqual([f.rule_id for f in rep_zero.findings], ["UI_SCALE_ZERO"])
 
+    def test_ime_enter_early_return_guard_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = Path(tmp) / "ChatPanel.tsx"
+            ok.write_text(
+                "function handleKeyDown(e: any) {\n"
+                "  if (\n"
+                "    e.nativeEvent.isComposing ||\n"
+                "    e.nativeEvent.keyCode === 229\n"
+                "  ) {\n"
+                "    return;\n"
+                "  }\n"
+                "  if (e.key === 'Enter' && !e.shiftKey) {\n"
+                "    e.preventDefault();\n"
+                "    onSend();\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path(ok, lang="en"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
