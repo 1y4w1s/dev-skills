@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import ipaddress
 import json
 import math
 import socket
@@ -90,6 +91,20 @@ def _parse_headers(headers: Sequence[str], cookies: Sequence[str]) -> dict[str, 
     return result
 
 
+def _validate_probe_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
+        raise ValueError("invalid_url: Only http/https URLs with host allowed")
+    target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    infos = socket.getaddrinfo(parsed.hostname, target_port)
+    for info in infos:
+        addr = info[4][0].split("%", 1)[0]
+        ip = ipaddress.ip_address(addr)
+        if ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            raise ValueError(f"blocked_ip: Disallowed probe IP {ip}")
+    return url
+
+
 def probe_http_url(
     url: str,
     timeout: float = 3.0,
@@ -97,23 +112,20 @@ def probe_http_url(
     follow_to: Sequence[str] = (),
     expect_status: Sequence[int] = (),
 ) -> ProbeTargetResult:
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
-        return ProbeTargetResult(
-            "url", url, "invalid_url", "Only http/https URLs with host allowed", True
-        )
     try:
-        target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        socket.getaddrinfo(parsed.hostname, target_port)
+        safe_url = _validate_probe_url(url)
+    except ValueError as exc:
+        msg = str(exc)
+        status, _, detail = msg.partition(": ")
+        return ProbeTargetResult("url", url, status, detail or msg, True)
     except OSError as exc:
         return ProbeTargetResult("url", url, "unreachable", str(exc), True)
 
     req_headers = headers or {"User-Agent": "dev-skills-preflight/1.0"}
-    req = urllib.request.Request(url, method="GET", headers=req_headers)
+    req = urllib.request.Request(safe_url, method="GET", headers=req_headers)
     opener = urllib.request.build_opener(_NoRedirectHandler)
     expected_set = set(expect_status)
     try:
-        # gate-ignore: SEC_APP_SSRF_REDIRECT_OR_UNVALIDATED
         with opener.open(req, timeout=timeout) as resp:
             code = getattr(resp, "status", 200)
             return ProbeTargetResult("url", url, "ok", f"HTTP {code}", False)

@@ -510,6 +510,11 @@ def _is_verified_url_sanitizer(
         elif isinstance(b_stmt, ast.For) and any(
             isinstance(sub, (ast.Raise, ast.Return)) for sub in ast.walk(b_stmt)
         ):
+            if isinstance(b_stmt.target, ast.Name) and any(
+                isinstance(n_id, ast.Name) and n_id.id in (params | derived)
+                for n_id in _iter_unconditional_nodes(b_stmt.iter)
+            ):
+                derived.add(b_stmt.target.id)
             eval_roots = [b_stmt.iter, *b_stmt.body]
         elif isinstance(b_stmt, _UNCONDITIONAL_STMTS):
             eval_roots = [b_stmt]
@@ -1057,11 +1062,40 @@ def _scan_python(
                 url_sanitizers.add(stmt.name)
     url_sanitizer_suffixes = frozenset("." + u for u in url_sanitizers if "." in u)
 
+    no_redirect_handlers: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ClassDef) and any(
+            _resolve_dotted_name(b, aliases).endswith("HTTPRedirectHandler")
+            for b in stmt.bases
+        ):
+            for c_st in stmt.body:
+                if isinstance(c_st, ast.FunctionDef) and c_st.name == "redirect_request":
+                    if any(
+                        isinstance(r_st, ast.Return)
+                        and isinstance(r_st.value, ast.Constant)
+                        and r_st.value.value is None
+                        for r_st in ast.walk(c_st)
+                    ):
+                        no_redirect_handlers.add(stmt.name)
+
     def _ctor_disables_redirects(call_node: ast.Call) -> bool:
         ckw = _kwarg_map(call_node)
-        return _is_const_bool(
+        if _is_const_bool(
             ckw.get("follow_redirects", ast.Constant(True)), False
-        ) or _is_const_bool(ckw.get("allow_redirects", ast.Constant(True)), False)
+        ) or _is_const_bool(ckw.get("allow_redirects", ast.Constant(True)), False):
+            return True
+        cfn = _resolve_dotted_name(call_node.func, aliases)
+        if cfn in {"urllib.request.build_opener", "build_opener"} and no_redirect_handlers:
+            for arg in call_node.args:
+                if isinstance(arg, ast.Name) and arg.id in no_redirect_handlers:
+                    return True
+                if (
+                    isinstance(arg, ast.Call)
+                    and isinstance(arg.func, ast.Name)
+                    and arg.func.id in no_redirect_handlers
+                ):
+                    return True
+        return False
 
     for sub in ast.walk(tree):
         if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
@@ -1160,10 +1194,25 @@ def _scan_python(
             if has_ip_prop and has_reject:
                 break
         has_ip_guard = has_ip_prop and has_reject
+        def _walk_checked_stmts(stmts: list[ast.stmt]) -> list[ast.stmt]:
+            out_stmts: list[ast.stmt] = []
+            for st in stmts:
+                if isinstance(st, _UNCONDITIONAL_STMTS):
+                    out_stmts.append(st)
+                elif (
+                    isinstance(st, ast.Try)
+                    and st.handlers
+                    and all(
+                        h.body and isinstance(h.body[-1], (ast.Return, ast.Raise))
+                        for h in st.handlers
+                    )
+                ):
+                    out_stmts.extend(_walk_checked_stmts(st.body))
+                    out_stmts.extend(_walk_checked_stmts(st.orelse))
+            return out_stmts
+
         assign_srcs: dict[str, set[str]] = {}
-        for b_stmt in body_stmts:
-            if not isinstance(b_stmt, _UNCONDITIONAL_STMTS):
-                continue
+        for b_stmt in _walk_checked_stmts(body_stmts):
             if (
                 isinstance(b_stmt, ast.Assign)
                 and len(b_stmt.targets) == 1
@@ -1203,12 +1252,32 @@ def _scan_python(
                                 checked.setdefault(arg.id, sub.lineno)
                                 for src_id in assign_srcs.get(arg.id, ()):
                                     checked.setdefault(src_id, sub.lineno)
+                        if (
+                            is_san
+                            and isinstance(b_stmt, ast.Assign)
+                            and b_stmt.value is sub
+                            and len(b_stmt.targets) == 1
+                            and isinstance(b_stmt.targets[0], ast.Name)
+                        ):
+                            checked.setdefault(b_stmt.targets[0].id, sub.lineno)
                 elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Name):
                     src_line = checked.get(sub.value.id)
                     if src_line is not None and sub.lineno > src_line:
                         for tgt in sub.targets:
                             if isinstance(tgt, ast.Name):
                                 checked.setdefault(tgt.id, sub.lineno)
+                elif isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
+                    req_fn = _resolve_dotted_name(sub.value.func, aliases)
+                    if req_fn in {"urllib.request.Request", "Request"}:
+                        req_url = (
+                            sub.value.args[0]
+                            if sub.value.args
+                            else _kwarg_map(sub.value).get("url")
+                        )
+                        if isinstance(req_url, ast.Name) and req_url.id in checked:
+                            for tgt in sub.targets:
+                                if isinstance(tgt, ast.Name):
+                                    checked.setdefault(tgt.id, sub.lineno)
         return checked
 
     def _iter_scope_containers(stmts: list[ast.stmt]) -> list[ast.AST]:
