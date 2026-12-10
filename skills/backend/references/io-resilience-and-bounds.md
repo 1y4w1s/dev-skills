@@ -13,7 +13,7 @@
 - **SSRF & DNS rebinding defense**: before fetching any user-supplied URL, resolve DNS and block loopback, private, link-local, and cloud metadata IPs (`127.0.0.0/8`, `10.0.0.0/8`, `169.254.169.254`, `::1`, `fc00::/7`) across redirects **and pin the resolved IP (or re-verify at socket connect)** against DNS rebinding. Parse third-party responses defensively (handle non-JSON 502 HTML cleanly).
 
 ## 3. Long-Lived Streams (SSE / WebSocket)
-- **Heartbeat, bounded buffer & disconnect cleanup**: send periodic heartbeat pings, cap per-connection send buffers (drop/disconnect slow consumers instead of OOMing the server), and immediately cancel upstream work/LLM streams when the client disconnects.
+- **Heartbeat, bounded buffers & disconnect cleanup**: enforce upstream stream read/idle timeouts and cap both incoming line/frame buffers and per-connection send buffers (drop/disconnect slow consumers or oversized frames instead of OOMing), send periodic heartbeat pings, and immediately cancel upstream work/LLM streams when the client disconnects.
 
 ## 4. Local File I/O, Performance Bounds & Destructive Guards
 - **Atomic file writes (`Tier 1+`)**: persist critical local state/config via same-directory temp file -> `flush` + `fsync` -> atomic `os.replace`, never direct in-place truncation.

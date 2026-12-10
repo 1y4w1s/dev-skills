@@ -54,12 +54,12 @@ source_files:
 | 路径 | 职责 | 边界约束 |
 |---|---|---|
 | `skills/router/SKILL.md` | 总自动路由器：映射上漏斗（`systematic-debugging`/`change-impact`/`legacy-refactor`/`rigor-audit`）、11 个领域与 `docs-*` 五入口子路由；直接按需读取 `SKILL.md`（仅在具体需要时懒加载 `references/*.md`，纯查询不加载），负责 `Diagnose & Guide`、`Pushback` 纠偏、静默下限兜底、统一 `deliver_gate.py check` 入口与 3 行诚实结案（写审分离仅限 `Production`/`--review`） | 严格 `<= 80` 行、`<= 4500` 字符；`planned` 域显式提示缺口，不虚构规则 |
-| `skills/systematic-debugging/SKILL.md` & `references/` | 上漏斗排障流程：最小复现优先、最多 2 个有证据根因假设、2 次失败强制止损、防回归测试与分级验证（单文件跑单测/语法检查，多文件或仓库改动跑 `deliver_gate`） | 仅在排障/回归/崩溃时触发，纯查询与绿地新功能旁路 |
+| `skills/systematic-debugging/SKILL.md` & `references/` | 上漏斗排障流程：最小复现优先（先核对原始日志/载荷与精确码点）、最多 2 个有证据根因假设、2 次失败强制止损、防回归测试与分级验证（单文件跑单测/语法检查，多文件或仓库改动跑 `deliver_gate`） | 仅在排障/回归/崩溃时触发，纯查询与绿地新功能旁路 |
 | `skills/change-impact/SKILL.md` & `references/` | 上漏斗影响面流程：改前扫描 callers/消费端/持久化边界、组合激活多领域 `SKILL.md`、可逆直通与不可逆停下确认 | 仅在改共享符号/契约/Schema/跨模块时触发，孤立单文件新增旁路 |
 | `skills/prd/SKILL.md` & `references/` | 产品与 PRD 设计：前置追问防提前收口协议（`interview-grill.md`）、问题与 Non-Goals、多租户 RBAC 与业务键唯一性、`CAP-xx`、四负向列 `PRD-xx` 与 `L3C-PRD-01..05` | 存在未敲定阻塞项时持续提问、严禁提前收口意淫；不越权定义技术栈或表级单写入者 |
 | `skills/ux-design/SKILL.md` & `references/` | UI/UX 设计决策：4 种 Surface Mode、Refinement/Redesign、OKLCH/WCAG、CJK 排版、真实视觉资产与反 AI 味 | 仅管设计决策，明确页面级零溢出与组件级横向滚动容器的边界 |
 | `skills/arch/SKILL.md` & `references/` | 系统架构设计：技术栈 ADR（硬约束须举证出处与 Owner）、带出处/Owner 的 NFR 基线、C4 表级单写入者与 `CAP->C4` 覆盖、远程 `BND-xx` 清单、迁移对账/环境一致性/灾备与 `L3C-ARCH-01..05` | 强制零意淫与 `Open Questions` 门禁；超时重试仅限远程/异步边界 |
-| `skills/frontend/SKILL.md` & `references/` | 前端工程实现：6 状态完备、URL-as-state、`AbortController` 竞态保护、频率分级动效物理、`tabular-nums` 与脏数据容错 | 仅管工程执行与验证，遵守 `ux-design` 优先级栈 |
+| `skills/frontend/SKILL.md` & `references/` | 前端工程实现：6 状态完备、URL-as-state、`AbortController` 竞态保护、频率分级动效物理、`tabular-nums`、脏数据容错与静态/L3c 边界区分 | 仅管工程执行与验证，遵守 `ux-design` 优先级栈，不重复声明视觉方向 |
 | `skills/backend/SKILL.md` & `references/` | 后端与并发工程：3 档体量分流（Local/Single-Service/Multi-Tenant）+ 5 正交切片（减法与测试真实性、API/BOPLA/BOLA/精度、并发/锁/队列、外部 I/O/SSRF/流式/原子写、可运维与 `L3C-BE-01..06`） | AppSec/Crypto/CI-SupplyChain/MCP 边界归 `#8 security`（冲突经 `OQ-xx` 升级）；严禁个人项目过度工程 |
 | `skills/security/SKILL.md` & `references/` | 安全防线与 AppSec：AI/Agent/MCP 信任边界、GitHub Actions/包供应链加固、SSRF/路径穿越/反序列化/注入/密码学-JWT-CORS 与 `L3C-SEC-01..06` | 与 `backend` 双加载配合；静态门禁仅覆盖语法/配置面，运行期间接提示注入与语义 BOLA 须经 L3c 独立审查披露 |
 | `scripts/sec_gate.py` | 零依赖安全静态门禁（三态 `PASS`/`FAIL`/`UNKNOWN` + `--strict-unknown`），校验 23 条 CI/CD、供应链、MCP、`settings.local.json` 泄露、Agent 弱白名单/黑名单兜底（Python AST + 可选 Tree-sitter JS/TS）与 AppSec 不变量，支持 `--fix` 确定性锚定修复 | 0 第三方依赖；支持 `--baseline` / `gate-ignore` 与 `self-test` |

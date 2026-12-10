@@ -7,7 +7,7 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
 
 ## Scope & Precedence
 - **Owns**: 6-state flows, URL state, `AbortController` races, motion, `tabular-nums`, CJK safety, gates/probes, L3c tables. Visual direction: `skills/ux-design/SKILL.md`.
-- **Precedence**: `Accessibility > Surface Mode > Frequency Tier > Visual Polish`.
+- **Precedence**: Follow `skills/ux-design/SKILL.md` Conflict Precedence Stack (`Accessibility > Surface Mode > Frequency Tier > Visual Polish`).
 
 ## Mandatory Engineering Invariants
 1. **Six-State Completeness**: handle `idle`, `loading`, `empty`, `partial`, `error` (with recovery), `success`.
@@ -15,15 +15,15 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
 3. **Motion Physics**: animate `transform`/`opacity`/`<=150ms` `filter: blur(2px)`; ban `transition: all`, `scale(0)`, enter `ease-in`; obey `prefers-reduced-motion`; gate hover via `@media (hover: hover) and (pointer: fine)`.
 4. **Numeric & Layout Stability**: `tabular-nums` (`data-numeric`/`.kpi-value`/`td.num`); guard `nowrap` (`ellipsis`/`.table-scroll <child>`); `min-width: 0` + `overflow-wrap: anywhere` on flex/grid text; avoid hover y-drift (`>2px`) or half-screen primary action loss.
 5. **6-Point Self-Check**: native `<button>`/`<a>`, `Esc` close, focus trap/restore, compositor motion, `Keep-Alive` cleanup, sanitized paste HTML.
-6. **High-Risk 4-Layer Guard**: guard billing/delete/submit with async `aria-disabled` lock, scope label, sync `ref` lock, IME `Enter` guard (`!e.nativeEvent.isComposing && e.keyCode !== 229`), integer-cent inputs (never `type="number"`).
-7. **Long-Running Jobs**: show real multi-stage progress + observed duration range (and background completion cues when relevant); ban fake progress bars.
+6. **High-Risk Guard**: guard billing/delete/submit with IME `Enter` (`UI_IME_ENTER_UNSAFE`: `!e.nativeEvent.isComposing && e.keyCode !== 229`) and (L3c review) async `aria-disabled` + sync `ref` locks, scope label, and integer-cent inputs (never `type="number"`).
+7. **Long-Running Jobs (L3c review)**: show real multi-stage progress + observed duration range (and background completion cues when relevant); ban fake progress bars.
 8. **Deterministic Gates (Native-First, After Edits)**:
    - Run only when modifying or explicitly auditing/validating UI code (skip on read-only Q&A/diagnosis).
    - Run existing repo gates (`check:architecture`, `check:contracts`, Vitest/tsc) only if `package.json`/`node_modules` exist. **Never run `npm install` or temp `.typecheck/` dirs for standalone files.**
    - Unified/static gate: `python scripts/deliver_gate.py check <target>` (or `ui_gate.py check <target> --lang zh-CN --strict-unknown --doctrine`).
    - Runtime probe (`.html`/URLs): `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress`.
 9. **Overhaul Preview-First**: extract data/actions only, build standalone 1-screen Before/After HTML preview with plain tradeoffs, edit prod only after Owner sign-off.
-10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and design tokens; check only applicable flows (half-screen `820px` fold, IME `Enter`, clipboard/WeChat image paste, tab-switch completion cues, long-word/Cyrillic wrap; load `references/state-and-resilience.md` only when touching those flows).
+10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and tokens (`ux-design` Tier 1); check applicable half-screen `820px` fold, IME/paste, and long-word wrap flows (`references/state-and-resilience.md`) only when touching those surfaces.
 
 ## Lazy-Loaded References
 Load a slice only when the current task directly requires that facet:

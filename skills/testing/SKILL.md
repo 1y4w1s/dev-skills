@@ -24,7 +24,6 @@ description: QA and testing engineering skill covering business invariant tracea
 | Test linters (Ruff PT/S101, ESLint), test_gate.py & L3C-TEST-01..06 | `skills/testing/references/gates-and-review.md` |
 
 ## Deterministic Gate & Independent Review
-- **Mandatory Live Upstream Smoke**: Green mocks != completion. Surface missing credentials/quotas upfront; report **Mock/Unit PASS** separately from **Real-Environment Live Smoke** (external LLM/payment/upload APIs require >=1 low-cost real smoke test with Owner approval if paid, or explicit `NOT_VERIFIED`).
-- Run `python scripts/test_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`).
-- **No-Python Fallback**: When `test_gate.py` cannot run locally, verify in a container or run native test linters (`eslint-plugin-vitest`/Ruff `PT`) and manually audit assertion presence, hermetic isolation, and live smoke evidence.
+- **Mock vs. Live Boundary (L3c review)**: report **Mock/Unit PASS** separately from **Real-Environment Live Smoke** (see `skills/release/SKILL.md` for pre-ship live upstream checks, or mark `NOT_VERIFIED`).
+- Run `python scripts/test_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`); if Python is unavailable, audit native test linters (`eslint-plugin-vitest`/Ruff `PT`) and hermetic isolation manually.
 - Run `L3C-TEST-01..06` (`Writer != Reviewer`) on `Production`/high-blast-radius changes; otherwise pair `test_gate.py` with explicit disclosure of `NOT_VERIFIED` runtime or business-parity gaps.

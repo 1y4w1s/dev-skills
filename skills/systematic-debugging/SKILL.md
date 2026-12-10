@@ -11,7 +11,7 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
 
 ## Mandatory 4-Step Convergence Protocol
 1. **Reproduce First (Zero Guess-Patching)**:
-   - Verify data & environment baseline first (fresh vs. legacy/stale data, test-env config, expected behavior) before blaming code from a screenshot or symptom.
+   - Verify data, raw logs/wire payloads, and environment baseline first (fresh vs. legacy/stale data, exact codepoints/encodings rather than guessing regexes from screenshots) before blaming code from a symptom.
    - Establish a minimal, repeatable failing command, request, or test case before editing any file.
    - If the failure is not yet reproducible, add targeted logging or isolate inputs first—never edit code on a hunch.
 2. **Hypothesize With Evidence (`<= 2` Hypotheses)**:

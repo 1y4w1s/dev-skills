@@ -22,10 +22,6 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 3. **Frequency Tier**: `100+/day` actions = `0ms` decorative motion.
 4. **Visual Polish**: subtle depth and editorial craft.
 
-## Workspace & Layout Guardrails
-- **Long-Running Workspaces**: show real multi-stage progress, observed duration range, and completion cues when backgrounded (where applicable); never fake/linear progress bars.
-- **Form, Card & Long-Form Consistency**: keep card heights, field alignment, and prose line lengths consistent across breakpoints (`min-width: 0; overflow-wrap: anywhere` where needed); keep primary actions visible in half-screen viewports without `hover_layout_shift` or `halfscreen_action_evaporated`.
-
 ## Refinement Verbs & Execution Order
 - **Verbs**: `polish` (spacing/contrast), `bolder` (scale tension), `quieter` (strip chrome), `extract` (distill tokens). Never mix `Refinement` with `Redesign`.
 - **Order**: (0) If `Tier 1R/2/3`, lock Global Root (`style-matrix.md` §0); `Tier 0` skips to (4) -> (1) Archetype -> (2) `DESIGN.md` & dials -> (3) Hierarchy & assets -> (4) `ui_gate.py` + `ui_runtime_probe.py` (`doc_gate --profile ux` if `docs/INDEX.md` exists).
