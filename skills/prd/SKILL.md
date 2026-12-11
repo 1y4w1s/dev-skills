@@ -10,7 +10,7 @@ description: Product discovery, scope boundaries, Non-Goals, multi-tenant RBAC p
 - **Does NOT own**: Tech stack ADRs, C4 component topology, database schema or table-level single-writer ownership, or transport retry/circuit-breaker mechanics (hand off to `arch`).
 - **Precedence & Conflicts**: Follows `skills/router/SKILL.md` §5 and Operating Guardrails (`User explicit decision + Project rules > Skill templates`); genuine `prd`/`arch` conflicts log an `OQ-xx` and escalate to the human Owner.
 - **Scale & Opt-In Gate**: Skip `prd` discovery/templates for Q&A, localized edits, or already-decided specs; in `router` `Light` mode, keep only Goal, Non-Goals, and `Open Questions` (skip `CAP-xx`/`PRD-xx`/multi-tenant RBAC ceremonies). Pre-registering `docs/INDEX.md`, `doc_gate.py --profile prd`, and `docs-reviewer` apply only on `docs/INDEX.md` opt-in or formal multi-role PRDs.
-- **Pre-Code Boundary**: During pre-code planning/scoping, stay in `prd`/`arch` and do not pull implementation skills (`backend`/`frontend`/`storage`/`security`) or their `references/*.md` until coding begins.
+- **Pre-Code Boundary**: During pre-code planning/scoping, stay in `prd`/`arch` and do not pull implementation skills (`backend`/`frontend`/`storage`/`security`) or their `references/*.md` until coding begins; lock user workflow states and rollback paths before UI work (never derive UI forms 1:1 from DB schemas).
 
 ## Zero-Fabrication & Open-Questions Gate (Hard Rule)
 - **Physical constraints upfront**: Confirm machine quotas, concurrency baselines, and environment hard limits before proposing capacity or rollout scope.

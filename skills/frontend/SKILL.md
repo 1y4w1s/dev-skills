@@ -24,6 +24,7 @@ description: "Frontend/desktop UI execution: 6-state flows, URL state, AbortCont
    - Runtime probe (`.html`/URLs): `python scripts/ui_runtime_probe.py <url_or_html> --format json --require-runtime --interact --stress`.
 9. **Overhaul Preview-First**: extract data/actions only, build standalone 1-screen Before/After HTML preview with plain tradeoffs, edit prod only after Owner sign-off.
 10. **Visual Lock & Scoped Ergonomics**: preserve existing light/dark polarity and tokens (`ux-design` Tier 1); check applicable half-screen `820px` fold, IME/paste, and long-word wrap flows (`references/state-and-resilience.md`) only when touching those surfaces.
+11. **Workflow-First UI**: design forms and views around user entry state, allowed actions, draft/cancel/error rollback, and forbidden states—never 1:1 CRUD mirrors of raw DB schemas or DTOs; normalize multi-table joins and nullability at the API boundary.
 
 ## Lazy-Loaded References
 Load a slice only when the current task directly requires that facet:

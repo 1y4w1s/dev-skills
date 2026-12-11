@@ -885,7 +885,7 @@ def _scan_python_weak_allowlist(tree: ast.Module, add: Any) -> None:
             if has_allow:
                 for v in node.values:
                     and_allow_nodes.add(id(v))
-    for node in ast.walk(tree):
+            continue
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.AST):
             for tgt in node.targets:
                 tname = _dotted_name(tgt).rsplit(".", 1)[-1]

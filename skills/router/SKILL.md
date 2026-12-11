@@ -14,7 +14,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## Task Intake, Guidance & Pushback
 - **Project-First & Reality Ledger**: Read repo `AGENTS.md`/`CLAUDE.md`/state map before `dev-skills` defaults; probe targets/callers and runtime context, and persist `Reality Evidence Ledger` + `Live Topology` in host `ss`/scratchpad across compaction (`skills/router/references/reality-and-host-interop.md`).
 - **Diagnose & Guide**: summarize state, recommend **Scope** (`Surgical`|`Tidy`|`Overhaul`) + **Rigor** (`Light`|`Production`), note **Sacred Seams** + **Autonomy**, ask **1** confirmation.
-- **Pushback**: flag regression/mixed-branch risk and emit a paste-ready handoff brief.
+- **Pushback**: flag regression/mixed-branch risk, state deploy/freeze cost across layers (FE-only vs BE/DB), and emit a paste-ready brief.
 
 ## Upper Funnel
 | Workflow | Signals | Entry |
@@ -46,4 +46,4 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 - Multi-domain (≥3): `skills/router/references/cross-domain-clusters.md`. `User+Project ≥ Skill`; unknowns `[UNKNOWN]`.
 - Scale-matched & Host Dedup: Q&A/local edit skips discovery/PRD/arch/docs-review. Opt-in docs: no `doc_gate` without `docs/INDEX.md`. Reuse overlapping host gates (`akirule` subtraction audit/`ss`/`[RULES]`) once without duplicate tables/logs.
 - Honest claims: `Verified`/`Implemented`/`NOT_VERIFIED`; `gate PASS != E2E`, and mock/build PASS on API/bridge/Worker diffs stays `NOT_VERIFIED: bridge/runtime` without ≥1 real-route/process check. Run `scripts/deliver_gate.py check <path>`; report 3-line exit (**Changed**, **NOT_VERIFIED**, **Tradeoffs**); `Writer != Reviewer` on `Production`/`--review`. MVP valve: single-node first.
-- Silent floor: preserve tokens/layout, a11y/IME, fail-closed auth/money/data, zero-fabrication. Swarm: disjoint paths; shared files via 1 coordinator.
+- Silent floor: preserve tokens/layout, a11y/IME, fail-closed auth/money/data, zero-fabrication. Swarm: disjoint paths; 1 coordinator for shared files; lock literal contracts before parallel dispatch.

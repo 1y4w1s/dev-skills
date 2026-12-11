@@ -760,7 +760,7 @@ def _classify_java_fn(
 
 def _cache_file_for(root: Path) -> Path:
     key = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
-    return Path(tempfile.gettempdir()) / f"dev_skills_idx_{key}.json"
+    return Path(tempfile.gettempdir()) / "dev_skills_cache" / f"dev_skills_idx_{key}.json"
 
 
 _LAST_PRUNE_MONOTONIC: dict[str, float] = {}
@@ -1010,6 +1010,7 @@ def build_repo_index(
     if use_cache:
         try:
             to_write = {**cache_data, **new_cache} if only_files is not None else new_cache
+            cache_fp.parent.mkdir(parents=True, exist_ok=True)
             cache_fp.write_text(json.dumps(to_write), encoding="utf-8")
             cache_key = str(cache_fp.parent)
             now_m = time.monotonic()
