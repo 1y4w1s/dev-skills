@@ -14,6 +14,7 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 1. **Map Blast Radius (`rg` / AST / `git diff`)**:
    - Search callers, imports, downstream consumers (UI, jobs, webhooks), schema boundaries, tests, and persisted state outliving the process.
    - For brownfield UI refactors (only when reshaping UI architecture), inventory KeepAlive `id` collisions, dual-mounted rail/drawer splits, and apply `ux-design/references/art-direction-and-iteration.md` §4.
+   - **Deprecation / State-Machine Closure**: when replacing an old channel or modifying a state machine, bind UI hint copy + cross-module tool semantics + lock whitelists + manual recovery actions into one acceptance checklist so users cannot get trapped in a cross-panel deadlock.
 2. **Activate Required Domain Skills**: Load every domain `SKILL.md` touched by the blast radius (e.g., API + schema activates `backend` + `storage` + `testing`).
 3. **Reversibility-Gated Action**:
    - **Reversible internal changes** (in-repo callers/tests only): Print impact list, update all callers/tests together, run `deliver_gate`.
