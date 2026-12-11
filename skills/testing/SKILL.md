@@ -25,5 +25,6 @@ description: QA and testing engineering skill covering business invariant tracea
 
 ## Deterministic Gate & Independent Review
 - **Mock vs. Live Boundary (L3c review)**: report **Mock/Unit PASS** separately from **Real-Environment Live Smoke** (see `skills/release/SKILL.md` for pre-ship live upstream checks, or mark `NOT_VERIFIED`).
+- **Bridge/Proxy/Worker Runtime Rule**: diffs touching API routes, frontend fetch bridges/proxies, or compiled Worker/bundle entrypoints cannot be reported `Verified` from mocked unit tests + `build` PASS alone—attach ≥1 real-route/real-process status check or mark `NOT_VERIFIED: bridge/runtime`.
 - Run `python scripts/test_gate.py check <path> --lang <zh-CN|en> --strict-unknown` before handoff (and via `scripts/deliver_gate.py`); if Python is unavailable, audit native test linters (`eslint-plugin-vitest`/Ruff `PT`) and hermetic isolation manually.
 - Run `L3C-TEST-01..06` (`Writer != Reviewer`) on `Production`/high-blast-radius changes; otherwise pair `test_gate.py` with explicit disclosure of `NOT_VERIFIED` runtime or business-parity gaps.
