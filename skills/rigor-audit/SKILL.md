@@ -31,7 +31,7 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
   - **Status-Exit Conservation**: `passed == True ⟺ failures == []` (non-blocking items belong in `warnings`).
   - **SSoT Bijection**: `*_RULE_IDS` == locale message keys == documented counts/flags.
   - **Canary Fail-Red**: every `*-before` fixture fails under default commands without hidden flags.
-  - **Adversarial Ratchet**: run an adversarial pass after non-trivial writes; promote confirmed bugs into deterministic rules or property tests.
+  - **Adversarial Ratchet & 2nd-Order Patch Attack**: run an adversarial pass after non-trivial writes—specifically attacking *newly introduced* locks, state machines, idempotency tickets, async side-paths, and copied migration/session tail resets (`RESET`) rather than only re-checking the original bug list; promote confirmed bugs into deterministic rules or property tests.
   - **Batch Isolation, Lock Order & Tenant Keys**: isolate per-item exceptions, enforce canonical lock order + bounded pools, and require `user_id`/`tenant_id` on idempotency keys.
   - **Cross-Wave Integration & Real-Screenshot Check**: after parallel Swarm slices merge, verify cross-wave lifecycle/lock-order interactions (e.g., keep-alive vs. lazy-load cancellation); for UI audits, inspect real rendered screenshots rather than relying solely on DOM/CSS static checks.
 - Report every item as `PROVED` (with command) or `COUNTEREXAMPLE` (`file:line` + minimal reproducer).

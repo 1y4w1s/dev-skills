@@ -22,6 +22,8 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
    - Discard the failed patch, challenge your assumptions about callers/state/environment, and load `references/root-cause-checklist.md`.
 4. **Fix Root Cause + Regression Guard**:
    - Fix the underlying cause—never silence exceptions (`except Exception: pass`) or add speculative fake fallbacks (`BE_BARE_OR_SILENT_EXCEPT`).
+   - **Tradeoff Gate (Fault Transfer vs. Elimination)**: If the root issue is a physical resource limit (OOM, pool exhaustion, disk, duplicate charge) that must be transferred into rate-limiting/early rejection, explicitly verify the UX blast radius is minimal—never hold a coarse global lock across slow network I/O or unrelated lightweight inputs; scope locks to the minimal compute section with a short queue and 0–20% `Retry-After` jitter.
+   - **2nd-Order & Half-Baked Fix Audit**: Attack every *newly added* lock, state flag, idempotency ticket, or cursor as a new bug surface—ban `await`/blocking I/O inside mutation locks (AB-BA deadlock), ensure `409`/`422`/`503` rejection branches clear pending client/state locks, check async side-paths and background queues, copy tail resets (`RESET`), and verify tests did not pass on an uncompiled dev fallback or empty-table fast path.
    - Add a targeted regression test proving the failure cannot silently return, then verify with the relevant check (unit/syntax tests for standalone files; `deliver_gate` for multi-file/repo work).
 
 ## Progressive Reference Loading

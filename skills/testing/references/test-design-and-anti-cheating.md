@@ -7,6 +7,7 @@
 - **Observe the Failing Test First**: Do not accept production code or a test-only PR without first observing the new test fail on the unfixed code.
 - **Arrange-Act-Assert (AAA)**: Assert exact values, state transitions, and side effects--never vacuous `assert True`, `assertIsNotNone()` alone, or implementation-tight change-detector mocks.
 - **Mandatory Negative & Boundary Cases**: Every feature/parser must test rejection of malformed/unauthorized inputs and boundary limits (UTF-8, zero/max, empty collections).
+- **Real-Branch & Scale Parity (Anti-False-Green)**: Verify that tests actually execute the production code path (e.g., compiled worker/binary rather than silently hitting a dev-mode main-thread fallback when build artifacts are absent) and include realistic scale/tail-bucket cases for cursor pagination, GC, and DDL lock timeouts that pass silently on empty tables.
 
 ## 2. AI Anti-Reward-Hacking Isolation (Hard Rules)
 Prompts asking agents not to cheat fail; enforce structural barriers:
