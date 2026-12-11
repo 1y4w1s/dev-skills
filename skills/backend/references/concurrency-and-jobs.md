@@ -24,6 +24,8 @@
 - **Ack-after-commit, poison-pill & backpressure bounds**: acknowledge queue messages **only after** state commit succeeds (never ack before processing); cap consumer retries with exponential backoff into a Dead-Letter Queue (DLQ), and bound in-memory queues and worker concurrency.
 - **Transactional Outbox & consumer dedupe (`Tier 3`)**: write the outbox event in the same DB transaction and relay asynchronously; every at-least-once consumer MUST deduplicate by event ID (aligning with `arch` `BND-xx`).
 - **Cron anti-overlap**: guard scheduled jobs with a lease/mutex (and monotonic timeout) so a slow run cannot overlap with the next tick.
+- **Compensation CAS & cancellation barriers**: gate queue-drain/billing barriers on cancellation state so cancelled in-flight items never leak into downstream execution; skip failure compensation on supersede/overwrite and guard rollback writes with a server-side `expectedCurrentId` CAS check so old compensation never deletes a newer replacement.
+- **Progress-armed watchdogs**: re-arm quiet/stall watchdogs relative to the **last observed progress** timestamp, never clearing them permanently on the first intermediate notification.
 
 ## 4. Runtime & Multi-Instance Concurrency Hygiene
 - **Zero in-memory shared state (`Tier 2+`)**: never store sessions, rate-limit counters, idempotency records, or cron locks in process-local `dict`/`set` when multiple workers/instances may run.

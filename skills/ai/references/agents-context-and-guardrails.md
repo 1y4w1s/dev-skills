@@ -15,6 +15,7 @@
 
 ## 3. Externalized Credentials, Egress & HITL
 - **No Credentials in Sandbox**: Store MCP OAuth/API tokens in an external vault accessed via session-scoped proxy so prompt-injected code cannot read them.
+- **Code-Level AuthZ for Paid/Irreversible Tools**: Never rely on prompt instructions alone to gate billing, paid generation, or irreversible mutations; enforce an explicit server/code-level authorization flag or token per action so prompt injection cannot trigger unapproved charges.
 - **Deterministic Egress & Off-Account Backups**: Enforce DLP/recipient allowlists at proxy/API gateways (closing Markdown image exfil shifts attacks to CSS/email tools) and isolate backups outside agent-reachable accounts.
 - **NeMo Guardrails Streaming Pitfall**: When using stream_async(), set stream_first: false so output rails check chunks before delivery.
 
