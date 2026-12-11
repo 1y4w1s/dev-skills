@@ -15,6 +15,8 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
    - Establish a minimal, repeatable failing command, request, or test case before editing any file.
    - If the failure is not yet reproducible, add targeted logging or isolate inputs first—never edit code on a hunch.
 2. **Hypothesize With Evidence (`<= 2` Hypotheses)**:
+   - State **Observed** facts (`file:line`, live logs, DB row counts/scale, installed versions) separately from **Unchecked** dimensions (`[UNKNOWN]`—probe before assuming).
+   - Classify each issue honestly as **Live-Observed**, **Code-Deterministic** (state the exact trigger threshold/probability), or **Empirical/Scale-Assumed**—never disguise high-scale textbook extrapolations as live bugs; check actual scale/row counts before prescribing heavy ops/infra fixes.
    - State at most two concrete root-cause hypotheses backed by observed stack traces, logs, state diffs, or exact code paths (`file:line`).
    - Distinguish the **symptom** (where it crashed) from the **origin** (where invalid state or timing entered).
 3. **Stop-Loss Rule (`2-Attempt Cap`)**:

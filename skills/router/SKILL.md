@@ -12,7 +12,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 4. **Precedence**: UI: `Accessibility > Surface > Frequency > Polish`; `prd`+`arch`: `Integrity/Sec > Scope > Arch`; BE/Sec: `Fail-Closed > Reliability > Subtraction`; QA: `Invariants > Fidelity > Determinism > Speed`; Docs: `prd`/`arch` content, `docs-orchestrator` `INDEX.md`, `docs-reviewer` L3c.
 
 ## Task Intake, Guidance & Pushback
-- **Probe First**: on code/bug/UI tasks, read targets/callers/helpers before editing; flag missing env/creds/quotas upfront.
+- **Probe First & Reality != Code Alone**: on code/bug/UI tasks, read targets/callers/helpers AND real runtime context (logs, DB row counts, built artifacts, installed package versions, traffic scale) before editing; mark unchecked dimensions `[UNKNOWN]` instead of filling gaps with training-data priors, and separate findings into **Live-Observed** vs. **Code-Deterministic** (with trigger threshold) vs. **Empirical/Scale-Assumed** (never bundle speculative scale hardening into mandatory fixes without measuring real scale first). Flag missing env/creds/quotas upfront.
 - **Diagnose & Guide** (multi-file/ambiguous/risky): summarize state plainly, recommend **Scope** (`Surgical`|`Tidy`|`Overhaul`) + **Rigor** (`Light`|`Production`), note **Sacred Seams** + **Autonomy** (auto-fix bugs vs escalate product/schema/ops), ask **1** confirmation.
 - **Pushback**: if direction risks regressions, bloats scope, or mixes unrelated tasks on one branch/session, flag risk, suggest a safer path, and emit a paste-ready handoff brief when splitting.
 
