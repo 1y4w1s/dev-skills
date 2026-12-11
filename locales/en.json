@@ -139,6 +139,8 @@
     "UI_PASTE_UNSANITIZED_HTML": "Clipboard HTML inserted into DOM without sanitization",
     "UI_HOVER_LAYOUT_SHIFT": "Hover style mutates layout geometry (border-width, padding, margin, font-size, width/height)",
     "UI_HIGH_RISK_FORM_GUARD": "Monetary input uses type='number' or loading button uses native disabled without aria-disabled/aria-busy",
-    "AI_PROMPT_USER_INJECTION_DELIM": "Unescaped user input interpolated into delimiter-structured prompt template"
+    "AI_PROMPT_USER_INJECTION_DELIM": "Unescaped user input interpolated into delimiter-structured prompt template",
+    "DB_NULLABLE_UNIQUE": "Postgres UNIQUE constraint/index includes nullable column(s) without NULLS NOT DISTINCT or WHERE ... IS NOT NULL, allowing duplicate NULL rows",
+    "SEC_DOCKER_COPY_NO_IGNORE": "Dockerfile COPY/ADD . without .dockerignore (or missing .env/.git) risks baking secrets and git history into image"
   }
 }

@@ -22,6 +22,7 @@ DB_RULE_IDS = (
     "DB_UNSAFE_RLS_OR_DROP_ALL",
     "DB_GLOBAL_IDEMPOTENCY_KEY",
     "DB_MIGRATION_PARAM_QUERY",
+    "DB_NULLABLE_UNIQUE",
     "DB_DECODE_ERROR",
 )
 
@@ -249,6 +250,56 @@ def _norm_table_name(raw: str) -> str:
     return raw.strip().strip('"').strip("`").lower().split(".")[-1]
 
 
+def _split_top_level_commas(body: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_sq = False
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if in_sq:
+            buf.append(ch)
+            if ch == "'" and i + 1 < n and body[i + 1] == "'":
+                buf.append(body[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif ch == "'":
+            in_sq = True
+            buf.append(ch)
+        elif ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            if depth > 0:
+                depth -= 1
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        else:
+            buf.append(ch)
+        i += 1
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
+def _extract_col_list(cols_raw: str) -> list[str]:
+    cols: list[str] = []
+    for part in cols_raw.split(","):
+        tok = part.strip().split()[0] if part.strip() else ""
+        tok = tok.strip('"').strip("`").lower()
+        if tok and re.match(r"^[a-z_][a-z0-9_]*$", tok):
+            cols.append(tok)
+    return cols
+
+
 def _scan_sql_file(
     sql_path: Path,
     rel_path: Path,
@@ -283,6 +334,7 @@ def _scan_sql_file(
     )
     has_lock_timeout = False
     created_tables: set[str] = set()
+    created_table_nullable: dict[str, set[str]] = {}
 
     for line_no, stmt in stmts:
         low = " ".join(stmt.split())
@@ -317,31 +369,62 @@ def _scan_sql_file(
                     )
                 )
             paren_idx = stmt.find("(")
+            close_idx = stmt.rfind(")")
+            tbl_name = _norm_table_name(m_ct.group(1))
+            table_nullable: set[str] = set()
+            table_uniques: list[tuple[int, list[str]]] = []
             if paren_idx != -1:
-                for col_ln_off, raw_col_line in enumerate(stmt[paren_idx + 1 :].splitlines()):
-                    for col_line in raw_col_line.split(","):
-                        cm = re.match(
-                            r'^\s*[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s+([A-Za-z0-9_]+)',
-                            col_line,
-                        )
-                        if (
-                            cm
-                            and MONEY_COL_RE.search(cm.group(1))
-                            and FLOAT_TYPE_RE.match(cm.group(2))
-                        ):
+                body = stmt[paren_idx + 1 : close_idx] if close_idx > paren_idx else stmt[paren_idx + 1 :]
+                offset = paren_idx + 1
+                for item in _split_top_level_commas(body):
+                    item_stripped = item.strip()
+                    item_line = line_no + stmt[:offset].count("\n")
+                    offset += len(item) + 1
+                    if not item_stripped:
+                        continue
+                    item_one = " ".join(item_stripped.split())
+                    m_pk = re.match(
+                        r"^(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\s*\(([^)]+)\)",
+                        item_one,
+                        re.I,
+                    )
+                    if m_pk:
+                        for pk_c in _extract_col_list(m_pk.group(1)):
+                            table_nullable.discard(pk_c)
+                        continue
+                    m_uq = re.match(
+                        r"^(?:CONSTRAINT\s+\S+\s+)?UNIQUE\s*(?:NULLS\s+(?:NOT\s+)?DISTINCT\s*)?\(([^)]+)\)",
+                        item_one,
+                        re.I,
+                    )
+                    if m_uq:
+                        if not re.search(r"\bNULLS\s+NOT\s+DISTINCT\b", item_one, re.I):
+                            table_uniques.append((item_line, _extract_col_list(m_uq.group(1))))
+                        continue
+                    if re.match(r"^(?:CONSTRAINT|FOREIGN\s+KEY|CHECK|EXCLUDE|INDEX|KEY)\b", item_one, re.I):
+                        continue
+                    cm = re.match(
+                        r'^[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s+([A-Za-z0-9_]+)(.*)',
+                        item_one,
+                    )
+                    if cm:
+                        col_name = cm.group(1).lower()
+                        col_type = cm.group(2)
+                        col_rest = cm.group(3)
+                        if MONEY_COL_RE.search(cm.group(1)) and FLOAT_TYPE_RE.match(col_type):
                             findings.append(
                                 Finding(
                                     "DB_FLOAT_MONEY_COLUMN",
                                     "error",
                                     rel_str,
-                                    line_no + stmt[:paren_idx].count("\n") + col_ln_off,
+                                    item_line,
                                     messages["DB_FLOAT_MONEY_COLUMN"],
-                                    f"{cm.group(1)} {cm.group(2)}",
+                                    f"{cm.group(1)} {col_type}",
                                 )
                             )
                         if re.match(
-                            r'^\s*[`"]?idempotency_(?:key|token)[`"]?\b[^,]*\bUNIQUE\b',
-                            col_line,
+                            r'^[`"]?idempotency_(?:key|token)[`"]?\b.*\bUNIQUE\b',
+                            item_one,
                             re.I,
                         ):
                             findings.append(
@@ -349,11 +432,48 @@ def _scan_sql_file(
                                     "DB_GLOBAL_IDEMPOTENCY_KEY",
                                     "error",
                                     rel_str,
-                                    line_no + stmt[:paren_idx].count("\n") + col_ln_off,
+                                    item_line,
                                     messages["DB_GLOBAL_IDEMPOTENCY_KEY"],
                                     "inline UNIQUE on idempotency key without tenant/user scope",
                                 )
                             )
+                        is_non_null = bool(
+                            re.search(r"\b(?:NOT\s+NULL|PRIMARY\s+KEY)\b", col_rest, re.I)
+                            or re.match(r"^(?:serial|bigserial|smallserial)\b", col_type, re.I)
+                        )
+                        if not is_non_null:
+                            table_nullable.add(col_name)
+                            if (
+                                not is_sqlite
+                                and not is_mysql
+                                and re.search(r"\bUNIQUE\b", col_rest, re.I)
+                                and not re.search(r"\bNULLS\s+NOT\s+DISTINCT\b", col_rest, re.I)
+                            ):
+                                findings.append(
+                                    Finding(
+                                        "DB_NULLABLE_UNIQUE",
+                                        "error",
+                                        rel_str,
+                                        item_line,
+                                        messages["DB_NULLABLE_UNIQUE"],
+                                        f"nullable column {cm.group(1)} has UNIQUE without NOT NULL or NULLS NOT DISTINCT",
+                                    )
+                                )
+                if not is_sqlite and not is_mysql:
+                    for uq_line, uq_cols in table_uniques:
+                        bad_cols = [c for c in uq_cols if c in table_nullable]
+                        if bad_cols:
+                            findings.append(
+                                Finding(
+                                    "DB_NULLABLE_UNIQUE",
+                                    "error",
+                                    rel_str,
+                                    uq_line,
+                                    messages["DB_NULLABLE_UNIQUE"],
+                                    f"UNIQUE({', '.join(uq_cols)}) includes nullable column(s): {', '.join(bad_cols)}",
+                                )
+                            )
+                created_table_nullable[tbl_name] = table_nullable
                 if re.search(
                     r'\bUNIQUE\s*\(\s*[`"]?idempotency_(?:key|token)[`"]?\s*\)',
                     low,
@@ -518,6 +638,36 @@ def _scan_sql_file(
                         f"CREATE INDEX on {tbl} without CONCURRENTLY",
                     )
                 )
+
+        if (
+            not is_sqlite
+            and not is_mysql
+            and re.match(r"^CREATE\s+UNIQUE\s+INDEX\b", low, re.I)
+            and not re.search(r"\bNULLS\s+NOT\s+DISTINCT\b", low, re.I)
+            and not re.search(r"\bWHERE\b", low, re.I)
+        ):
+            m_ui = re.match(
+                r"^CREATE\s+UNIQUE\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?"
+                r"(?:[^\s]+\s+)?ON\s+(?:ONLY\s+)?([^(\s]+)\s*\(([^)]+)\)",
+                low,
+                re.I,
+            )
+            if m_ui:
+                ui_tbl = _norm_table_name(m_ui.group(1))
+                if ui_tbl in created_table_nullable:
+                    ui_cols = _extract_col_list(m_ui.group(2))
+                    bad_cols = [c for c in ui_cols if c in created_table_nullable[ui_tbl]]
+                    if bad_cols:
+                        findings.append(
+                            Finding(
+                                "DB_NULLABLE_UNIQUE",
+                                "error",
+                                rel_str,
+                                line_no,
+                                messages["DB_NULLABLE_UNIQUE"],
+                                f"CREATE UNIQUE INDEX on {ui_tbl}({', '.join(ui_cols)}) includes nullable column(s): {', '.join(bad_cols)}",
+                            )
+                        )
 
         if re.search(r"\bSELECT\s+\*\s+FROM\b", low, re.I):
             if not re.search(

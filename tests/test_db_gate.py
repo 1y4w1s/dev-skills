@@ -33,6 +33,7 @@ class TestDbGate(unittest.TestCase):
                 "DB_UNSAFE_RLS_OR_DROP_ALL",
                 "DB_GLOBAL_IDEMPOTENCY_KEY",
                 "DB_MIGRATION_PARAM_QUERY",
+                "DB_NULLABLE_UNIQUE",
             }
             self.assertEqual({f.rule_id for f in rep.findings}, expected)
 
@@ -249,6 +250,46 @@ class TestDbGate(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(db_gate.check_path_report(good_alter_view, lang="en").status, "PASS")
+
+    def test_postgres_nullable_unique_constraint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bad_inline = base / "001_bad_inline.sql"
+            bad_inline.write_text(
+                "CREATE TABLE invites (id BIGINT PRIMARY KEY, token TEXT UNIQUE);\n",
+                encoding="utf-8",
+            )
+            rep_inline = db_gate.check_path_report(bad_inline, lang="en")
+            self.assertEqual(rep_inline.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_inline.findings], ["DB_NULLABLE_UNIQUE"])
+
+            bad_comp = base / "002_bad_composite.sql"
+            bad_comp.write_text(
+                "CREATE TABLE memberships (\n"
+                "  id BIGINT PRIMARY KEY,\n"
+                "  tenant_id BIGINT NOT NULL,\n"
+                "  external_id TEXT,\n"
+                "  UNIQUE (tenant_id, external_id)\n"
+                ");\n",
+                encoding="utf-8",
+            )
+            rep_comp = db_gate.check_path_report(bad_comp, lang="en")
+            self.assertEqual(rep_comp.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_comp.findings], ["DB_NULLABLE_UNIQUE"])
+
+            good_pg15 = base / "003_good_pg15.sql"
+            good_pg15.write_text(
+                "CREATE TABLE invites (\n"
+                "  id BIGINT PRIMARY KEY,\n"
+                "  token TEXT UNIQUE NULLS NOT DISTINCT,\n"
+                "  code TEXT NOT NULL UNIQUE,\n"
+                "  external_id TEXT,\n"
+                "  UNIQUE NULLS NOT DISTINCT (code, external_id)\n"
+                ");\n"
+                "CREATE UNIQUE INDEX idx_invites_ext ON invites (external_id) WHERE external_id IS NOT NULL;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(good_pg15, lang="en").status, "PASS")
 
 
 if __name__ == "__main__":

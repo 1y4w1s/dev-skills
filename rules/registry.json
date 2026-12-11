@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total_rules": 125,
+  "total_rules": 127,
   "rules": [
     {
       "id": "BROKEN_LINK",
@@ -799,6 +799,19 @@
       "help_uri": "docs/rules.md#sec_secret_literal"
     },
     {
+      "id": "SEC_DOCKER_COPY_NO_IGNORE",
+      "gate": "sec_gate",
+      "domain": "security",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [
+        "CWE-200"
+      ],
+      "help_uri": "docs/rules.md#sec_docker_copy_no_ignore"
+    },
+    {
       "id": "SEC_SKILL_INJECTION_OR_EXFIL",
       "gate": "sec_gate",
       "domain": "security",
@@ -929,6 +942,17 @@
       "calibrated": true,
       "cwe": [],
       "help_uri": "docs/rules.md#db_unsafe_rls_or_drop_all"
+    },
+    {
+      "id": "DB_NULLABLE_UNIQUE",
+      "gate": "db_gate",
+      "domain": "storage",
+      "status": "active",
+      "owner": "maintainers",
+      "fp_budget": 0.05,
+      "calibrated": true,
+      "cwe": [],
+      "help_uri": "docs/rules.md#db_nullable_unique"
     },
     {
       "id": "TEST_CONDITIONAL_ASSERT",

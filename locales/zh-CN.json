@@ -144,6 +144,8 @@
     "UI_PASTE_UNSANITIZED_HTML": "粘贴事件读取 text/html 后未经过滤直接写入 DOM",
     "UI_HOVER_LAYOUT_SHIFT": "hover 状态修改了布局几何属性（边框宽度、内外边距、字号或宽高），会导致界面抖动",
     "UI_HIGH_RISK_FORM_GUARD": "金额输入使用了 type='number' 或加载态按钮仅使用原生 disabled 而缺少 aria-disabled/aria-busy",
-    "AI_PROMPT_USER_INJECTION_DELIM": "未转义的用户输入直接拼接进带结构定界符的 Prompt 模板，存在注入劫持风险"
+    "AI_PROMPT_USER_INJECTION_DELIM": "未转义的用户输入直接拼接进带结构定界符的 Prompt 模板，存在注入劫持风险",
+    "DB_NULLABLE_UNIQUE": "Postgres UNIQUE 约束/索引包含可空列且未声明 NULLS NOT DISTINCT 或 WHERE ... IS NOT NULL，会导致重复 NULL 行绕过唯一性",
+    "SEC_DOCKER_COPY_NO_IGNORE": "Dockerfile 使用 COPY/ADD . 且缺少 .dockerignore（或未排除 .env/.git），易将密钥与 Git 历史打入镜像"
   }
 }

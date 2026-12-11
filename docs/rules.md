@@ -59,6 +59,7 @@ Auto-generated canonical reference for all declared `dev-skills` gate rules.
 | <a id="db_global_idempotency_key"></a>`DB_GLOBAL_IDEMPOTENCY_KEY` | Idempotency key UNIQUE constraint lacks tenant/user scope; scope it with user_id/tenant_id |
 | <a id="db_migration_param_query"></a>`DB_MIGRATION_PARAM_QUERY` | Migration SQL mixes DDL with parameterized DML/query placeholders (:param or $N); keep queries out of migration scripts |
 | <a id="db_not_null_without_default"></a>`DB_NOT_NULL_WITHOUT_DEFAULT` | Avoid ALTER TABLE ... ADD COLUMN NOT NULL without DEFAULT or NOT VALID; backfill first |
+| <a id="db_nullable_unique"></a>`DB_NULLABLE_UNIQUE` | Postgres UNIQUE constraint/index includes nullable column(s) without NULLS NOT DISTINCT or WHERE ... IS NOT NULL, allowing duplicate NULL rows |
 | <a id="db_select_star"></a>`DB_SELECT_STAR` | Avoid SELECT * in production queries/views; enumerate columns explicitly |
 | <a id="db_unsafe_dml_no_where"></a>`DB_UNSAFE_DML_NO_WHERE` | DELETE or UPDATE without a WHERE clause risks wiping or corrupting the entire table |
 | <a id="db_unsafe_rls_or_drop_all"></a>`DB_UNSAFE_RLS_OR_DROP_ALL` | PII/user tables require ENABLE ROW LEVEL SECURITY without permissive USING (true), and drop_all() requires explicit test-DB guards |
@@ -92,6 +93,7 @@ Auto-generated canonical reference for all declared `dev-skills` gate rules.
 | <a id="sec_app_unsafe_deser_or_eval"></a>`SEC_APP_UNSAFE_DESER_OR_EVAL` | Avoid pickle/marshal, yaml.load() without SafeLoader, and dynamic eval()/exec()/new Function() |
 | <a id="sec_client_bundle_secret"></a>`SEC_CLIENT_BUNDLE_SECRET` | Client-exposed env prefix (VITE_/NEXT_PUBLIC_/PUBLIC_) or bundler define embeds secret in client bundle |
 | <a id="sec_decode_error"></a>`SEC_DECODE_ERROR` | Security scan target file is not valid UTF-8 and could not be decoded |
+| <a id="sec_docker_copy_no_ignore"></a>`SEC_DOCKER_COPY_NO_IGNORE` | Dockerfile COPY/ADD . without .dockerignore (or missing .env/.git) risks baking secrets and git history into image |
 | <a id="sec_gha_broad_permissions"></a>`SEC_GHA_BROAD_PERMISSIONS` | Workflow is missing explicit minimal permissions: or uses permissions: write-all |
 | <a id="sec_gha_exfil_or_pipe_sh"></a>`SEC_GHA_EXFIL_OR_PIPE_SH` | Avoid curl/wget pipe-to-shell or outbound credential exfiltration to bare IPs |
 | <a id="sec_gha_pr_target_checkout"></a>`SEC_GHA_PR_TARGET_CHECKOUT` | pull_request_target workflow must not check out untrusted PR head refs |

@@ -163,9 +163,44 @@ class TestSecGate(unittest.TestCase):
             (base / ".claude").mkdir()
             (base / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
             (base / ".env.local").write_text("VITE_API_SECRET=sk_live_123\n", encoding="utf-8")
+            (base / "Dockerfile").write_text("FROM python:3.12-slim\nCOPY . /app\n", encoding="utf-8")
             items = sec_gate.check_path(base, lang="en")
             found = {i.rule_id for i in items}
             self.assertEqual(found, set(sec_gate.SEC_RULE_IDS))
+
+    def test_sourcemaps_and_dockerignore_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "vite.config.ts").write_text(
+                "export default { build: { sourcemap: true } };\n", encoding="utf-8"
+            )
+            (base / "next.config.mjs").write_text(
+                "export default { productionBrowserSourceMaps: true };\n", encoding="utf-8"
+            )
+            (base / "Dockerfile").write_text(
+                "FROM python:3.12-slim\nCOPY . /app\n", encoding="utf-8"
+            )
+            (base / ".dockerignore").write_text("node_modules/\n", encoding="utf-8")
+            rep_bad = sec_gate.check_path_report(base, lang="en")
+            bad_rules = [f.rule_id for f in rep_bad.findings]
+            self.assertEqual(bad_rules.count("SEC_CLIENT_BUNDLE_SECRET"), 2)
+            self.assertEqual(bad_rules.count("SEC_DOCKER_COPY_NO_IGNORE"), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "vite.config.ts").write_text(
+                "export default { build: { sourcemap: false } };\n", encoding="utf-8"
+            )
+            (base / "next.config.mjs").write_text(
+                "export default { productionBrowserSourceMaps: false };\n", encoding="utf-8"
+            )
+            (base / "Dockerfile").write_text(
+                "FROM python:3.12-slim\nCOPY --from=builder /app /app\nCOPY . /app\n",
+                encoding="utf-8",
+            )
+            (base / ".dockerignore").write_text(".env\n.git\n", encoding="utf-8")
+            rep_good = sec_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep_good.status, "PASS", rep_good)
 
     def test_unknown_strict_baseline_and_self_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

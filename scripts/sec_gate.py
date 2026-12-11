@@ -43,6 +43,7 @@ SEC_RULE_IDS = (
     "SEC_AGENT_CONFIG_LEAK",
     "SEC_AGENT_WEAK_ALLOWLIST",
     "SEC_CLIENT_BUNDLE_SECRET",
+    "SEC_DOCKER_COPY_NO_IGNORE",
     "SEC_SECRET_LITERAL",
     "SEC_DECODE_ERROR",
 )
@@ -3521,10 +3522,50 @@ def _scan_json_config(
     return findings, unknowns
 
 
-def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Finding]:
+def _check_dockerignore(file_path: Path | None, root_dir: Path | None) -> tuple[bool, list[str]]:
+    if file_path is None:
+        return True, []
+    candidates = [file_path.parent / ".dockerignore"]
+    if root_dir is not None and root_dir / ".dockerignore" not in candidates:
+        candidates.append(root_dir / ".dockerignore")
+    ignore_file = next((c for c in candidates if c.is_file()), None)
+    if ignore_file is None:
+        return False, []
+    try:
+        lines = [
+            ln.strip().rstrip("/").lower()
+            for ln in ignore_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+    except OSError:
+        return True, []
+    has_env = any(ln in {".env", ".env*", "*.env", "**/.env", "**/.env*"} for ln in lines)
+    has_git = any(ln in {".git", "**/.git"} for ln in lines)
+    missing: list[str] = []
+    if not has_env:
+        missing.append(".env")
+    if not has_git:
+        missing.append(".git")
+    return True, missing
+
+
+def _scan_other_text(
+    text: str,
+    rel: str,
+    messages: dict[str, str],
+    *,
+    file_path: Path | None = None,
+    root_dir: Path | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
     p = Path(rel)
     ext = p.suffix.lower()
+    is_dockerfile = (
+        p.name.lower() == "dockerfile"
+        or p.name.lower().startswith("dockerfile.")
+        or ext == ".dockerfile"
+    )
+    docker_copy_checked = False
 
     def add(rule_id: str, line: int, detail: str) -> None:
         findings.append(
@@ -3558,7 +3599,7 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
                 "Unsafe extra-index-url or http:// index in pyproject.toml",
             )
     for idx, line in enumerate(text.splitlines(), start=1):
-        if p.name.lower() == "dockerfile" and re.match(
+        if is_dockerfile and re.match(
             r"^\s*FROM\s+([^:\s]+(?::latest)?)(?:\s|$)", line, re.IGNORECASE
         ):
             add(
@@ -3566,8 +3607,29 @@ def _scan_other_text(text: str, rel: str, messages: dict[str, str]) -> list[Find
                 idx,
                 "Dockerfile base image uses :latest or unpinned tag",
             )
-        if p.name.lower() == "dockerfile" and PIPE_SH_RE.search(line):
+        if is_dockerfile and PIPE_SH_RE.search(line):
             add("SEC_GHA_EXFIL_OR_PIPE_SH", idx, "Pipe-to-shell in Dockerfile")
+        if (
+            is_dockerfile
+            and not docker_copy_checked
+            and not line.lstrip().startswith("#")
+            and not re.search(r"--from=", line, re.IGNORECASE)
+            and re.match(r"^\s*(?:COPY|ADD)\s+(?:--\S+\s+)*(\.(?:/|\s|$))", line, re.IGNORECASE)
+        ):
+            docker_copy_checked = True
+            has_ignore, missing_entries = _check_dockerignore(file_path, root_dir)
+            if not has_ignore:
+                add(
+                    "SEC_DOCKER_COPY_NO_IGNORE",
+                    idx,
+                    "Dockerfile COPY/ADD . without .dockerignore",
+                )
+            elif missing_entries:
+                add(
+                    "SEC_DOCKER_COPY_NO_IGNORE",
+                    idx,
+                    f"Dockerfile COPY/ADD . with .dockerignore missing {', '.join(missing_entries)}",
+                )
         if p.name.lower() == "uv.lock" and "http://" in line:
             add("SEC_SUP_PY_INDEX_OR_PTH", idx, "Insecure http:// URL in uv.lock")
         if ext == ".pth" and re.search(r"\b(?:import|exec|eval|subprocess|os\.system)\b", line):
@@ -3656,7 +3718,7 @@ def _scan_skill_markdown(text: str, rel: str, messages: dict[str, str]) -> list[
 def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     ext = path.suffix.lower()
     name_l = path.name.lower()
-    if name_l in {"dockerfile", "uv.lock"} or name_l.startswith(".env"):
+    if name_l in {"dockerfile", "uv.lock"} or name_l.startswith(("dockerfile.", ".env")) or ext == ".dockerfile":
         return True
     if _is_skill_markdown(path, rel):
         return True
@@ -3854,7 +3916,7 @@ def _scan_client_bundle_secrets(
                 )
             )
     rel_l = rel.lower()
-    if any(k in rel_l for k in ("vite.config", "next.config", "webpack.config")):
+    if any(k in rel_l for k in ("vite.config", "nuxt.config", "webpack.config")):
         dm = _VITE_DEFINE_SECRET_RE.search(text)
         if dm and not _CLIENT_SECRET_SAFE_RE.search(dm.group(0)):
             ln = text[: dm.start()].count("\n") + 1
@@ -3871,6 +3933,43 @@ def _scan_client_bundle_secrets(
                     "bundler define exposes secret",
                 )
             )
+        for idx, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith(("//", "/*", "*", "#")):
+                continue
+            if re.search(r"\bsourcemap\s*:\s*true\b", line):
+                out.append(
+                    Finding(
+                        "SEC_CLIENT_BUNDLE_SECRET",
+                        "error",
+                        rel,
+                        idx,
+                        messages.get(
+                            "SEC_CLIENT_BUNDLE_SECRET",
+                            "Client-exposed env prefix embeds secret in bundle",
+                        ),
+                        "sourcemap: true exposes source code in client bundle",
+                    )
+                )
+    if "next.config" in rel_l:
+        for idx, line in enumerate(text.splitlines(), 1):
+            stripped = line.lstrip()
+            if stripped.startswith(("//", "/*", "*", "#")):
+                continue
+            if re.search(r"\bproductionBrowserSourceMaps\s*:\s*true\b", line):
+                out.append(
+                    Finding(
+                        "SEC_CLIENT_BUNDLE_SECRET",
+                        "error",
+                        rel,
+                        idx,
+                        messages.get(
+                            "SEC_CLIENT_BUNDLE_SECRET",
+                            "Client-exposed env prefix embeds secret in bundle",
+                        ),
+                        "productionBrowserSourceMaps: true exposes source code in client bundle",
+                    )
+                )
     return out
 
 
@@ -4162,7 +4261,15 @@ def check_path_report(
         elif _is_skill_markdown(p, Path(rel)):
             findings.extend(_scan_skill_markdown(text, rel, messages))
         else:
-            findings.extend(_scan_other_text(text, rel, messages))
+            findings.extend(
+                _scan_other_text(
+                    text,
+                    rel,
+                    messages,
+                    file_path=p,
+                    root_dir=target if not is_single else p.parent,
+                )
+            )
 
         lit_exts = PY_EXTS | JS_TS_EXTS | {".vue", ".json", ".toml"}
         if p.name.lower().startswith(".env") or ext in lit_exts:
