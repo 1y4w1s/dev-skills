@@ -210,6 +210,46 @@ class TestDbGate(unittest.TestCase):
             self.assertEqual(rep_old.status, "FAIL")
             self.assertEqual([f.rule_id for f in rep_old.findings], ["DB_DDL_MISSING_LOCK_TIMEOUT"])
 
+    def test_postgres_view_requires_security_invoker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            non_rls_view = base / "001_non_rls_view.sql"
+            non_rls_view.write_text(
+                "CREATE OR REPLACE VIEW public.order_totals AS SELECT id, total_cents FROM orders;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(non_rls_view, lang="en").status, "PASS")
+
+            bad_rls_view = base / "002_bad_rls_view.sql"
+            bad_rls_view.write_text(
+                "CREATE TABLE docs (id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL);\n"
+                "ALTER TABLE docs ENABLE ROW LEVEL SECURITY;\n"
+                "CREATE OR REPLACE VIEW public.my_docs AS SELECT id FROM docs;\n",
+                encoding="utf-8",
+            )
+            rep_bad = db_gate.check_path_report(bad_rls_view, lang="en")
+            self.assertEqual(rep_bad.status, "FAIL")
+            self.assertEqual([f.rule_id for f in rep_bad.findings], ["DB_UNSAFE_RLS_OR_DROP_ALL"])
+
+            good_with_view = base / "003_good_with_view.sql"
+            good_with_view.write_text(
+                "CREATE TABLE docs (id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL);\n"
+                "ALTER TABLE docs ENABLE ROW LEVEL SECURITY;\n"
+                "CREATE OR REPLACE VIEW public.my_docs WITH (security_invoker = true) AS SELECT id FROM docs;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(good_with_view, lang="en").status, "PASS")
+
+            good_alter_view = base / "004_good_alter_view.sql"
+            good_alter_view.write_text(
+                "CREATE TABLE docs (id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL);\n"
+                "ALTER TABLE docs ENABLE ROW LEVEL SECURITY;\n"
+                "CREATE VIEW public.my_docs AS SELECT id FROM docs;\n"
+                "ALTER VIEW public.my_docs SET (security_invoker = true);\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(db_gate.check_path_report(good_alter_view, lang="en").status, "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

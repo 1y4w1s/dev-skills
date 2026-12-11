@@ -579,6 +579,38 @@ def _scan_sql_file(
                             f"PII table '{tbl_name}' missing ENABLE ROW LEVEL SECURITY",
                         )
                     )
+        if not is_sqlite and not is_mysql and pg_version >= 15:
+            for m_view in re.finditer(
+                r"\bCREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_.\"']+)",
+                cleaned,
+                re.I,
+            ):
+                view_name = m_view.group(1).strip().strip('"').strip("'")
+                stmt_end = cleaned.find(";", m_view.start())
+                view_stmt = cleaned[m_view.start() : (stmt_end if stmt_end != -1 else len(cleaned))]
+                has_with_invoker = bool(
+                    re.search(
+                        r"\bWITH\s*\([^)]*\bsecurity_invoker\s*=\s*(?:true|on|1)\b",
+                        view_stmt,
+                        re.I,
+                    )
+                )
+                alter_invoker_pat = (
+                    rf'\bALTER\s+VIEW\s+(?:IF\s+EXISTS\s+)?["\']?{re.escape(view_name)}["\']?'
+                    r"\s+SET\s*\([^)]*\bsecurity_invoker\s*=\s*(?:true|on|1)\b"
+                )
+                has_alter_invoker = bool(re.search(alter_invoker_pat, cleaned, re.I))
+                if not has_with_invoker and not has_alter_invoker:
+                    findings.append(
+                        Finding(
+                            "DB_UNSAFE_RLS_OR_DROP_ALL",
+                            "error",
+                            rel_str,
+                            cleaned[: m_view.start()].count("\n") + 1,
+                            messages["DB_UNSAFE_RLS_OR_DROP_ALL"],
+                            f"View '{view_name}' in RLS context missing security_invoker = true",
+                        )
+                    )
 
     if created_tables or re.search(r"\b(?:ALTER|DROP)\s+TABLE\b", cleaned, re.I):
         for line_no, stmt in stmts:
