@@ -10,7 +10,9 @@ description: Brownfield pre-edit blast-radius workflow for shared helpers, API c
 - **Bypass**: Skip for read-only lookups or isolated new files changing no shared symbol, contract, or schema.
 
 ## Mandatory Pre-Flight & Blast-Radius Protocol
-0. **Project-First Anchor & Pre-Flight (`scripts/preflight_probe.py`)**: Read the repo's `AGENTS.md`/`CLAUDE.md`/canonical state map (respecting `.gitignore` boundaries and dirty-file ownership) before applying `dev-skills` defaults; then run `python scripts/preflight_probe.py --root . [--url <api_or_health>] [--port <db_or_dev>]` on integrated/brownfield apps. If exit code is `2` (`BLOCKED_AUTH` / `UNREACHABLE`), **STOP** and fix the environment/auth before writing code or fixtures; record `dirty_files` as off-limits.
+0. **Project-First Anchor & Pre-Flight (`scripts/preflight_probe.py`)**:
+   - Read the repo's `AGENTS.md`/`CLAUDE.md`/canonical state map (respecting `.gitignore` boundaries and dirty-file ownership) before applying `dev-skills` defaults.
+   - Then run `python scripts/preflight_probe.py --root . [--url <api_or_health>] [--port <db_or_dev>]` on integrated/brownfield apps; if exit code is `2` (`BLOCKED_AUTH` / `UNREACHABLE`), **STOP** and fix the environment/auth before writing code or fixtures, and record `dirty_files` as off-limits.
 1. **Map Blast Radius (`rg` / AST / `git diff`)**:
    - Search callers, imports, downstream consumers (UI, fetch bridges/proxies, jobs, webhooks), schema boundaries, tests, and persisted state outliving the process.
    - For brownfield UI refactors (only when reshaping UI architecture), inventory KeepAlive `id` collisions, dual-mounted rail/drawer splits, and apply `ux-design/references/art-direction-and-iteration.md` §4.

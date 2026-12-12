@@ -5,7 +5,9 @@
 
 ## 1. Race Elimination, Locking & Idempotency
 - **Eliminate Check-Then-Act**: replace `SELECT -> check -> UPDATE` with atomic conditional updates (`UPDATE ... WHERE id = ? AND status = 'draft' AND version = ?`) or optimistic locking (`version` / `ETag`); handle `0 rows affected` as `409 Conflict`.
-- **Deterministic lock ordering & minimal critical section (anti-deadlock / anti-starvation)**: whenever a transaction locks or updates multiple rows/resources, sort target IDs deterministically before acquiring locks; never `await` risky/slow I/O inside a mutation lock (AB-BA deadlock), never hold a coarse global single-slot lock across network upload streams or unrelated lightweight input classes (`.txt`/`.md`), and pair minimal-section locks with a short bounded queue plus 0–20% `Retry-After` jitter.
+- **Deterministic lock ordering & minimal critical section (anti-deadlock / anti-starvation)**:
+  - Whenever a transaction locks or updates multiple rows/resources, sort target IDs deterministically before acquiring locks; never `await` risky/slow I/O inside a mutation lock (AB-BA deadlock).
+  - Never hold a coarse global single-slot lock across network upload streams or unrelated lightweight input classes (`.txt`/`.md`), and pair minimal-section locks with a short bounded queue plus 0–20% `Retry-After` jitter.
 - **Idempotency keys & in-flight concurrency**:
   - `Tier 2+`: require client `Idempotency-Key` with insert-first `UNIQUE` record in `PENDING` state — return `409 Conflict` (or wait/retry-after) while an identical key is still in-flight, replay stored outcome once completed, and reject mismatched payloads (`422`/`409`); ensure explicit rejection responses (`409`/`422`/`503`) where no mutation occurred clear/release client-side idempotency tickets so buttons/actions do not stay permanently wedged.
   - `Tier 1`: if a local script mutates paid/remote APIs, use business-key upsert or pre-check existence instead of blind non-idempotent `POST`.
