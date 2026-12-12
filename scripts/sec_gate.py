@@ -696,7 +696,8 @@ def _scan_py_worker(
 
 BOLA_PATH_PARAM_RE = re.compile(r"\{[a-zA-Z_]*id\}|<(?:[a-zA-Z_]+:)?[a-zA-Z_]*id>", re.IGNORECASE)
 BOLA_AUTHZ_RE = re.compile(
-    r"(?:current_user|tenant(?:_id)?|org_id|owner(?:_id)?|user_id|auth(?:z|enticat|oriz)?|principal|actor|login_required|permission|authorize|403|forbidden)",
+    r"(?:current_user|tenant(?:_id)?|org_id|org_role|owner(?:_id)?|user_id|"
+    r"auth(?:z|enticat|oriz)?|principal|actor|login_required|permission|authorize|403|forbidden)",
     re.IGNORECASE,
 )
 
@@ -757,7 +758,8 @@ def _check_py_bola_route(
         for m in re.finditer(r"\{([a-zA-Z_][\w]*)\}|<(?:[a-zA-Z_]+:)?([a-zA-Z_][\w]*)>", route_path)
     }
     principal_re = re.compile(
-        r"(?:current_user|tenant_id|org_id|actor_id|auth(?:z|enticat|oriz)?|principal|login_required|permission|authorize|403|forbidden)",
+        r"(?:current_user|tenant_id|org_id|org_role|actor_id|auth(?:z|enticat|oriz)?|"
+        r"principal|login_required|permission|authorize|403|forbidden)",
         re.I,
     )
     for dec in fn_node.decorator_list:

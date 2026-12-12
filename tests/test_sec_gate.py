@@ -1888,6 +1888,20 @@ class TestSecGate(unittest.TestCase):
             self.assertIn("SEC_APP_BOLA_MISSING_AUTHZ", rules)
             self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", rules)
 
+    def test_py_bola_route_allows_require_org_role_dependency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "tasks.py"
+            fp.write_text(
+                "from fastapi import APIRouter, Depends\n"
+                "router = APIRouter()\n"
+                "@router.get('/{task_id}', dependencies=[Depends(require_org_role('admin'))])\n"
+                "async def get_task_status(task_id: str):\n"
+                "    return {'task_id': task_id}\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertEqual([f.rule_id for f in rep.findings], [])
+
 
 if __name__ == "__main__":
     unittest.main()
