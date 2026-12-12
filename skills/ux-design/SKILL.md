@@ -12,7 +12,7 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 ## Tier 0-3 Situation Routing (Never Over-Engineer)
 - **Tier 0 · Localized Edit / Bug Fix**: hard floor only (WCAG AA contrast, `>=44x44px` targets, zero overflow); **skip** presets, `DESIGN.md`, Hero critique, `doc_gate --profile ux`.
 - **Tier 1R · Brownfield Reshape**: follow `references/art-direction-and-iteration.md` §4 (Anti-Anchoring, Design Dials, Subject-Swap, Layer 2 snapshot).
-- **Tier 1 · Existing Design System (Silent Floor)**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; preserve existing visual matrix, light/dark polarity, and design tokens (dark stays dark, light stays light; forbid inventing unrequested style terms or flipping theme), stay in `Refinement` (`polish`/`bolder`/`quieter`/`extract`), skip `visual-presets.md`.
+- **Tier 1 · Existing Design System (Silent Floor)**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; preserve existing polarity and tokens, stay in `Refinement` (`polish`/`bolder`/`quieter`/`extract`), and for workbench redesigns anchor on `Warm Paper Ops` (`references/visual-presets.md`) rather than web-template priors.
 - **Tier 2 · Greenfield `Operate` / `Read`**: restrained preset (`references/visual-presets.md`), `tabular-nums` + `0ms` high-freq motion, verify with `ui_runtime_probe.py --interact --stress`; **skip** Hero photos.
 - **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: anchor on 1 user reference or present a 1-screen Hero/wireframe preview for quick Owner sign-off before full build-out; then `visual-presets.md` + `examples/tier3-*` -> `DESIGN.md`/`:root` -> real assets -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
 

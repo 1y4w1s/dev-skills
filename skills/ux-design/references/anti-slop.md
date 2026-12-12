@@ -3,6 +3,10 @@
 > **Load when**: designing or auditing landing pages, enterprise sites, dashboards, or card grids to strip AI-generated visual clichés.
 > **Do NOT load when**: writing non-visual state logic or backend code.
 
+## 0. Top-Priority Desktop & Workbench Restraint (Read First)
+- **Quiet surfaces, no stage spotlights**: avoid `radial-gradient` spotlights, heavy floating shadows, serif display mashups, and asymmetric chat-bubble tails; separate surfaces via `2–4%` luminance steps and `1px` hairlines.
+- **Compact `Operate` density**: keep headers `16–18px`, panel radii crisp (`6–8px`), primary actions neutral graphite, and edit canonical CSS/tokens directly without stacking override stylesheets.
+
 ## 1. High-Frequency AI-Slop Tells to Eliminate
 - **Eyebrow & numbering clutter**: remove decorative `01 //`, `FEATURED`, or uppercase pill kickers above every heading unless they carry real taxonomy.
 - **Subtitle & botsplaining reflex**: cut redundant 2-line filler paragraphs that merely restate the heading, and never leak internal design notes (`"Clean modern card layout"`) into copy.
