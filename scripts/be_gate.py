@@ -1726,7 +1726,10 @@ def _has_valid_fetch_signal(call_body: str, pre_ctx: str = "") -> bool:
         if pre_ctx:
             for spread_var in re.findall(r"\.\.\.\s*([A-Za-z_$][\w$]*)", top_opts):
                 v = re.escape(spread_var)
-                if re.search(rf"\b(?:const|let|var)\s+{v}\b[\s\S]{{0,600}}\b(?:signal|timeout)\s*:", pre_ctx) or re.search(rf"\b{v}\.(?:signal|timeout)\s*=", pre_ctx):
+                if re.search(
+                    rf"\b(?:const|let|var)\s+{v}\b[\s\S]{{0,600}}\b(?:signal|timeout)\s*:",
+                    pre_ctx,
+                ) or re.search(rf"\b{v}\.(?:signal|timeout)\s*=", pre_ctx):
                     return True
         return False
     val = (m.group(1) or "").strip()

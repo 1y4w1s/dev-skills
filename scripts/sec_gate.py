@@ -3628,7 +3628,8 @@ def _scan_other_text(
                 add(
                     "SEC_DOCKER_COPY_NO_IGNORE",
                     idx,
-                    f"Dockerfile COPY/ADD . with .dockerignore missing {', '.join(missing_entries)}",
+                    f"Dockerfile COPY/ADD . with .dockerignore missing "
+                    f"{', '.join(missing_entries)}",
                 )
         if p.name.lower() == "uv.lock" and "http://" in line:
             add("SEC_SUP_PY_INDEX_OR_PTH", idx, "Insecure http:// URL in uv.lock")
@@ -3718,7 +3719,11 @@ def _scan_skill_markdown(text: str, rel: str, messages: dict[str, str]) -> list[
 def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     ext = path.suffix.lower()
     name_l = path.name.lower()
-    if name_l in {"dockerfile", "uv.lock"} or name_l.startswith(("dockerfile.", ".env")) or ext == ".dockerfile":
+    if (
+        name_l in {"dockerfile", "uv.lock"}
+        or name_l.startswith(("dockerfile.", ".env"))
+        or ext == ".dockerfile"
+    ):
         return True
     if _is_skill_markdown(path, rel):
         return True

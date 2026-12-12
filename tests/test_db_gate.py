@@ -216,7 +216,8 @@ class TestDbGate(unittest.TestCase):
             base = Path(tmp)
             non_rls_view = base / "001_non_rls_view.sql"
             non_rls_view.write_text(
-                "CREATE OR REPLACE VIEW public.order_totals AS SELECT id, total_cents FROM orders;\n",
+                "CREATE OR REPLACE VIEW public.order_totals AS "
+                "SELECT id, total_cents FROM orders;\n",
                 encoding="utf-8",
             )
             self.assertEqual(db_gate.check_path_report(non_rls_view, lang="en").status, "PASS")
@@ -236,7 +237,8 @@ class TestDbGate(unittest.TestCase):
             good_with_view.write_text(
                 "CREATE TABLE docs (id BIGINT PRIMARY KEY, owner_id BIGINT NOT NULL);\n"
                 "ALTER TABLE docs ENABLE ROW LEVEL SECURITY;\n"
-                "CREATE OR REPLACE VIEW public.my_docs WITH (security_invoker = true) AS SELECT id FROM docs;\n",
+                "CREATE OR REPLACE VIEW public.my_docs "
+                "WITH (security_invoker = true) AS SELECT id FROM docs;\n",
                 encoding="utf-8",
             )
             self.assertEqual(db_gate.check_path_report(good_with_view, lang="en").status, "PASS")
@@ -286,7 +288,8 @@ class TestDbGate(unittest.TestCase):
                 "  external_id TEXT,\n"
                 "  UNIQUE NULLS NOT DISTINCT (code, external_id)\n"
                 ");\n"
-                "CREATE UNIQUE INDEX idx_invites_ext ON invites (external_id) WHERE external_id IS NOT NULL;\n",
+                "CREATE UNIQUE INDEX idx_invites_ext "
+                "ON invites (external_id) WHERE external_id IS NOT NULL;\n",
                 encoding="utf-8",
             )
             self.assertEqual(db_gate.check_path_report(good_pg15, lang="en").status, "PASS")

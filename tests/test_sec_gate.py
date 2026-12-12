@@ -163,7 +163,9 @@ class TestSecGate(unittest.TestCase):
             (base / ".claude").mkdir()
             (base / ".claude" / "settings.local.json").write_text("{}", encoding="utf-8")
             (base / ".env.local").write_text("VITE_API_SECRET=sk_live_123\n", encoding="utf-8")
-            (base / "Dockerfile").write_text("FROM python:3.12-slim\nCOPY . /app\n", encoding="utf-8")
+            (base / "Dockerfile").write_text(
+                "FROM python:3.12-slim\nCOPY . /app\n", encoding="utf-8"
+            )
             items = sec_gate.check_path(base, lang="en")
             found = {i.rule_id for i in items}
             self.assertEqual(found, set(sec_gate.SEC_RULE_IDS))

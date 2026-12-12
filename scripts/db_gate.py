@@ -374,7 +374,11 @@ def _scan_sql_file(
             table_nullable: set[str] = set()
             table_uniques: list[tuple[int, list[str]]] = []
             if paren_idx != -1:
-                body = stmt[paren_idx + 1 : close_idx] if close_idx > paren_idx else stmt[paren_idx + 1 :]
+                body = (
+                    stmt[paren_idx + 1 : close_idx]
+                    if close_idx > paren_idx
+                    else stmt[paren_idx + 1 :]
+                )
                 offset = paren_idx + 1
                 for item in _split_top_level_commas(body):
                     item_stripped = item.strip()
@@ -401,7 +405,11 @@ def _scan_sql_file(
                         if not re.search(r"\bNULLS\s+NOT\s+DISTINCT\b", item_one, re.I):
                             table_uniques.append((item_line, _extract_col_list(m_uq.group(1))))
                         continue
-                    if re.match(r"^(?:CONSTRAINT|FOREIGN\s+KEY|CHECK|EXCLUDE|INDEX|KEY)\b", item_one, re.I):
+                    if re.match(
+                        r"^(?:CONSTRAINT|FOREIGN\s+KEY|CHECK|EXCLUDE|INDEX|KEY)\b",
+                        item_one,
+                        re.I,
+                    ):
                         continue
                     cm = re.match(
                         r'^[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s+([A-Za-z0-9_]+)(.*)',
@@ -456,7 +464,8 @@ def _scan_sql_file(
                                         rel_str,
                                         item_line,
                                         messages["DB_NULLABLE_UNIQUE"],
-                                        f"nullable column {cm.group(1)} has UNIQUE without NOT NULL or NULLS NOT DISTINCT",
+                                        f"nullable column {cm.group(1)} has UNIQUE "
+                                        "without NOT NULL or NULLS NOT DISTINCT",
                                     )
                                 )
                 if not is_sqlite and not is_mysql:
@@ -470,7 +479,8 @@ def _scan_sql_file(
                                     rel_str,
                                     uq_line,
                                     messages["DB_NULLABLE_UNIQUE"],
-                                    f"UNIQUE({', '.join(uq_cols)}) includes nullable column(s): {', '.join(bad_cols)}",
+                                    f"UNIQUE({', '.join(uq_cols)}) includes "
+                                    f"nullable column(s): {', '.join(bad_cols)}",
                                 )
                             )
                 created_table_nullable[tbl_name] = table_nullable
@@ -665,7 +675,8 @@ def _scan_sql_file(
                                 rel_str,
                                 line_no,
                                 messages["DB_NULLABLE_UNIQUE"],
-                                f"CREATE UNIQUE INDEX on {ui_tbl}({', '.join(ui_cols)}) includes nullable column(s): {', '.join(bad_cols)}",
+                                f"CREATE UNIQUE INDEX on {ui_tbl}({', '.join(ui_cols)}) "
+                                f"includes nullable column(s): {', '.join(bad_cols)}",
                             )
                         )
 
