@@ -1978,7 +1978,7 @@ def _run_deliver_gate_inner(
                 l3b_partial.append(spart)
     vibecheck_summary: dict[str, Any] | None = None
     if not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))):
-        vc_rep = _run_vibecheck_preflight(root, profile=profile)
+        vc_rep = _run_vibecheck_preflight(root, profile=eff_profile)
         if vc_rep is not None:
             checked.append("vibecheck")
             existing_locs = {
@@ -2009,6 +2009,7 @@ def _run_deliver_gate_inner(
                 passed = False
             vibecheck_summary = {
                 "passed": bool(vc_rep.get("passed", True)) and vc_added == 0,
+                "profile": vc_rep.get("profile", "fast"),
                 "scanned_files": vc_rep.get("scanned_files", 0),
                 "added_findings": vc_added,
                 "project_guards": vc_rep.get("project_guards", []),
@@ -4324,7 +4325,12 @@ def main(argv: list[str] | None = None) -> int:
             )
     rep: dict[str, Any] | None = None
     d_port = _resolve_daemon_port(args, target)
-    if d_port is not None and not getattr(args, "fix", False):
+    if (
+        d_port is not None
+        and not getattr(args, "fix", False)
+        and not getattr(args, "with_vibecheck", False)
+        and not getattr(args, "with_project_guards", False)
+    ):
         try:
             import deliver_daemon  # noqa: E402
 

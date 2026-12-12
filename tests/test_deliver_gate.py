@@ -2201,5 +2201,45 @@ class TestDeliverGate(unittest.TestCase):
             self.assertNotIn("OVERHAUL_PREVIEW_REMINDER", out_tsx2)
 
 
+    def test_vibecheck_uses_eff_profile_and_bypasses_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "app.py").write_text("x = 1" + chr(10), encoding="utf-8")
+            seen_profiles: list[str] = []
+
+            def fake_vc(_root: Path, *, profile: str = "fast") -> dict:
+                seen_profiles.append(profile)
+                return {
+                    "passed": True,
+                    "profile": "strict" if profile == "strict" else "fast",
+                    "scanned_files": 1,
+                    "findings": [],
+                    "project_guards": [],
+                }
+
+            with (
+                patch.object(deliver_gate, "_resolve_daemon_port", return_value=49999),
+                patch.object(deliver_gate, "_run_vibecheck_preflight", side_effect=fake_vc),
+                patch(
+                    "deliver_daemon.query_daemon",
+                    side_effect=AssertionError("daemon not bypassed"),
+                ),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main([
+                        "check",
+                        str(repo),
+                        "--profile",
+                        "auto",
+                        "--with-vibecheck",
+                        "--format",
+                        "json",
+                    ])
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertEqual(seen_profiles, ["lite"])
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rep["vibecheck"]["profile"], "fast")
+
 if __name__ == "__main__":
     unittest.main()
