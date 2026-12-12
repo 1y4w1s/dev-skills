@@ -375,9 +375,14 @@ def run_doctor(source_root: Path) -> dict[str, Any]:
             errors.append(f"{rel}: name frontmatter mismatch")
         m_desc = re.search(r"^description:\s*(.+)$", txt, re.MULTILINE)
         if m_desc:
+            desc_text = m_desc.group(1).strip()
+            if len(desc_text) > 400:
+                errors.append(f"{rel}: description {len(desc_text)} chars > 400")
+            elif len(desc_text) > 320:
+                warnings.append(f"{rel}: description {len(desc_text)} chars > 320")
             toks = {
                 t
-                for t in re.findall(r"[a-z0-9_+-]+", m_desc.group(1).lower())
+                for t in re.findall(r"[a-z0-9_+-]+", desc_text.lower())
                 if len(t) > 1 and t not in _DOCTOR_STOPWORDS
             }
             desc_tokens[skill_name] = toks

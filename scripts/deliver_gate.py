@@ -772,6 +772,116 @@ def _run_auto_target_regressions(
             failures.append(f"auto_ui_runtime_probe({rel_lbl}): {status}")
 
 
+def _resolve_vibecheck_cmd() -> list[str] | None:
+    import shutil
+
+    exe = shutil.which("vibecheck")
+    if exe:
+        return [exe]
+    sibling_src = SCRIPTS_DIR.parent.parent / "vibecheck" / "src"
+    if (sibling_src / "vibecheck" / "cli.py").is_file():
+        runner_code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from vibecheck.cli import main; raise SystemExit(main(sys.argv[2:]))"
+        )
+        return [
+            sys.executable,
+            "-c",
+            runner_code,
+            str(sibling_src),
+        ]
+    return None
+
+
+def _run_vibecheck_preflight(root: Path, *, profile: str = "fast") -> dict[str, Any] | None:
+    base_cmd = _resolve_vibecheck_cmd()
+    if not base_cmd:
+        return None
+    vc_profile = "strict" if profile == "strict" else "fast"
+    cmd = [*base_cmd, str(root), "--format", "json", "--no-html", "--profile", vc_profile]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not proc.stdout.strip():
+        return None
+    try:
+        parsed = json.loads(proc.stdout)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        return None
+
+
+def _run_configured_project_guards(
+    root: Path, repo_cfg: dict[str, Any]
+) -> list[dict[str, Any]]:
+    import shlex
+    import shutil
+
+    raw_guards = repo_cfg.get("project_guards")
+    if not isinstance(raw_guards, list):
+        return []
+    results: list[dict[str, Any]] = []
+    for idx, entry in enumerate(raw_guards, start=1):
+        if isinstance(entry, str) and entry.strip():
+            name, cmd = f"guard-{idx}", entry.strip()
+            argv = shlex.split(cmd)
+        elif isinstance(entry, dict) and isinstance(entry.get("command"), (str, list)):
+            raw_cmd = entry["command"]
+            if isinstance(raw_cmd, list):
+                argv = [str(x) for x in raw_cmd if str(x).strip()]
+                cmd = " ".join(argv)
+            else:
+                cmd = raw_cmd.strip()
+                argv = shlex.split(cmd)
+            if not argv:
+                continue
+            name = str(entry.get("name") or f"guard-{idx}")
+        else:
+            continue
+        if not argv:
+            continue
+        resolved = shutil.which(argv[0])
+        if resolved:
+            argv[0] = resolved
+        try:
+            proc = subprocess.run(
+                argv,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            results.append(
+                {
+                    "name": name,
+                    "command": cmd,
+                    "passed": proc.returncode == 0,
+                    "exit_code": proc.returncode,
+                    "output_tail": (proc.stdout + "\n" + proc.stderr).strip()[-400:],
+                }
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            results.append(
+                {
+                    "name": name,
+                    "command": cmd,
+                    "passed": False,
+                    "exit_code": 1,
+                    "output_tail": str(exc),
+                }
+            )
+    return results
+
+
 def run_deliver_gate(
     target: Path,
     *,
@@ -799,6 +909,8 @@ def run_deliver_gate(
     no_baseline: bool = False,
     asgi_app_spec: str | None = None,
     auto_targets: bool = True,
+    with_vibecheck: bool = False,
+    with_project_guards: bool = False,
 ) -> dict[str, Any]:
     root = target.resolve()
     gate_common_mod = _ensure_gate("gate_common")
@@ -834,6 +946,8 @@ def run_deliver_gate(
             no_baseline=no_baseline,
             asgi_app_spec=asgi_app_spec,
             auto_targets=auto_targets,
+            with_vibecheck=with_vibecheck,
+            with_project_guards=with_project_guards,
         )
 
 
@@ -864,6 +978,8 @@ def _run_deliver_gate_inner(
     no_baseline: bool = False,
     asgi_app_spec: str | None = None,
     auto_targets: bool = True,
+    with_vibecheck: bool = False,
+    with_project_guards: bool = False,
 ) -> dict[str, Any]:
     run_t0 = time.perf_counter()
     gate_timings_ms: dict[str, float] = {}
@@ -1860,6 +1976,52 @@ def _run_deliver_gate_inner(
         for spart in sem_rep.get("partial_engines") or []:
             if spart not in l3b_partial:
                 l3b_partial.append(spart)
+    vibecheck_summary: dict[str, Any] | None = None
+    if not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))):
+        vc_rep = _run_vibecheck_preflight(root, profile=profile)
+        if vc_rep is not None:
+            checked.append("vibecheck")
+            existing_locs = {
+                (str(item.get("file", "")).replace("\\", "/"), int(item.get("line", 0) or 0))
+                for item in all_findings
+            }
+            vc_added = 0
+            for vcf in vc_rep.get("findings") or []:
+                v_file = str(vcf.get("file", "")).replace("\\", "/")
+                v_line = int(vcf.get("line", 0) or 0)
+                if (v_file, v_line) in existing_locs:
+                    continue
+                existing_locs.add((v_file, v_line))
+                all_findings.append(
+                    {
+                        "gate": "vibecheck",
+                        "rule_id": str(vcf.get("rule_id", "VC_UNKNOWN")),
+                        "severity": str(vcf.get("severity", "high")),
+                        "file": v_file,
+                        "line": v_line,
+                        "message": str(vcf.get("summary", "")),
+                        "detail": str(vcf.get("fix_prompt", "")),
+                    }
+                )
+                vc_added += 1
+            if vc_added:
+                failures.append(f"vibecheck: {vc_added} finding(s)")
+                passed = False
+            vibecheck_summary = {
+                "passed": bool(vc_rep.get("passed", True)) and vc_added == 0,
+                "scanned_files": vc_rep.get("scanned_files", 0),
+                "added_findings": vc_added,
+                "project_guards": vc_rep.get("project_guards", []),
+            }
+    guard_results: list[dict[str, Any]] = []
+    if not is_single and (with_project_guards or bool(repo_cfg.get("run_project_guards", False))):
+        guard_results = _run_configured_project_guards(root, repo_cfg)
+        if guard_results:
+            checked.append("project_guards")
+            for gr in guard_results:
+                if not gr.get("passed"):
+                    failures.append(f"project_guards: {gr['name']} failed (exit {gr['exit_code']})")
+                    passed = False
     all_findings = gate_common_mod.dedupe_finding_dicts(all_findings)
     out_status = "PARTIAL_PASS" if (passed and l3b_partial) else ("PASS" if passed else "FAIL")
     out: dict[str, Any] = {
@@ -1874,6 +2036,10 @@ def _run_deliver_gate_inner(
         "gate_timings_ms": gate_timings_ms,
         "total_ms": round((time.perf_counter() - run_t0) * 1000.0, 2),
     }
+    if vibecheck_summary is not None:
+        out["vibecheck"] = vibecheck_summary
+    if guard_results:
+        out["project_guards"] = guard_results
     if semantic_summary:
         out["semantic_providers"] = semantic_summary
     if non_blocking_warnings:
@@ -1991,6 +2157,16 @@ def build_parser() -> argparse.ArgumentParser:
             "--no-auto-targets",
             action="store_true",
             help="Skip path-aware auto regression targets on diff runs.",
+        )
+        p.add_argument(
+            "--with-vibecheck",
+            action="store_true",
+            help="Run vibecheck pre-flight scanner and deduplicate findings by (file, line).",
+        )
+        p.add_argument(
+            "--with-project-guards",
+            action="store_true",
+            help="Run project_guards commands configured in .dev-skills.json.",
         )
         p.add_argument(
             "--daemon-port",
@@ -3480,6 +3656,16 @@ def main(argv: list[str] | None = None) -> int:
         cfg_data.setdefault("diff_base", "auto")
         cfg_data.setdefault("fail_on", "critical")
         cfg_data.setdefault("stop_tests", True)
+        cfg_data.setdefault("vibecheck", True)
+        if "project_guards" not in cfg_data:
+            vc_init = _run_vibecheck_preflight(root, profile="fast")
+            detected_cmds = [
+                {"name": g["name"], "command": g["command"]}
+                for g in (vc_init or {}).get("project_guards", [])
+                if g.get("command")
+            ]
+            if detected_cmds:
+                cfg_data["project_guards"] = detected_cmds
         if getattr(args, "daemon_port", None) is not None:
             cfg_data["daemon_port"] = int(args.daemon_port)
         sealed = 0
@@ -4190,6 +4376,8 @@ def main(argv: list[str] | None = None) -> int:
             no_baseline=getattr(args, "no_baseline", False),
             asgi_app_spec=getattr(args, "asgi_app", None),
             auto_targets=not getattr(args, "no_auto_targets", False),
+            with_vibecheck=getattr(args, "with_vibecheck", False),
+            with_project_guards=getattr(args, "with_project_guards", False),
         )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)
