@@ -2241,5 +2241,50 @@ class TestDeliverGate(unittest.TestCase):
             rep = json.loads(buf.getvalue())
             self.assertEqual(rep["vibecheck"]["profile"], "fast")
 
+    def test_changed_flag_sets_diff_base_head_and_passes_changed_only_to_vibecheck(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def _git(*g_args: str) -> None:
+                subprocess.run(
+                    ["git", *g_args], cwd=repo, check=True, capture_output=True
+                )
+
+            _git("init")
+            _git("config", "user.email", "t@e.com")
+            _git("config", "user.name", "T")
+            (repo / "base.py").write_text("x = 1\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "init")
+            (repo / "changed.py").write_text("y = 2\n", encoding="utf-8")
+            seen: list[dict[str, object]] = []
+
+            def fake_vc(_root: Path, *, profile: str = "fast", changed_only: bool = False) -> dict:
+                seen.append({"profile": profile, "changed_only": changed_only})
+                return {
+                    "passed": True,
+                    "profile": "fast",
+                    "scanned_files": 1,
+                    "findings": [],
+                    "project_guards": [],
+                }
+
+            with patch.object(deliver_gate, "_run_vibecheck_preflight", side_effect=fake_vc):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main([
+                        "check",
+                        str(repo),
+                        "--changed",
+                        "--with-vibecheck",
+                        "--format",
+                        "json",
+                    ])
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertEqual(seen, [{"profile": "strict", "changed_only": True}])
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rep.get("diff_base"), "HEAD")
+
 if __name__ == "__main__":
     unittest.main()

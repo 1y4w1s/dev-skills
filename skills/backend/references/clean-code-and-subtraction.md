@@ -5,6 +5,7 @@
 
 ## 1. Anti-Defensive-Bloat & Error-Masking Ban
 - **Validate once at system boundaries, trust typed internals**: parse and normalize untrusted inputs (HTTP, CLI, env, files, third-party APIs) at the entry boundary; never scatter redundant `if x is None: return {}`, `isinstance(...)`, or impossible-state fallbacks inside internal functions.
+- **No stress-test defensive bloat in core domain**: when hardening against dirty-data stress tests, enforce schema/type rejection strictly at the outer boundary and keep internal domain functions clean and unpadded (never add `isinstance`/`getattr(..., default)`/silent empty fallbacks inside trusted domain layers).
 - **Zero silent error masking**: forbid bare `except:` and silent `except Exception` blocks (`pass`/`continue`/`return None/[]/{}`) (`BE_BARE_OR_SILENT_EXCEPT`). Let programmer bugs fail loudly; map expected operational errors centrally at the boundary.
 - **Zero silent fake-data fallbacks**: never return mock/empty data pretending a failed DB or external API call succeeded.
 

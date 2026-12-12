@@ -793,12 +793,16 @@ def _resolve_vibecheck_cmd() -> list[str] | None:
     return None
 
 
-def _run_vibecheck_preflight(root: Path, *, profile: str = "fast") -> dict[str, Any] | None:
+def _run_vibecheck_preflight(
+    root: Path, *, profile: str = "fast", changed_only: bool = False
+) -> dict[str, Any] | None:
     base_cmd = _resolve_vibecheck_cmd()
     if not base_cmd:
         return None
     vc_profile = "strict" if profile == "strict" else "fast"
     cmd = [*base_cmd, str(root), "--format", "json", "--no-html", "--profile", vc_profile]
+    if changed_only:
+        cmd.append("--changed")
     try:
         proc = subprocess.run(
             cmd,
@@ -1978,7 +1982,10 @@ def _run_deliver_gate_inner(
                 l3b_partial.append(spart)
     vibecheck_summary: dict[str, Any] | None = None
     if not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))):
-        vc_rep = _run_vibecheck_preflight(root, profile=eff_profile)
+        vc_kwargs: dict[str, Any] = {"profile": eff_profile}
+        if diff_active:
+            vc_kwargs["changed_only"] = True
+        vc_rep = _run_vibecheck_preflight(root, **vc_kwargs)
         if vc_rep is not None:
             checked.append("vibecheck")
             existing_locs = {
@@ -2153,6 +2160,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--full-repo",
             action="store_true",
             help="Force full-repo scan even if .dev-skills.json sets diff_base.",
+        )
+        p.add_argument(
+            "--changed",
+            action="store_true",
+            help="Shortcut for --diff-base HEAD to scan only modified and untracked files.",
         )
         p.add_argument(
             "--no-auto-targets",
@@ -4323,6 +4335,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"[FIX] applied safe fixes (doc_counts={doc_fixed}, "
                 f"sec_files={sec_fixed}, verified_autofix={af_fixed})"
             )
+    if (
+        getattr(args, "changed", False)
+        and not args.diff_base
+        and not getattr(args, "full_repo", False)
+    ):
+        args.diff_base = "HEAD"
     rep: dict[str, Any] | None = None
     d_port = _resolve_daemon_port(args, target)
     if (
