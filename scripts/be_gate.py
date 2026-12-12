@@ -1684,7 +1684,7 @@ def _strip_js_comments_keep_lines(text: str) -> str:
     return "".join(out)
 
 
-def _has_valid_fetch_signal(call_body: str) -> bool:
+def _has_valid_fetch_signal(call_body: str, pre_ctx: str = "") -> bool:
     inner = call_body[1:-1] if len(call_body) >= 2 else ""
     args: list[str] = []
     buf: list[str] = []
@@ -1723,6 +1723,11 @@ def _has_valid_fetch_signal(call_body: str) -> bool:
     top_opts = "".join(top_chars)
     m = re.search(r"\b(?:signal|timeout)\b(?:\s*:\s*([^,}]+))?", top_opts)
     if not m:
+        if pre_ctx:
+            for spread_var in re.findall(r"\.\.\.\s*([A-Za-z_$][\w$]*)", top_opts):
+                v = re.escape(spread_var)
+                if re.search(rf"\b(?:const|let|var)\s+{v}\b[\s\S]{{0,600}}\b(?:signal|timeout)\s*:", pre_ctx) or re.search(rf"\b{v}\.(?:signal|timeout)\s*=", pre_ctx):
+                    return True
         return False
     val = (m.group(1) or "").strip()
     if not m.group(1):
@@ -1777,7 +1782,8 @@ def _scan_js_ts_file(
                     break
             end += 1
         call_body = cleaned[start : end + 1]
-        if not _has_valid_fetch_signal(call_body):
+        pre_ctx = cleaned[max(0, m.start() - 2500) : m.start()]
+        if not _has_valid_fetch_signal(call_body, pre_ctx):
             line_no = cleaned[: m.start()].count("\n") + 1
             findings.append(
                 Finding(

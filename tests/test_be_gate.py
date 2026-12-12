@@ -1165,6 +1165,33 @@ class TestBeGate(unittest.TestCase):
                 ["BE_BARE_OR_SILENT_EXCEPT"],
             )
 
+    def test_fetch_spread_options_with_signal_in_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "ok.js").write_text(
+                "async function callApi(url, headers) {\n"
+                "  const controller = new AbortController();\n"
+                "  const fetchOptions = {\n"
+                "    method: 'POST',\n"
+                "    headers: { 'User-Agent': 'x', ...headers },\n"
+                "    signal: controller.signal,\n"
+                "  };\n"
+                "  return fetch(url, { ...fetchOptions, redirect: 'manual' });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "bad.js").write_text(
+                "async function callApi(url, headers) {\n"
+                "  const fetchOptions = { method: 'POST', headers: { ...headers } };\n"
+                "  return fetch(url, { ...fetchOptions, redirect: 'manual' });\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep_ok = be_gate.check_path_report(base / "ok.js", lang="en")
+            self.assertEqual(rep_ok.status, "PASS", rep_ok.findings)
+            rep_bad = be_gate.check_path_report(base / "bad.js", lang="en")
+            self.assertEqual([f.rule_id for f in rep_bad.findings], ["BE_HTTP_MISSING_TIMEOUT"])
+
 
 if __name__ == "__main__":
     unittest.main()
