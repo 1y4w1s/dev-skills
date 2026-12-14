@@ -2048,7 +2048,11 @@ def _run_deliver_gate_inner(
                     f"vibecheck: {vc_added - vc_blocking_added} non-critical finding(s)"
                 )
             vibecheck_summary = {
-                "passed": (vc_blocking_added == 0) if eff_fail_on == "critical" else (bool(vc_rep.get("passed", True)) and vc_blocking_added == 0),
+                "passed": (
+                    (vc_blocking_added == 0)
+                    if eff_fail_on == "critical"
+                    else (bool(vc_rep.get("passed", True)) and vc_blocking_added == 0)
+                ),
                 "profile": vc_rep.get("profile", "fast"),
                 "scanned_files": vc_rep.get("scanned_files", 0),
                 "added_findings": vc_added,
@@ -2133,7 +2137,10 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
     ai_p.add_argument("--format", choices=["text", "json"], default="text")
-    doc_p = sub.add_parser("doctor", help="Verify fail-closed hook guards, timeouts, and readiness.")
+    doc_p = sub.add_parser(
+        "doctor",
+        help="Verify fail-closed hook guards, timeouts, and readiness.",
+    )
     doc_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     doc_p.add_argument("--format", choices=["text", "json"], default="text")
     serve_p = sub.add_parser("serve", help="Run localhost incremental scan daemon.")
@@ -2862,11 +2869,24 @@ def _inspect_tool_path(
     ):
         return f"AGENT_HOOK_TAMPER: autonomous edit to protected gate/config {rel_posix} is blocked"
     if any(pfx in f"/{posix}" or rel_posix.startswith(pfx) for pfx in _PROTECTED_DIR_PREFIXES):
-        return f"AGENT_HOOK_TAMPER: autonomous edit inside protected guardrail dir {rel_posix} is blocked"
-    if tool_name.lower() in {"aki__move_file", "aki__delete_file", "delete", "move_file", "rename_file"} and (
-        rel_posix in _PROTECTED_EXACT_DIRS or any(posix.endswith(f"/{d}") for d in _PROTECTED_EXACT_DIRS)
+        return (
+            f"AGENT_HOOK_TAMPER: autonomous edit inside protected guardrail dir "
+            f"{rel_posix} is blocked"
+        )
+    if tool_name.lower() in {
+        "aki__move_file",
+        "aki__delete_file",
+        "delete",
+        "move_file",
+        "rename_file",
+    } and (
+        rel_posix in _PROTECTED_EXACT_DIRS
+        or any(posix.endswith(f"/{d}") for d in _PROTECTED_EXACT_DIRS)
     ):
-        return f"AGENT_HOOK_TAMPER: autonomous {tool_name} on protected guardrail dir {rel_posix} is blocked"
+        return (
+            f"AGENT_HOOK_TAMPER: autonomous {tool_name} on protected guardrail dir "
+            f"{rel_posix} is blocked"
+        )
     if posix.endswith("/.claude/.grill-lock.json") or rel_posix == ".claude/.grill-lock.json":
         if _read_grill_lock(repo_root) is not None:
             new_txt = str(
@@ -4215,13 +4235,21 @@ def main(argv: list[str] | None = None) -> int:
                                     )
                                 return 0
                         fp_val = ti.get("file_path") or ti.get("path") or ti.get("source")
-                        if hook_event == "PreToolUse" and isinstance(ti.get("destination"), str) and ti.get("destination", "").strip():
+                        if (
+                            hook_event == "PreToolUse"
+                            and isinstance(ti.get("destination"), str)
+                            and ti.get("destination", "").strip()
+                        ):
                             dst_fp = Path(ti["destination"])
                             if not dst_fp.is_absolute():
                                 dst_fp = repo_root / dst_fp
-                            dst_err = _inspect_tool_path(dst_fp, repo_root, hook_tool_name, hook_tool_input, session_key)
+                            dst_err = _inspect_tool_path(
+                                dst_fp, repo_root, hook_tool_name, hook_tool_input, session_key
+                            )
                             if dst_err:
-                                return _emit_hook_block(hook_event, dst_err, cursor_mode=cursor_mode)
+                                return _emit_hook_block(
+                                    hook_event, dst_err, cursor_mode=cursor_mode
+                                )
                         if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
                             cand_fp = Path(fp_val)
                             if not cand_fp.is_absolute():

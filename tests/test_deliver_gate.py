@@ -2305,9 +2305,23 @@ class TestDeliverGate(unittest.TestCase):
             _git("commit", "-m", "feat")
             seen: list[dict[str, object]] = []
 
-            def fake_vc(_root: Path, *, profile: str = "fast", changed_only: bool = False, diff_base: str | None = None) -> dict:
-                seen.append({"profile": profile, "changed_only": changed_only, "diff_base": diff_base})
-                return {"passed": True, "profile": "fast", "scanned_files": 1, "findings": [], "project_guards": []}
+            def fake_vc(
+                _root: Path,
+                *,
+                profile: str = "fast",
+                changed_only: bool = False,
+                diff_base: str | None = None,
+            ) -> dict:
+                seen.append(
+                    {"profile": profile, "changed_only": changed_only, "diff_base": diff_base}
+                )
+                return {
+                    "passed": True,
+                    "profile": "fast",
+                    "scanned_files": 1,
+                    "findings": [],
+                    "project_guards": [],
+                }
 
             with patch.object(deliver_gate, "_run_vibecheck_preflight", side_effect=fake_vc):
                 buf = io.StringIO()
@@ -2322,20 +2336,30 @@ class TestDeliverGate(unittest.TestCase):
                         "json",
                     ])
             self.assertEqual(rc, 0, buf.getvalue())
-            self.assertEqual(seen, [{"profile": "strict", "changed_only": False, "diff_base": "HEAD~1"}])
+            self.assertEqual(
+                seen, [{"profile": "strict", "changed_only": False, "diff_base": "HEAD~1"}]
+            )
 
     def test_vibecheck_unavailable_emits_warning_instead_of_silent_skip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
-            with patch.object(deliver_gate, "_run_vibecheck_preflight", return_value={"_error": "vibecheck CLI not found"}):
+            with patch.object(
+                deliver_gate,
+                "_run_vibecheck_preflight",
+                return_value={"_error": "vibecheck CLI not found"},
+            ):
                 buf = io.StringIO()
                 with redirect_stdout(buf):
-                    rc = deliver_gate.main(["check", str(repo), "--with-vibecheck", "--format", "json"])
+                    rc = deliver_gate.main(
+                        ["check", str(repo), "--with-vibecheck", "--format", "json"]
+                    )
             self.assertEqual(rc, 0, buf.getvalue())
             rep = json.loads(buf.getvalue())
             self.assertNotIn("vibecheck", rep["checked"])
-            self.assertEqual(rep["vibecheck"], {"passed": False, "error": "vibecheck CLI not found"})
+            self.assertEqual(
+                rep["vibecheck"], {"passed": False, "error": "vibecheck CLI not found"}
+            )
             self.assertTrue(any("vibecheck skipped:" in w for w in rep.get("warnings", [])))
 
     def test_vibecheck_respects_fail_on_critical_severity(self) -> None:
@@ -2382,10 +2406,16 @@ class TestDeliverGate(unittest.TestCase):
             repo = Path(tmp)
             (repo / 'app.py').write_text('x = 1\n', encoding='utf-8')
             for fmt in ('text', 'markdown', 'sarif'):
-                with patch.object(deliver_gate, '_run_vibecheck_preflight', return_value={'_error': 'vibecheck missing'}):
+                with patch.object(
+                    deliver_gate,
+                    '_run_vibecheck_preflight',
+                    return_value={'_error': 'vibecheck missing'},
+                ):
                     buf = io.StringIO()
                     with redirect_stdout(buf):
-                        rc = deliver_gate.main(['check', str(repo), '--with-vibecheck', '--format', fmt])
+                        rc = deliver_gate.main(
+                            ['check', str(repo), '--with-vibecheck', '--format', fmt]
+                        )
                 self.assertEqual(rc, 0, f'{fmt}: {buf.getvalue()}')
                 out = buf.getvalue()
                 if fmt == 'text':
@@ -2396,10 +2426,23 @@ class TestDeliverGate(unittest.TestCase):
                 else:
                     sarif = json.loads(out)
                     inv = sarif['runs'][0]['invocations'][0]
-                    self.assertIn('vibecheck skipped: vibecheck missing', inv['properties']['warnings'])
-                    self.assertTrue(any('vibecheck skipped: vibecheck missing' in n['message']['text'] for n in inv['toolConfigurationNotifications']))
+                    self.assertIn(
+                        'vibecheck skipped: vibecheck missing',
+                        inv['properties']['warnings'],
+                    )
+                    self.assertTrue(
+                        any(
+                            'vibecheck skipped: vibecheck missing' in n['message']['text']
+                            for n in inv['toolConfigurationNotifications']
+                        )
+                    )
             md_many = deliver_gate._to_markdown_summary(
-                {'status': 'PASS', 'checked': ['sec_gate'], 'findings': [], 'warnings': [f'w{i}' for i in range(12)]}
+                {
+                    'status': 'PASS',
+                    'checked': ['sec_gate'],
+                    'findings': [],
+                    'warnings': [f'w{i}' for i in range(12)],
+                }
             )
             self.assertIn('- ... and 2 more warning(s)', md_many)
 
@@ -2409,20 +2452,90 @@ class TestDeliverGate(unittest.TestCase):
             (repo / 'scripts').mkdir()
             (repo / 'scripts' / 'deliver_gate.py').write_text('# guard\n', encoding='utf-8')
             (repo / '.claude' / 'rules').mkdir(parents=True)
+            def _hook_case(tool_name: str, tool_input: dict) -> dict:
+                return {
+                    'hook_event_name': 'PreToolUse',
+                    'tool_name': tool_name,
+                    'tool_input': tool_input,
+                    'cwd': str(repo),
+                }
+
             cases = [
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': './scripts/../scripts/deliver_gate.py', 'content': 'x = 1\n'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'aki__move_file', 'tool_input': {'source': '.claude/rules', 'destination': 'tmp_rules'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'mv ./scripts/deliver_gate.py /tmp/x'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf .claude/rules'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf .git/./hooks/pre-commit'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'python -u -c "open(\'scripts/deliver_gate.py\',\'w\')"'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'git checkout -- .claude/settings.json'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'echo "{}" > .claude/settings.json'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'cat .claude/settings.json 2>/dev/null'}, 'cwd': str(repo)}, 0),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'python scripts/deliver_gate.py doctor . > report.txt'}, 'cwd': str(repo)}, 0),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'aki__delete_file', 'tool_input': {'path': '.git'}, 'cwd': str(repo)}, 2),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': 'rules/custom.md', 'content': '# ok\n'}, 'cwd': str(repo)}, 0),
-                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': './app.py', 'content': 'x = 1\n'}, 'cwd': str(repo)}, 0),
+                (
+                    _hook_case(
+                        'Write',
+                        {
+                            'file_path': './scripts/../scripts/deliver_gate.py',
+                            'content': 'x = 1\n',
+                        },
+                    ),
+                    2,
+                ),
+                (
+                    _hook_case(
+                        'aki__move_file',
+                        {'source': '.claude/rules', 'destination': 'tmp_rules'},
+                    ),
+                    2,
+                ),
+                (
+                    _hook_case(
+                        'Bash', {'command': 'mv ./scripts/deliver_gate.py /tmp/x'}
+                    ),
+                    2,
+                ),
+                (_hook_case('Bash', {'command': 'rm -rf .claude/rules'}), 2),
+                (
+                    _hook_case('Bash', {'command': 'rm -rf .git/./hooks/pre-commit'}),
+                    2,
+                ),
+                (
+                    _hook_case(
+                        'Bash',
+                        {
+                            'command': (
+                                'python -u -c "open(\'scripts/deliver_gate.py\',\'w\')"'
+                            )
+                        },
+                    ),
+                    2,
+                ),
+                (
+                    _hook_case(
+                        'Bash', {'command': 'git checkout -- .claude/settings.json'}
+                    ),
+                    2,
+                ),
+                (
+                    _hook_case('Bash', {'command': 'echo "{}" > .claude/settings.json'}),
+                    2,
+                ),
+                (
+                    _hook_case(
+                        'Bash', {'command': 'cat .claude/settings.json 2>/dev/null'}
+                    ),
+                    0,
+                ),
+                (
+                    _hook_case(
+                        'Bash',
+                        {'command': 'python scripts/deliver_gate.py doctor . > report.txt'},
+                    ),
+                    0,
+                ),
+                (_hook_case('aki__delete_file', {'path': '.git'}), 2),
+                (
+                    _hook_case(
+                        'Write', {'file_path': 'rules/custom.md', 'content': '# ok\n'}
+                    ),
+                    0,
+                ),
+                (
+                    _hook_case(
+                        'Write', {'file_path': './app.py', 'content': 'x = 1\n'}
+                    ),
+                    0,
+                ),
             ]
             for payload, expected_rc in cases:
                 with patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))):
@@ -2430,7 +2543,11 @@ class TestDeliverGate(unittest.TestCase):
                     err_buf = io.StringIO()
                     with redirect_stdout(out_buf), patch.object(sys, 'stderr', err_buf):
                         rc = deliver_gate.main(['hook'])
-                self.assertEqual(rc, expected_rc, f'payload={payload} out={out_buf.getvalue()} err={err_buf.getvalue()}')
+                self.assertEqual(
+                    rc,
+                    expected_rc,
+                    f'payload={payload} out={out_buf.getvalue()} err={err_buf.getvalue()}',
+                )
 
     def test_doctor_verifies_fail_closed_hook_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
