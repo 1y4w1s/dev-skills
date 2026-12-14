@@ -835,6 +835,113 @@ def _run_vibecheck_preflight(
         return {"_error": f"vibecheck invalid JSON: {exc}"}
 
 
+_CI_LINT_CMD_RE = re.compile(
+    r'^(?:'
+    r'(?:python(?:3)?\s+-m\s+)?ruff\s+(?:check|format\s+--check)\b'
+    r'|(?:python(?:3)?\s+-m\s+)?mypy\b'
+    r'|(?:npx\s+)?(?:eslint|tsc\s+--noEmit)\b'
+    r'|(?:npm|pnpm)\s+(?:--prefix\s+\S+\s+)?run\s+(?:check|lint|typecheck)(?::\S+)?\b'
+    r'|cargo\s+(?:check|clippy)\b'
+    r'|bash\s+-n\b'
+    r')'
+)
+
+
+def _detect_ci_lint_commands(root: Path) -> list[dict[str, str]]:
+    wf_dir = root / '.github' / 'workflows'
+    if not wf_dir.is_dir():
+        return []
+    guards: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for wf in sorted(wf_dir.iterdir()):
+        if wf.suffix.lower() not in {'.yml', '.yaml'} or not wf.is_file():
+            continue
+        try:
+            wf_text = wf.read_text(encoding='utf-8-sig', errors='replace')
+        except OSError:
+            continue
+        cmds: list[str] = []
+        for raw in wf_text.splitlines():
+            m = re.match(r'^\s*(?:-\s*)?run\s*:\s*(.+?)\s*$', raw)
+            if not m:
+                continue
+            cmd = m.group(1).strip()
+            if not cmd or cmd in {'|', '>', '|-', '>-'}:
+                continue
+            if len(cmd) >= 2 and cmd[0] == cmd[-1] and cmd[0] in ('"', "'"):
+                cmd = cmd[1:-1].strip()
+            if any(tok in cmd for tok in ('${{', '$', '&&', '||', ';', '|', '>', '<', '`')):
+                continue
+            is_py_gate = bool(
+                re.match(r'^python(?:3)?\s+\S+\.py\b', cmd)
+                and any(flag in cmd.split() for flag in ('--doctor', '--ci'))
+            )
+            if not (_CI_LINT_CMD_RE.match(cmd) or is_py_gate):
+                continue
+            if cmd not in seen:
+                seen.add(cmd)
+                cmds.append(cmd)
+        for idx, cmd in enumerate(cmds, start=1):
+            g_name = f'ci-lint:{wf.stem}' if len(cmds) == 1 else f'ci-lint:{wf.stem}:{idx}'
+            guards.append({'name': g_name, 'command': cmd})
+    return guards
+
+
+def _run_ci_lint_guards(
+    root: Path, guards: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    import importlib.util
+    import shlex
+    import shutil
+
+    results: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for entry in guards:
+        cmd = str(entry.get('command') or '').strip()
+        name = str(entry.get('name') or 'ci-lint')
+        if not cmd:
+            continue
+        try:
+            argv = shlex.split(cmd)
+        except ValueError:
+            continue
+        if not argv:
+            continue
+        bin_name = argv[0]
+        if bin_name in {'python', 'python3'}:
+            argv[0] = sys.executable
+        else:
+            resolved = shutil.which(bin_name)
+            if resolved:
+                argv[0] = resolved
+            elif bin_name == 'ruff' and importlib.util.find_spec('ruff') is not None:
+                argv = [sys.executable, '-m', 'ruff', *argv[1:]]
+            else:
+                warnings.append(f'ci-lint skipped: {cmd} ({bin_name} not found)')
+                continue
+        try:
+            proc = subprocess.run(
+                argv,
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            results.append(
+                {
+                    'name': name,
+                    'command': cmd,
+                    'passed': proc.returncode == 0,
+                    'exit_code': proc.returncode,
+                    'output_tail': (proc.stdout + '\n' + proc.stderr).strip()[-400:],
+                }
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            warnings.append(f'ci-lint skipped: {cmd} ({exc})')
+    return results, warnings
+
+
 def _run_configured_project_guards(
     root: Path, repo_cfg: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -927,6 +1034,7 @@ def run_deliver_gate(
     auto_targets: bool = True,
     with_vibecheck: bool = False,
     with_project_guards: bool = False,
+    with_ci_lint: bool = True,
 ) -> dict[str, Any]:
     root = target.resolve()
     gate_common_mod = _ensure_gate("gate_common")
@@ -964,6 +1072,7 @@ def run_deliver_gate(
             auto_targets=auto_targets,
             with_vibecheck=with_vibecheck,
             with_project_guards=with_project_guards,
+            with_ci_lint=with_ci_lint,
         )
 
 
@@ -996,6 +1105,7 @@ def _run_deliver_gate_inner(
     auto_targets: bool = True,
     with_vibecheck: bool = False,
     with_project_guards: bool = False,
+    with_ci_lint: bool = True,
 ) -> dict[str, Any]:
     run_t0 = time.perf_counter()
     gate_timings_ms: dict[str, float] = {}
@@ -2067,6 +2177,26 @@ def _run_deliver_gate_inner(
                 if not gr.get("passed"):
                     failures.append(f"project_guards: {gr['name']} failed (exit {gr['exit_code']})")
                     passed = False
+    ci_lint_results: list[dict[str, Any]] = []
+    eff_ci_lint = with_ci_lint and bool(repo_cfg.get("ci_lint", True))
+    if not is_single and eff_ci_lint:
+        vc_ci_lints = [
+            g
+            for g in (vibecheck_summary or {}).get("project_guards", [])
+            if isinstance(g, dict) and g.get("kind") == "ci-lint" and g.get("command")
+        ]
+        ci_lint_guards = vc_ci_lints or _detect_ci_lint_commands(root)
+        if ci_lint_guards:
+            ci_lint_results, ci_lint_warnings = _run_ci_lint_guards(root, ci_lint_guards)
+            non_blocking_warnings.extend(ci_lint_warnings)
+            if ci_lint_results:
+                checked.append("ci_lint")
+                for cr in ci_lint_results:
+                    if not cr.get("passed"):
+                        failures.append(
+                            f"ci_lint: {cr['name']} failed (exit {cr['exit_code']})"
+                        )
+                        passed = False
     all_findings = gate_common_mod.dedupe_finding_dicts(all_findings)
     out_status = "PARTIAL_PASS" if (passed and l3b_partial) else ("PASS" if passed else "FAIL")
     out: dict[str, Any] = {
@@ -2085,6 +2215,8 @@ def _run_deliver_gate_inner(
         out["vibecheck"] = vibecheck_summary
     if guard_results:
         out["project_guards"] = guard_results
+    if ci_lint_results:
+        out["ci_lint"] = ci_lint_results
     if semantic_summary:
         out["semantic_providers"] = semantic_summary
     merged_warnings: list[Any] = []
@@ -2226,6 +2358,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--with-project-guards",
             action="store_true",
             help="Run project_guards commands configured in .dev-skills.json.",
+        )
+        p.add_argument(
+            "--no-ci-lint",
+            action="store_true",
+            help="Skip fast static ci-lint commands extracted from .github/workflows.",
         )
         p.add_argument(
             "--daemon-port",
@@ -4700,6 +4837,7 @@ def main(argv: list[str] | None = None) -> int:
             auto_targets=not getattr(args, "no_auto_targets", False),
             with_vibecheck=getattr(args, "with_vibecheck", False),
             with_project_guards=getattr(args, "with_project_guards", False),
+            with_ci_lint=not getattr(args, "no_ci_lint", False),
         )
     if args.sarif_out is not None:
         args.sarif_out.parent.mkdir(parents=True, exist_ok=True)

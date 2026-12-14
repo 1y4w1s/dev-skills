@@ -2569,5 +2569,65 @@ class TestDeliverGate(unittest.TestCase):
                 self.assertIn(required, by_name)
                 self.assertTrue(by_name[required]['passed'], by_name[required])
 
+    def test_ci_lint_runs_safe_workflow_checks_and_warns_when_tool_missing(self) -> None:
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / 'scripts').mkdir()
+            (repo / 'scripts' / 'check_ok.py').write_text(
+                'import sys\nsys.exit(0)\n', encoding='utf-8'
+            )
+            (repo / 'scripts' / 'check_fail.py').write_text(
+                'import sys\nprint("lint err")\nsys.exit(1)\n', encoding='utf-8'
+            )
+            wf_dir = repo / '.github' / 'workflows'
+            wf_dir.mkdir(parents=True)
+            (wf_dir / 'ci.yml').write_text(
+                'permissions:\n  contents: read\njobs:\n'
+                '  test:\n'
+                '    steps:\n'
+                '      - run: pip install ruff\n'
+                '      - run: python scripts/check_ok.py --ci\n'
+                '      - run: mypy scripts\n',
+                encoding='utf-8',
+            )
+            orig_which = shutil.which
+            with patch.object(
+                shutil,
+                'which',
+                side_effect=lambda cmd: None if cmd == 'mypy' else orig_which(cmd),
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main(['check', str(repo), '--format', 'json'])
+            self.assertEqual(rc, 0, buf.getvalue())
+            rep = json.loads(buf.getvalue())
+            self.assertIn('ci_lint', rep['checked'])
+            self.assertEqual(len(rep['ci_lint']), 1)
+            self.assertTrue(rep['ci_lint'][0]['passed'])
+            self.assertTrue(any('ci-lint skipped: mypy scripts' in w for w in rep['warnings']))
+
+            (wf_dir / 'ci.yml').write_text(
+                'permissions:\n  contents: read\njobs:\n'
+                '  test:\n    steps:\n      - run: python scripts/check_fail.py --ci\n',
+                encoding='utf-8',
+            )
+            buf_fail = io.StringIO()
+            with redirect_stdout(buf_fail):
+                rc_fail = deliver_gate.main(['check', str(repo), '--format', 'json'])
+            self.assertNotEqual(rc_fail, 0, buf_fail.getvalue())
+            rep_fail = json.loads(buf_fail.getvalue())
+            self.assertFalse(rep_fail['passed'])
+            self.assertTrue(any('ci_lint:' in f for f in rep_fail['failures']))
+
+            buf_skip = io.StringIO()
+            with redirect_stdout(buf_skip):
+                rc_skip = deliver_gate.main(
+                    ['check', str(repo), '--no-ci-lint', '--format', 'json']
+                )
+            self.assertEqual(rc_skip, 0, buf_skip.getvalue())
+            self.assertNotIn('ci_lint', json.loads(buf_skip.getvalue())['checked'])
+
 if __name__ == "__main__":
     unittest.main()
