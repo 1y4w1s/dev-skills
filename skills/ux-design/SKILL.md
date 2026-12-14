@@ -31,6 +31,7 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 - `references/style-matrix.md` — `Business Kind x Surface Mode`, `Do Not Use For`, `variance`/`motion`/`density` dials.
 - `references/art-direction-and-iteration.md` — 4-line Aesthetic Direction Card, Hero-First Cold Gate, screenshot critique.
 - `references/surface-modes.md` & `surface-modes-dark-and-editorial.md` — `SM-01`–`SM-15`.
-- `references/anti-slop.md` — anti-slop & real asset discipline.
+- `references/anti-slop.md` — anti-slop, EN/ZH copy purification, & real asset discipline.
+- `references/data-viz-and-icons.md` — 0-emoji linear icon discipline and bar/line/heatmap chart craft.
 - `references/color-and-type.md` — color tokens, contrast budgets, CJK scales.
 - `references/agent-ui-patterns.md` — streaming, scroll-lock, HITL cards.

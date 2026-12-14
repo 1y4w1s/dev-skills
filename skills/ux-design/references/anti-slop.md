@@ -32,3 +32,16 @@ No typography or CSS polish can rescue a corporate or marketing page built on em
 - **Prefer real evidence**: actual cropped product UI screenshots, real photography with natural lighting and consistent aspect ratio (`object-fit: cover`), or clean schematic diagrams.
 - **Asset hygiene**: every `<img>` must declare `alt` (`alt=""` for purely decorative images), preserve intrinsic aspect ratio (no stretched/squashed photos), and never ship broken URLs (`naturalWidth === 0`).
 - **When real photos are unavailable**: use authentic UI previews, structured data tables, or typographic editorial layouts rather than synthetic purple-glow blobs or fabricated portraits.
+
+## 3. EN/ZH Copy Purification & Numeric Discipline
+When refining AI-drafted interfaces, run a brief structural audit (list 3–8 concrete defects first, check monotonic spacing `outer >= section >= card >= tight stack`, and enforce equal-width sibling tracks) alongside these copy rules:
+- **Ban AI-slop filler & shouting**: remove `AI-powered` / `AI-generated` / `holistic` / `synergy` / `supercharge` / `seamless workflow` / `全链路赋能` / `一站式智能` / `实时协同核心指标`, strip celebratory `Welcome Back!!` greetings and all `!`/`!!` punctuation, and reserve `UPPERCASE` strictly for tiny muted headers (`11–12px`).
+- **Replace vague labels with real domain nouns & numbers**:
+  | Surface | AI-Drafted Clutter | Purified Production Copy |
+  |---|---|---|
+  | Greeting | `👋 Welcome Back, Arthur!! ✨` / `赋能您的一站式洞察` | `Morning, Arthur` / `本周工作台` |
+  | Module Header | `REVENUE PERFORMANCE OVERVIEW` / `✨ 智能营收表现全览` | `Revenue` / `营收趋势` |
+  | Legend Scale | `Low · Mid · High · Peak 🔥` | `500+ · 1,000+ · 2,000+ · 3,000+` |
+  | Status Badge | `Done ✅` / `Wait ⏳` | `Achieved` / `On-Process` (`已达成` / `进行中`) |
+  | Primary Action | `🚀 View Full AI Report` | `Export` / `导出报表` |
+- **Numeric hierarchy**: apply `tabular-nums` (`color-and-type.md` §2), dim/downsize currency signs (`$`, `¥`) beside bold KPI figures, and keep percentage decimals uniform across sibling cells (`+12.4%`).
