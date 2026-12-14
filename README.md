@@ -91,6 +91,12 @@ python scripts/install_skills.py --host claude   # 支持 claude | codex | curso
 # 快速检查（Tier 0 静态门禁 + SQLite 迁移回放）
 python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier fast
 
+# 门禁自检（验证 Hook fail-closed 拦截与受保护目录护栏）
+python scripts/deliver_gate.py doctor .
+
+# 联动 vibecheck 扫描本地改动（只查相对 HEAD 或指定基线的差异）
+python scripts/deliver_gate.py check . --diff-base HEAD --with-vibecheck --tier fast
+
 # 全量检查（追加 semgrep / squawk / actionlint 等外部引擎；缺引擎时加 --allow-skipped-engines 输出 PARTIAL_PASS）
 python scripts/deliver_gate.py check . --exclude evals/canaries/ui-slop-before --exclude tests --tier full
 
@@ -104,6 +110,8 @@ python scripts/deliver_gate.py check . --daemon-port 18765
 # 本仓库自检与回归评测（35 条内部任务结构检查 + 合成负样本/蜕变回归）
 python evals/run_eval.py validate && python evals/run_eval.py smoke && python scripts/eval_corpus.py --mode negatives && pytest -q
 ```
+
+> **可选联动 [`vibecheck`](https://github.com/1y4w1s/vibecheck)**：传入 `--with-vibecheck`（或在 `.dev-skills.json` 设置 `"vibecheck": true`）时，会自动复用 `--diff-base` 范围运行前哨预检（`.env`/密钥泄漏、RLS、错误堆栈、部署盲区）并按 `(file, line, rule_id)` 去重汇总；未安装时仅记录告警，不阻断主流程。
 
 ---
 

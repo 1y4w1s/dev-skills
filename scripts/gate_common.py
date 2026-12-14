@@ -537,12 +537,23 @@ def load_locale(script_file: str | Path, lang: str) -> dict[str, str]:
     return {str(k): str(v) for k, v in msgs.items()} if isinstance(msgs, dict) else {}
 
 
+def _format_sarif_warning(item: Any) -> tuple[str, str]:
+    if isinstance(item, dict):
+        rid = str(item.get("rule_id") or "DELIVER_GATE_WARNING")
+        msg = str(item.get("message") or item.get("detail") or rid)
+        detail = str(item.get("detail") or "")
+        text = f"{msg} ({detail})" if detail and detail != msg else msg
+        return rid, text
+    return "DELIVER_GATE_WARNING", str(item)
+
+
 def findings_to_sarif(
     findings: Sequence[Any],
     *,
     tool_name: str = "dev-skills",
     status: str = "UNKNOWN",
     skipped_engines: Sequence[str] = (),
+    warnings: Sequence[Any] = (),
 ) -> dict[str, Any]:
     rules_map: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []
@@ -602,14 +613,10 @@ def findings_to_sarif(
             }
         )
     skipped = [str(e) for e in skipped_engines if e]
-    invocations: list[dict[str, Any]] = [
-        {
-            "executionSuccessful": True,
-            "properties": {"status": status, "skippedEngines": skipped},
-        }
-    ]
+    warn_items = [_format_sarif_warning(w) for w in warnings if w]
+    notifications: list[dict[str, Any]] = []
     if skipped:
-        invocations[0]["toolConfigurationNotifications"] = [
+        notifications.append(
             {
                 "descriptor": {"id": "L3B_ENGINE_SKIPPED"},
                 "level": "warning",
@@ -617,7 +624,26 @@ def findings_to_sarif(
                     "text": "PARTIAL_PASS: skipped missing runtime engine(s): " + ", ".join(skipped)
                 },
             }
-        ]
+        )
+    for w_id, w_text in warn_items:
+        notifications.append(
+            {
+                "descriptor": {"id": w_id},
+                "level": "warning",
+                "message": {"text": w_text},
+            }
+        )
+    inv_props: dict[str, Any] = {"status": status, "skippedEngines": skipped}
+    if warn_items:
+        inv_props["warnings"] = [w_text for _, w_text in warn_items]
+    invocations: list[dict[str, Any]] = [
+        {
+            "executionSuccessful": True,
+            "properties": inv_props,
+        }
+    ]
+    if notifications:
+        invocations[0]["toolConfigurationNotifications"] = notifications
     return {
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         "version": "2.1.0",

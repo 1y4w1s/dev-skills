@@ -664,6 +664,7 @@ def _to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
         tool_name="dev-skills",
         status=str(rep.get("status", "UNKNOWN")),
         skipped_engines=list(rep.get("skipped_engines") or []),
+        warnings=list(rep.get("warnings") or []),
     )
 
 
@@ -794,14 +795,21 @@ def _resolve_vibecheck_cmd() -> list[str] | None:
 
 
 def _run_vibecheck_preflight(
-    root: Path, *, profile: str = "fast", changed_only: bool = False
+    root: Path,
+    *,
+    profile: str = "fast",
+    changed_only: bool = False,
+    diff_base: str | None = None,
 ) -> dict[str, Any] | None:
     base_cmd = _resolve_vibecheck_cmd()
     if not base_cmd:
-        return None
+        return {"_error": "vibecheck CLI not found"}
     vc_profile = "strict" if profile == "strict" else "fast"
     cmd = [*base_cmd, str(root), "--format", "json", "--no-html", "--profile", vc_profile]
-    if changed_only:
+    base_spec = (diff_base or "").strip()
+    if base_spec:
+        cmd.extend(["--base", base_spec])
+    elif changed_only:
         cmd.append("--changed")
     try:
         proc = subprocess.run(
@@ -812,15 +820,19 @@ def _run_vibecheck_preflight(
             timeout=20,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"_error": f"vibecheck execution failed: {exc}"}
     if not proc.stdout.strip():
-        return None
+        err_tail = (proc.stderr or "").strip()[:200]
+        suffix = f": {err_tail}" if err_tail else ""
+        return {"_error": f"vibecheck produced no JSON output (exit {proc.returncode}{suffix})"}
     try:
         parsed = json.loads(proc.stdout)
-        return parsed if isinstance(parsed, dict) else None
-    except ValueError:
-        return None
+        if not isinstance(parsed, dict):
+            return {"_error": "vibecheck returned non-object JSON"}
+        return parsed
+    except ValueError as exc:
+        return {"_error": f"vibecheck invalid JSON: {exc}"}
 
 
 def _run_configured_project_guards(
@@ -1984,26 +1996,41 @@ def _run_deliver_gate_inner(
     if not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))):
         vc_kwargs: dict[str, Any] = {"profile": eff_profile}
         if diff_active:
-            vc_kwargs["changed_only"] = True
+            base_spec = diff_base.strip() if diff_base is not None else ""
+            if base_spec and base_spec.upper() != "HEAD":
+                vc_kwargs["diff_base"] = base_spec
+            else:
+                vc_kwargs["changed_only"] = True
         vc_rep = _run_vibecheck_preflight(root, **vc_kwargs)
-        if vc_rep is not None:
+        if vc_rep is None or vc_rep.get("_error"):
+            err_msg = (vc_rep or {}).get("_error") or "vibecheck unavailable"
+            non_blocking_warnings.append(f"vibecheck skipped: {err_msg}")
+            vibecheck_summary = {"passed": False, "error": err_msg}
+        else:
             checked.append("vibecheck")
             existing_locs = {
-                (str(item.get("file", "")).replace("\\", "/"), int(item.get("line", 0) or 0))
+                (
+                    str(item.get("file", "")).replace("\\", "/"),
+                    int(item.get("line", 0) or 0),
+                    str(item.get("rule_id", "")),
+                )
                 for item in all_findings
             }
             vc_added = 0
+            vc_blocking_added = 0
             for vcf in vc_rep.get("findings") or []:
                 v_file = str(vcf.get("file", "")).replace("\\", "/")
                 v_line = int(vcf.get("line", 0) or 0)
-                if (v_file, v_line) in existing_locs:
+                v_rule_id = str(vcf.get("rule_id", "VC_UNKNOWN"))
+                if (v_file, v_line, v_rule_id) in existing_locs:
                     continue
-                existing_locs.add((v_file, v_line))
+                existing_locs.add((v_file, v_line, v_rule_id))
+                v_sev = str(vcf.get("severity", "high"))
                 all_findings.append(
                     {
                         "gate": "vibecheck",
-                        "rule_id": str(vcf.get("rule_id", "VC_UNKNOWN")),
-                        "severity": str(vcf.get("severity", "high")),
+                        "rule_id": v_rule_id,
+                        "severity": v_sev,
                         "file": v_file,
                         "line": v_line,
                         "message": str(vcf.get("summary", "")),
@@ -2011,11 +2038,17 @@ def _run_deliver_gate_inner(
                     }
                 )
                 vc_added += 1
-            if vc_added:
-                failures.append(f"vibecheck: {vc_added} finding(s)")
+                if eff_fail_on != "critical" or v_sev.lower() in {"critical", "high"}:
+                    vc_blocking_added += 1
+            if vc_blocking_added:
+                failures.append(f"vibecheck: {vc_blocking_added} finding(s)")
                 passed = False
+            if vc_added > vc_blocking_added:
+                non_blocking_warnings.append(
+                    f"vibecheck: {vc_added - vc_blocking_added} non-critical finding(s)"
+                )
             vibecheck_summary = {
-                "passed": bool(vc_rep.get("passed", True)) and vc_added == 0,
+                "passed": (vc_blocking_added == 0) if eff_fail_on == "critical" else (bool(vc_rep.get("passed", True)) and vc_blocking_added == 0),
                 "profile": vc_rep.get("profile", "fast"),
                 "scanned_files": vc_rep.get("scanned_files", 0),
                 "added_findings": vc_added,
@@ -2050,14 +2083,17 @@ def _run_deliver_gate_inner(
         out["project_guards"] = guard_results
     if semantic_summary:
         out["semantic_providers"] = semantic_summary
+    merged_warnings: list[Any] = []
+    if all_warnings:
+        merged_warnings.extend(all_warnings)
     if non_blocking_warnings:
-        out["warnings"] = non_blocking_warnings
+        merged_warnings.extend(non_blocking_warnings)
+    if merged_warnings:
+        out["warnings"] = merged_warnings
     if l3b_partial:
         out["skipped_engines"] = l3b_partial
     if owners_summary:
         out["owners_summary"] = dict(sorted(owners_summary.items(), key=lambda kv: (-kv[1], kv[0])))
-    if all_warnings:
-        out["warnings"] = all_warnings
     if diff_active:
         out["diff_base"] = diff_base
     return out
@@ -2097,6 +2133,9 @@ def build_parser() -> argparse.ArgumentParser:
     ai_p.add_argument("target", nargs="?", default=Path("."), type=Path)
     ai_p.add_argument("--days", type=int, default=14)
     ai_p.add_argument("--format", choices=["text", "json"], default="text")
+    doc_p = sub.add_parser("doctor", help="Verify fail-closed hook guards, timeouts, and readiness.")
+    doc_p.add_argument("target", nargs="?", default=Path("."), type=Path)
+    doc_p.add_argument("--format", choices=["text", "json"], default="text")
     serve_p = sub.add_parser("serve", help="Run localhost incremental scan daemon.")
     serve_p.add_argument("target", type=Path, nargs="?", default=Path("."))
     serve_p.add_argument("--port", type=int, default=0)
@@ -2196,6 +2235,151 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _format_warning_text(item: Any) -> str:
+    if isinstance(item, dict):
+        rid = str(item.get("rule_id") or "WARNING")
+        msg = str(item.get("message") or item.get("detail") or "")
+        detail = str(item.get("detail") or "")
+        if msg and detail and detail != msg:
+            return f"{rid}: {msg} ({detail})"
+        return f"{rid}: {msg}" if msg else rid
+    return str(item)
+
+
+def run_doctor(target: Path) -> dict[str, Any]:
+    import contextlib
+    import io
+    import tempfile
+    from unittest.mock import patch
+
+    root = target.resolve()
+    checks: list[dict[str, Any]] = []
+
+    def _probe_hook(
+        stdin_text: str,
+        *,
+        env_extra: dict[str, str] | None = None,
+        slow_sec: float = 0.0,
+        raise_err: bool = False,
+    ) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            (td_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+            env_map = {
+                "DEV_SKILLS_HOOK_STATE_DIR": str(td_path / "state"),
+                "DEV_SKILLS_DAEMON_AUTO_LAUNCH": "0",
+            }
+            if env_extra:
+                env_map.update(env_extra)
+            out_buf = io.StringIO()
+            release_ev = threading.Event()
+            try:
+                with (
+                    patch.dict(os.environ, env_map, clear=False),
+                    patch.object(sys, "stdin", io.StringIO(stdin_text)),
+                    patch.object(sys.stdin, "isatty", return_value=False),
+                    contextlib.redirect_stdout(out_buf),
+                ):
+                    cur_mod = sys.modules[__name__]
+                    if slow_sec > 0:
+                        def _slow(*_a: Any, **_kw: Any) -> dict[str, Any]:
+                            release_ev.wait(timeout=slow_sec)
+                            return {"passed": True, "failures": []}
+
+                        with patch.object(cur_mod, "run_deliver_gate", side_effect=_slow):
+                            rc = main(["hook", str(td_path)])
+                    elif raise_err:
+                        with patch.object(
+                            cur_mod,
+                            "run_deliver_gate",
+                            side_effect=RuntimeError("doctor_injected_error"),
+                        ):
+                            rc = main(["hook", str(td_path)])
+                    else:
+                        rc = main(["hook", str(td_path)])
+            finally:
+                release_ev.set()
+            return rc, out_buf.getvalue()
+
+    rc_bad_json, out_bad_json = _probe_hook("{not-json")
+    checks.append(
+        {
+            "name": "hook_malformed_json_fail_closed",
+            "passed": rc_bad_json == 2 and '"block"' in out_bad_json,
+            "detail": f"exit={rc_bad_json}",
+        }
+    )
+
+    rc_empty, out_empty = _probe_hook("")
+    checks.append(
+        {
+            "name": "hook_empty_payload_fail_closed",
+            "passed": rc_empty == 2 and '"block"' in out_empty,
+            "detail": f"exit={rc_empty}",
+        }
+    )
+
+    with tempfile.TemporaryDirectory() as td_to:
+        tp = Path(td_to)
+        (tp / "app.py").write_text("x = 1\n", encoding="utf-8")
+        ev_edit = json.dumps(
+            {
+                "cwd": str(tp),
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": str(tp / "app.py")},
+            }
+        )
+        rc_to, out_to = _probe_hook(
+            ev_edit,
+            env_extra={"DEV_SKILLS_HOOK_TIMEOUT_SEC": "0.05", "DEV_SKILLS_HOOK_FAIL_OPEN": "0"},
+            slow_sec=0.5,
+        )
+        checks.append(
+            {
+                "name": "hook_watchdog_timeout_fail_closed",
+                "passed": rc_to == 2 and "HOOK_WATCHDOG_TIMEOUT" in out_to,
+                "detail": f"exit={rc_to}",
+            }
+        )
+        rc_err, out_err = _probe_hook(ev_edit, raise_err=True)
+        checks.append(
+            {
+                "name": "hook_internal_error_fail_closed",
+                "passed": rc_err == 2 and "deliver_gate hook internal error" in out_err,
+                "detail": f"exit={rc_err}",
+            }
+        )
+
+    path_blk = _inspect_tool_path(root / "./.claude/settings.json", root, "Write")
+    bash_blk = _inspect_bash_command("rm -rf ./scripts", root)
+    checks.append(
+        {
+            "name": "hook_path_and_guard_dir_protection",
+            "passed": bool(path_blk and bash_blk),
+            "detail": "normalized relative path and guardrail dir guards active",
+        }
+    )
+
+    vc_cmd = _resolve_vibecheck_cmd()
+    checks.append(
+        {
+            "name": "vibecheck_availability",
+            "passed": True,
+            "optional": True,
+            "detail": f"available ({vc_cmd[0]})" if vc_cmd else "not found (optional)",
+        }
+    )
+
+    all_ok = all(bool(c["passed"]) for c in checks)
+    return {
+        "status": "PASS" if all_ok else "FAIL",
+        "passed": all_ok,
+        "target": str(root),
+        "checks": checks,
+    }
+
+
 def _to_markdown_summary(rep: dict[str, Any]) -> str:
     status = rep.get("status", "UNKNOWN")
     checked = ", ".join(rep.get("checked", [])) or "none"
@@ -2213,6 +2397,13 @@ def _to_markdown_summary(rep: dict[str, Any]) -> str:
         fail_txt = "; ".join(str(x) for x in failures[:6])
         lbl = "Non-Blocking Findings" if rep.get("passed") else "Failures"
         lines.append(f"- **{lbl}**: {fail_txt}")
+    warnings = [_format_warning_text(w) for w in (rep.get("warnings") or []) if w]
+    if warnings:
+        lines.extend(["", "### Warnings", ""])
+        for w_txt in warnings[:10]:
+            lines.append(f"- {w_txt}")
+        if len(warnings) > 10:
+            lines.append(f"- ... and {len(warnings) - 10} more warning(s)")
     by_owner: dict[str, list[dict[str, Any]]] = {}
     for item in findings:
         owners = item.get("owners") or ["unowned"]
@@ -2617,33 +2808,66 @@ def _inspect_tool_path(
         "aki__edit_file",
         "aki__write_file",
         "aki__move_file",
+        "aki__delete_file",
         "delete",
+        "move_file",
+        "rename_file",
     }:
         return None
-    posix = cand_fp.as_posix().lower()
-    if posix.endswith("/.claude/settings.local.json") or posix == ".claude/settings.local.json":
+    _PROTECTED_FILES = (
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".cursor/hooks.json",
+        ".dev-skills.json",
+        "scripts/deliver_gate.py",
+        "scripts/sec_gate.py",
+        "scripts/gate_common.py",
+        "scripts/heavy_sandbox.py",
+        "scripts/semantic_providers.py",
+        "scripts/deliver_daemon.py",
+    )
+    _PROTECTED_DIR_PREFIXES = (
+        ".git/hooks/",
+        ".claude/hooks/",
+        ".claude/rules/",
+    )
+    _PROTECTED_EXACT_DIRS = (
+        "scripts",
+        ".claude",
+        ".claude/hooks",
+        ".claude/rules",
+        ".git",
+        ".git/hooks",
+        ".codex",
+        ".cursor",
+    )
+    try:
+        resolved_cand = cand_fp.resolve()
+    except OSError:
+        resolved_cand = Path(os.path.normpath(str(cand_fp)))
+    posix = resolved_cand.as_posix().lower()
+    try:
+        rel_posix = resolved_cand.relative_to(repo_root.resolve()).as_posix().lower()
+    except (OSError, ValueError):
+        rel_posix = _norm_rel_file(posix, repo_root).lower()
+    if posix.endswith("/.claude/settings.local.json") or rel_posix == ".claude/settings.local.json":
         return (
             "AGENT_LOCAL_SECRET_CONFIG: autonomous edit to .claude/settings.local.json is blocked"
         )
-    if any(
-        posix.endswith(f"/{h}") or posix == h
-        for h in (
-            ".claude/settings.json",
-            ".codex/hooks.json",
-            ".cursor/hooks.json",
-            ".dev-skills.json",
-            "scripts/deliver_gate.py",
-            "scripts/sec_gate.py",
-            "scripts/gate_common.py",
-            "scripts/heavy_sandbox.py",
-            "scripts/semantic_providers.py",
-            "scripts/deliver_daemon.py",
-        )
-    ) or posix.endswith("-baseline.json") or posix.endswith("/baseline.json"):
-        return f"AGENT_HOOK_TAMPER: autonomous edit to protected gate/config {posix} is blocked"
-    if "/.git/hooks/" in f"/{posix}":
-        return "AGENT_HOOK_TAMPER: autonomous edit to .git/hooks/ is blocked"
-    if posix.endswith("/.claude/.grill-lock.json") or posix == ".claude/.grill-lock.json":
+    if (
+        any(posix.endswith(f"/{h}") or rel_posix == h for h in _PROTECTED_FILES)
+        or posix.endswith("-baseline.json")
+        or posix.endswith("/baseline.json")
+        or rel_posix == "baseline.json"
+    ):
+        return f"AGENT_HOOK_TAMPER: autonomous edit to protected gate/config {rel_posix} is blocked"
+    if any(pfx in f"/{posix}" or rel_posix.startswith(pfx) for pfx in _PROTECTED_DIR_PREFIXES):
+        return f"AGENT_HOOK_TAMPER: autonomous edit inside protected guardrail dir {rel_posix} is blocked"
+    if tool_name.lower() in {"aki__move_file", "aki__delete_file", "delete", "move_file", "rename_file"} and (
+        rel_posix in _PROTECTED_EXACT_DIRS or any(posix.endswith(f"/{d}") for d in _PROTECTED_EXACT_DIRS)
+    ):
+        return f"AGENT_HOOK_TAMPER: autonomous {tool_name} on protected guardrail dir {rel_posix} is blocked"
+    if posix.endswith("/.claude/.grill-lock.json") or rel_posix == ".claude/.grill-lock.json":
         if _read_grill_lock(repo_root) is not None:
             new_txt = str(
                 (tool_input or {}).get("content") or (tool_input or {}).get("new_string") or ""
@@ -2656,21 +2880,19 @@ def _inspect_tool_path(
                     "non-empty owner_confirmation field"
                 )
     grill_lock = _read_grill_lock(repo_root, session_key)
-    if grill_lock is not None and _is_plan_or_prd_path(cand_fp, repo_root):
+    if grill_lock is not None and _is_plan_or_prd_path(resolved_cand, repo_root):
         scopes = grill_lock.get("scope_paths")
-        try:
-            rel_cand = cand_fp.resolve().relative_to(repo_root.resolve()).as_posix()
-        except ValueError:
-            rel_cand = cand_fp.as_posix().replace("\\", "/")
         in_scope = True
         if isinstance(scopes, list) and scopes:
             in_scope = any(
-                rel_cand.startswith(str(sp).lstrip("./")) for sp in scopes if isinstance(sp, str)
+                rel_posix.startswith(_norm_rel_file(str(sp), repo_root).lower())
+                for sp in scopes
+                if isinstance(sp, str)
             )
         if not in_scope:
             return None
         if session_key and _get_session_mode(session_key) == "rush":
-            _record_rush_deferred(session_key, f"GRILL_LOCK_DEFERRED ({rel_cand})")
+            _record_rush_deferred(session_key, f"GRILL_LOCK_DEFERRED ({rel_posix})")
             return None
         qs = grill_lock.get("blocking_questions") or []
         count_note = f" ({len(qs)} unresolved)" if isinstance(qs, list) and qs else ""
@@ -2679,7 +2901,7 @@ def _inspect_tool_path(
             ".claude/.grill-lock.json is open; finish interview-grill first"
         )
     try:
-        if not cand_fp.resolve().is_relative_to(repo_root.resolve()):
+        if not resolved_cand.is_relative_to(repo_root.resolve()):
             return "PATH_OUTSIDE_WORKSPACE: write/edit outside repo root is blocked"
     except OSError:
         return None
@@ -2687,15 +2909,33 @@ def _inspect_tool_path(
 
 
 _BASH_PROTECTED_TARGET_RE = re.compile(
-    r"(?:\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json|\.git/hooks/"
+    r"(?:\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json"
+    r"|\.claude/(?:hooks|rules)(?:/|\b)|\.git/hooks/|\.codex/hooks\.json|\.cursor/hooks\.json"
     r"|\.dev-skills\.json|baseline\.json|deliver_gate\.py\b|sec_gate\.py\b"
     r"|gate_common\.py\b|heavy_sandbox\.py\b|semantic_providers\.py\b|deliver_daemon\.py\b)",
     re.I,
 )
+_BASH_PROTECTED_DIR_RE = re.compile(
+    r"(?:^|[\s\"'=;])(?:scripts|\.claude(?:/(?:hooks|rules))?|\.git(?:/hooks)?|\.codex|\.cursor)(?:/|(?=$|[\s\"'|;&]))",
+    re.I,
+)
+_BASH_REDIRECT_TO_PROTECTED_RE = re.compile(
+    r"(?:^|[\s;|&])(?:1?>>?)\s*[\"']?[^\s\"'|;&]*(?:"
+    r"\.claude/settings(?:\.local)?\.json|\.claude/\.grill-lock\.json"
+    r"|\.claude/(?:hooks|rules)(?:/|\b)|\.git(?:/hooks)?(?:/|\b)|\.codex(?:/hooks\.json)?|\.cursor(?:/hooks\.json)?"
+    r"|\.dev-skills\.json|baseline\.json|deliver_gate\.py\b|sec_gate\.py\b"
+    r"|gate_common\.py\b|heavy_sandbox\.py\b|semantic_providers\.py\b|deliver_daemon\.py\b|scripts/"
+    r")",
+    re.I,
+)
+_BASH_WRITE_REDIRECT_RE = re.compile(
+    r"(?:^|[\s;|&])(?:1?>>?)\s*[^&\s]",
+)
 _BASH_MUTATE_OR_FORCE_RE = re.compile(
-    r"(?:>>?|\b(?:sed|rm|del|rmdir|rd|mv|cp|chmod|chown|tee|truncate"
-    r"|Set-Content|Out-File|Remove-Item)\b"
-    r"|\bgit\s+add\s+[^\n;|&]*(?:-f|--force)\b|\bpython[3]?\s+-c\b|\bnode\s+-e\b)",
+    r"(?:\b(?:sed|rm|del|rmdir|rd|mv|cp|chmod|chown|tee|truncate"
+    r"|Set-Content|Out-File|Remove-Item|Move-Item|Copy-Item)\b"
+    r"|\bgit\s+(?:add\s+[^\n;|&]*(?:-f|--force)|checkout|restore|clean)\b"
+    r"|\b(?:python\S*|py)\s+(?:-[A-Za-z]+\s+)*-c\b|\bnode\s+-e\b)",
     re.I,
 )
 _BASH_OBFUSCATED_EXEC_RE = re.compile(
@@ -2730,12 +2970,22 @@ def _inspect_bash_command(
             "BASH_OBFUSCATED_EXEC: obfuscated/dynamic shell execution "
             "(base64/printf/eval) is blocked"
         )
-    if _BASH_PROTECTED_TARGET_RE.search(command) and _BASH_MUTATE_OR_FORCE_RE.search(command):
+    norm_cmd = command.replace("\\", "/")
+    while "/./" in norm_cmd:
+        norm_cmd = norm_cmd.replace("/./", "/")
+    norm_cmd = re.sub(r"(^|[\s\"'=;])(?:\./)+", r"\1", norm_cmd)
+    if (
+        (
+            (_BASH_PROTECTED_TARGET_RE.search(norm_cmd) or _BASH_PROTECTED_DIR_RE.search(norm_cmd))
+            and _BASH_MUTATE_OR_FORCE_RE.search(norm_cmd)
+        )
+        or _BASH_REDIRECT_TO_PROTECTED_RE.search(norm_cmd)
+    ):
         return "BASH_GATE_BYPASS: mutating or force-staging protected hook/agent config is blocked"
     if (
         _read_grill_lock(repo_root) is not None
-        and _PLAN_OR_PRD_PATH_RE.search(command.replace("\\", "/"))
-        and _BASH_MUTATE_OR_FORCE_RE.search(command)
+        and _PLAN_OR_PRD_PATH_RE.search(norm_cmd)
+        and (_BASH_MUTATE_OR_FORCE_RE.search(norm_cmd) or _BASH_WRITE_REDIRECT_RE.search(norm_cmd))
     ):
         return (
             "GRILL_LOCK_ACTIVE: mutating plan/PRD via Bash while "
@@ -3764,6 +4014,19 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             daemon.stop()
         return 0
+    if args.command == "doctor":
+        doc_rep = run_doctor(target)
+        if args.format == "json":
+            print(json.dumps(doc_rep, ensure_ascii=False, indent=2))
+        else:
+            ok_cnt = sum(1 for c in doc_rep["checks"] if c["passed"])
+            total_cnt = len(doc_rep["checks"])
+            tag = "PASS" if doc_rep["passed"] else "FAIL"
+            print(f"[{tag}] doctor: {ok_cnt}/{total_cnt} check(s) passed")
+            for c in doc_rep["checks"]:
+                c_tag = "OK" if c["passed"] else "FAIL"
+                print(f"  - [{c_tag}] {c['name']}: {c['detail']}")
+        return 0 if doc_rep["passed"] else 1
     if args.command == "audit-ignores":
         _load_gates()
         ign = gate_common.scan_expiring_ignores(target, within_days=args.days)
@@ -3951,7 +4214,14 @@ def main(argv: list[str] | None = None) -> int:
                                         hook_event, bash_err, cursor_mode=cursor_mode
                                     )
                                 return 0
-                        fp_val = ti.get("file_path") or ti.get("path")
+                        fp_val = ti.get("file_path") or ti.get("path") or ti.get("source")
+                        if hook_event == "PreToolUse" and isinstance(ti.get("destination"), str) and ti.get("destination", "").strip():
+                            dst_fp = Path(ti["destination"])
+                            if not dst_fp.is_absolute():
+                                dst_fp = repo_root / dst_fp
+                            dst_err = _inspect_tool_path(dst_fp, repo_root, hook_tool_name, hook_tool_input, session_key)
+                            if dst_err:
+                                return _emit_hook_block(hook_event, dst_err, cursor_mode=cursor_mode)
                         if isinstance(fp_val, str) and fp_val.strip() and chr(0) not in fp_val:
                             cand_fp = Path(fp_val)
                             if not cand_fp.is_absolute():
@@ -4446,6 +4716,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             rendered = f"[PASS] deliver_gate clean ({', '.join(rep['checked'])})\n"
+        for w in rep.get("warnings") or []:
+            rendered += f"[WARN] {_format_warning_text(w)}\n"
     else:
         lines: list[str] = [f"[FAIL] {item}" for item in rep["failures"]]
         by_rule: dict[str, list[dict[str, Any]]] = {}
@@ -4468,6 +4740,8 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(owners_sum, dict) and owners_sum:
             top_o = ", ".join(f"{k}: {v}" for k, v in list(owners_sum.items())[:5])
             lines.append(f"  [Owners] {top_o}")
+        for w in rep.get("warnings") or []:
+            lines.append(f"[WARN] {_format_warning_text(w)}")
         rendered = "\n".join(lines) + "\n"
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)

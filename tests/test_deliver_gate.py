@@ -2286,5 +2286,171 @@ class TestDeliverGate(unittest.TestCase):
             rep = json.loads(buf.getvalue())
             self.assertEqual(rep.get("diff_base"), "HEAD")
 
+    def test_base_flag_forwards_diff_base_to_vibecheck(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def _git(*g_args: str) -> None:
+                subprocess.run(["git", *g_args], cwd=repo, check=True, capture_output=True)
+
+            _git("init")
+            _git("config", "user.email", "t@e.com")
+            _git("config", "user.name", "T")
+            (repo / "base.py").write_text("x = 1\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "init")
+            (repo / "feat.py").write_text("y = 2\n", encoding="utf-8")
+            _git("add", ".")
+            _git("commit", "-m", "feat")
+            seen: list[dict[str, object]] = []
+
+            def fake_vc(_root: Path, *, profile: str = "fast", changed_only: bool = False, diff_base: str | None = None) -> dict:
+                seen.append({"profile": profile, "changed_only": changed_only, "diff_base": diff_base})
+                return {"passed": True, "profile": "fast", "scanned_files": 1, "findings": [], "project_guards": []}
+
+            with patch.object(deliver_gate, "_run_vibecheck_preflight", side_effect=fake_vc):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main([
+                        "check",
+                        str(repo),
+                        "--diff-base",
+                        "HEAD~1",
+                        "--with-vibecheck",
+                        "--format",
+                        "json",
+                    ])
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertEqual(seen, [{"profile": "strict", "changed_only": False, "diff_base": "HEAD~1"}])
+
+    def test_vibecheck_unavailable_emits_warning_instead_of_silent_skip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            with patch.object(deliver_gate, "_run_vibecheck_preflight", return_value={"_error": "vibecheck CLI not found"}):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main(["check", str(repo), "--with-vibecheck", "--format", "json"])
+            self.assertEqual(rc, 0, buf.getvalue())
+            rep = json.loads(buf.getvalue())
+            self.assertNotIn("vibecheck", rep["checked"])
+            self.assertEqual(rep["vibecheck"], {"passed": False, "error": "vibecheck CLI not found"})
+            self.assertTrue(any("vibecheck skipped:" in w for w in rep.get("warnings", [])))
+
+    def test_vibecheck_respects_fail_on_critical_severity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+            fake_rep = {
+                "passed": False,
+                "profile": "fast",
+                "scanned_files": 1,
+                "findings": [
+                    {
+                        "rule_id": "VC_DEPLOY_BLINDSPOT",
+                        "severity": "medium",
+                        "file": "Dockerfile",
+                        "line": 1,
+                        "summary": "minor",
+                        "fix_prompt": "fix",
+                    }
+                ],
+                "project_guards": [],
+            }
+            with patch.object(deliver_gate, "_run_vibecheck_preflight", return_value=fake_rep):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main([
+                        "check",
+                        str(repo),
+                        "--with-vibecheck",
+                        "--fail-on",
+                        "critical",
+                        "--format",
+                        "json",
+                    ])
+            self.assertEqual(rc, 0, buf.getvalue())
+            rep = json.loads(buf.getvalue())
+            self.assertTrue(rep["passed"])
+            self.assertTrue(rep["vibecheck"]["passed"])
+            self.assertEqual(rep["vibecheck"]["added_findings"], 1)
+            self.assertTrue(any("non-critical finding" in w for w in rep.get("warnings", [])))
+
+    def test_warnings_disclosure_symmetry_across_text_markdown_sarif(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / 'app.py').write_text('x = 1\n', encoding='utf-8')
+            for fmt in ('text', 'markdown', 'sarif'):
+                with patch.object(deliver_gate, '_run_vibecheck_preflight', return_value={'_error': 'vibecheck missing'}):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        rc = deliver_gate.main(['check', str(repo), '--with-vibecheck', '--format', fmt])
+                self.assertEqual(rc, 0, f'{fmt}: {buf.getvalue()}')
+                out = buf.getvalue()
+                if fmt == 'text':
+                    self.assertIn('[WARN] vibecheck skipped: vibecheck missing', out)
+                elif fmt == 'markdown':
+                    self.assertIn('### Warnings', out)
+                    self.assertIn('- vibecheck skipped: vibecheck missing', out)
+                else:
+                    sarif = json.loads(out)
+                    inv = sarif['runs'][0]['invocations'][0]
+                    self.assertIn('vibecheck skipped: vibecheck missing', inv['properties']['warnings'])
+                    self.assertTrue(any('vibecheck skipped: vibecheck missing' in n['message']['text'] for n in inv['toolConfigurationNotifications']))
+            md_many = deliver_gate._to_markdown_summary(
+                {'status': 'PASS', 'checked': ['sec_gate'], 'findings': [], 'warnings': [f'w{i}' for i in range(12)]}
+            )
+            self.assertIn('- ... and 2 more warning(s)', md_many)
+
+    def test_hook_normalizes_relative_paths_and_protects_guardrail_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / 'scripts').mkdir()
+            (repo / 'scripts' / 'deliver_gate.py').write_text('# guard\n', encoding='utf-8')
+            (repo / '.claude' / 'rules').mkdir(parents=True)
+            cases = [
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': './scripts/../scripts/deliver_gate.py', 'content': 'x = 1\n'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'aki__move_file', 'tool_input': {'source': '.claude/rules', 'destination': 'tmp_rules'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'mv ./scripts/deliver_gate.py /tmp/x'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf .claude/rules'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf .git/./hooks/pre-commit'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'python -u -c "open(\'scripts/deliver_gate.py\',\'w\')"'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'git checkout -- .claude/settings.json'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'echo "{}" > .claude/settings.json'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'cat .claude/settings.json 2>/dev/null'}, 'cwd': str(repo)}, 0),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'tool_input': {'command': 'python scripts/deliver_gate.py doctor . > report.txt'}, 'cwd': str(repo)}, 0),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'aki__delete_file', 'tool_input': {'path': '.git'}, 'cwd': str(repo)}, 2),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': 'rules/custom.md', 'content': '# ok\n'}, 'cwd': str(repo)}, 0),
+                ({'hook_event_name': 'PreToolUse', 'tool_name': 'Write', 'tool_input': {'file_path': './app.py', 'content': 'x = 1\n'}, 'cwd': str(repo)}, 0),
+            ]
+            for payload, expected_rc in cases:
+                with patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))):
+                    out_buf = io.StringIO()
+                    err_buf = io.StringIO()
+                    with redirect_stdout(out_buf), patch.object(sys, 'stderr', err_buf):
+                        rc = deliver_gate.main(['hook'])
+                self.assertEqual(rc, expected_rc, f'payload={payload} out={out_buf.getvalue()} err={err_buf.getvalue()}')
+
+    def test_doctor_verifies_fail_closed_hook_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = deliver_gate.main(['doctor', str(repo), '--format', 'json'])
+            self.assertEqual(rc, 0, buf.getvalue())
+            rep = json.loads(buf.getvalue())
+            self.assertTrue(rep['passed'])
+            by_name = {c['name']: c for c in rep['checks']}
+            for required in (
+                'hook_malformed_json_fail_closed',
+                'hook_empty_payload_fail_closed',
+                'hook_watchdog_timeout_fail_closed',
+                'hook_internal_error_fail_closed',
+                'hook_path_and_guard_dir_protection',
+            ):
+                self.assertIn(required, by_name)
+                self.assertTrue(by_name[required]['passed'], by_name[required])
+
 if __name__ == "__main__":
     unittest.main()
