@@ -37,3 +37,4 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 - `references/data-viz-and-icons.md` — 0-emoji linear icons, charts.
 - `references/color-and-type.md` — color tokens, contrast, CJK scales.
 - `references/agent-ui-patterns.md` — streaming, scroll-lock, HITL.
+- `references/templates/INDEX.md` — reverse-engineered site template cards & schema.
