@@ -1,48 +1,66 @@
-# Template: `ember-launcher-bevel`
+# Ember Launcher Bevel
 
-> updated 2026-12-15
+## 1. Header Metadata
 
-## 1. Identity & Fit
+- **Template ID**: `ember-launcher-bevel`
+- **Tier**: `Tier 3` (`Persuade` / `Experience`)
+- **Polarity**: Obsidian dark (`#07080a`) with Ember Coral (`#ff6363` / `#ff4939`) and secondary Frost (`#56c2ff`)
+- **Motion Tier**: `scroll-choreographed`
+- **Best Fit**: Developer launchers, CLI/API control planes, local AI node orchestrators, keyboard-first productivity suites, hardware macro decks
+- **Do Not Use For**: Editorial long-form magazines, high-key white minimalist galleries, pastel consumer storefronts
+- **Verified**: 2026-12-15 · Reforged & blind-tested on `Kinetic Shell` (local GPU cluster launcher)
 
-- **Archetype**: Ember-Lit Tactile Launcher & Specular Hardware Bevel (`Obsidian Ground + Prismatic Crimson-Ember Halo + Interactive Command Window + Beveled Keycap Matrix`).
-- **Best Fit**: Developer launchers, desktop-grade productivity tools, CLI/API control planes, avionics/hardware companion consoles, and AI command-palette flagships.
-- **Anti-Fit**: High-key light editorial sites, long-form research papers, or flat minimalist monochrome portfolios.
-- **Motion Tier**: `scroll-choreographed` (live keyboard-navigable command palette filtering, physical `translateY(2px)` tactile keycap depression with ember under-glow, and vertical alpha-masked stream scrolling).
+## 2. Visual Invariants & Tokens
 
-## 2. Design Tokens (Verified Property-Level)
+```css
+:root {
+  --bg-obsidian: #07080a;
+  --bg-surface: rgba(255, 255, 255, 0.04);
+  --bg-elevated: rgba(255, 255, 255, 0.07);
+  --ink-primary: #ffffff;
+  --ink-secondary: rgba(255, 255, 255, 0.62);
+  --ink-muted: rgba(255, 255, 255, 0.38);
+  --ember-core: #ff6363;
+  --ember-halo: #ff4939;
+  --frost-accent: #56c2ff;
+  --border-hairline: rgba(255, 255, 255, 0.10);
+  --border-ember: rgba(255, 99, 99, 0.38);
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-xxl: 24px;
+}
+```
 
-### Obsidian Ground, Ember Halo & Tactile Surfaces
+- **Rounding Ladder**: Strict stepped radii (`4px` / `6px` / `8px` / `12px` / `16px` / `20px` / `24px`) — `24px` reserved for the hero command palette shell, `14px` for physical beveled keycaps, `999px` for header pills.
+- **Typography Triad**: `Inter` (`600` semi-bold) for hero headlines (`clamp(44px, 6.2vw, 76px)`, `-0.04em` tracking), `Instrument Serif` italic (`400`) in `#ff6363` for the single focal verb/noun accent, and `JetBrains Mono` (`11px–12px`) for command latencies and keycap legends.
+- **Ember Ambient Halo**: Top-centered radial glow (`rgba(255, 73, 57, 0.24)`) behind the hero headline and launcher shell; zero flat gray drop shadows.
 
-| Token | Value | Role |
-|---|---|---|
-| `--bg` | `#07080a` | Primary deep obsidian canvas |
-| `--window-bg` | `#111217` | Hero command-launcher window (`border-radius: 26px`) |
-| `--card-bg` | `#121318` | Specular bento card surface (`border-radius: 18px`) |
-| `--key-gradient` | `radial-gradient(75% 75% at 50% 91.9%, #17181d 0%, #0c0d10 100%)` | Physical beveled keycap top surface |
-| `--ember` / `--ember-core` | `#ff6363` / `#ff4939` / `#ff4307` | Prismatic light beam, active LED dot, and keycap under-glow |
-| `--ember-rim` | `rgba(255, 204, 199, 0.52)` | `0.5px` warm top-edge specular window highlight |
-| `--fg` / `--muted` | `#f4f4f6` / `#8b8f9c` | Crisp primary labels & subdued metadata |
+## 3. Layout & Component Grammar
 
-### Specular Elevation & Typography Triad
+- **72px Obsidian Header**: `1px` bottom hairline, brand gem with inset specular highlight, muted nav links, and `⌘K` focus pill.
+- **Centered Hero + Interactive `24px` Command Palette**:
+  - Single-column centered hero (`max-width: 14ch` H1) feeding directly into a `max-width: 720px` interactive launcher shell (`24px` radius, `inset 0 1px 0 rgba(255,255,255,0.14)` top bevel, and `0 0 90px -15px rgba(255,73,57,0.35)` ember underglow).
+  - Live filterable command rows with `2px` `#ff4939` left active bar and `#56c2ff` latency metrics.
+- **2-Column Tactile Macro Deck (`1fr 1fr`)**: Left panel houses a `4x2` grid of physical `radial-gradient` beveled keycaps (`0 8px 0 #050608` key skirt + `translateY(5px)` press travel, with one ember-lit primary key); right panel streams live daemon dispatch logs.
 
-- **Ember Window Bloom**: `0 4px 40px 15px rgba(8, 9, 11, 0.9), 0 0 100px 20px rgba(255, 73, 57, 0.25), inset 0 0 15px 2px rgba(255, 73, 57, 0.18), inset 0 0.5px rgba(255, 204, 199, 0.52), inset 0 0 0 1px rgba(255, 255, 255, 0.08)`.
-- **Tactile Keycap Bevels**: Resting keycap uses `0 1.5px 0.5px 2.5px rgba(0,0,0,0.4), inset 0 2px 1px 1px rgba(0,0,0,0.25), inset 0 1px 1px 1px rgba(255,255,255,0.2)`; active/lit keycap swaps to `#ff4307` outer bloom (`0 0 12px 5px rgba(255,67,7,0.14)`) + `translateY(2px)`.
-- **Editorial-Technical Font Triad**: Tight display sans (`600` weight, `-0.035em` tracking) paired with **italic editorial serif** (`Instrument Serif`, `400 italic`, `#ffd0cc`) on a single hero keyword, and `JetBrains Mono` / `VT323` for keyboard shortcuts and status lines.
+## 4. Motion & Interaction
 
-## 3. Structural Rhythm & Layout Geometry
+- **NightRider Scanner Line**: `2px` `#ff4939 -> #ff6363` gradient bar sweeping across the top of the command palette (`3.2s ease-in-out infinite`).
+- **Physical Keycap Travel**: Clicking any beveled keycap depresses it `5px` (`box-shadow` skirt compresses from `8px` to `3px`) and logs the command immediately.
+- **Keyboard-First Dispatch**: `⌘K` / `Ctrl+K` focuses the palette input; `↑`/`↓`/`Enter` navigates and dispatches commands without touching the mouse.
+- **`prefers-reduced-motion` Fallback**: Halts the `nightRider` scanner animation while preserving full keyboard navigation and keycap press mechanics.
 
-1. **Prismatic Radial Light Beam**: Fixed `1100px × 680px` blurred (`42px`) dual-radial backdrop (`rgba(255, 73, 57, 0.24)` + subtle secondary violet `rgba(168, 130, 255, 0.14)`) illuminating the upper hero behind the launcher window.
-2. **Hero Display + Interactive `26px`-Radius Command Window**: Centered headline with italic serif accent above a live searchable command palette (`720px` max-width) featuring a `>_` prompt bar, `↑ ↓ ENTER` badge, alpha-masked scrollable command list, and bottom status footer.
-3. **Interactive Hardware Keycap Matrix**: Centered `20px`-radius tray (`#0b0c0f`) holding 6 physical beveled keycaps (`1..6`) that respond to both clicks and real keyboard number presses.
-4. **3-Column Specular Bento Grid**: Three equal `18px`-radius cards lit strictly by `inset 0 1px rgba(255,255,255,0.09)` top-edge highlights and monospace `01 // ...` kickers.
+## 5. Anti-Patterns (Hard Bans)
 
-## 4. Signature Interactive Mechanics (Required JS/CSS)
+- **Never use flat 2D rectangles for keycaps** — keycaps must have top `radial-gradient` sheen, `1px` top highlight, and bottom `8px` physical skirt shadow.
+- **Never scatter ember glow across every card** — concentrate `#ff4939` lighting on the top ambient halo, active scanner line, and focal keycap.
+- **Never render a static non-interactive screenshot of a command palette** — the palette must filter and dispatch live.
 
-- **Live Keyboard-Navigable Launcher**: Bind `input` filtering, `ArrowUp`/`ArrowDown` selection, `Enter` execution, and global `⌘K` / `Ctrl+K` focus shortcut so the hero window behaves as a real command console.
-- **Physical Keycap Press Sync**: Clicking a keycap or pressing `1–6` outside the input depresses that cap (`lit` class, `translateY(2px)` + ember glow) and immediately executes its paired command in the launcher footer.
-- **Vertical Alpha-Masked Scroll Streams**: Apply `mask-image: linear-gradient(transparent, #000 18px calc(100% - 18px), transparent)` on scrollable command/log lists so overflowing items dissolve cleanly without hard clip lines.
+## 6. Blind-Test Prompt Skeleton
 
-## 5. Visual Asset & Craft Guardrails
-
-- **No Flat Plastic Keycaps**: Keycaps must never be flat colored rectangles; always use the multi-stop `radial-gradient` dome + 4-layer `inset` bevel shadow stack.
-- **Single-Keyword Serif Contrast**: Limit italic serif emphasis to 1–2 words in the hero H1—never mix serif into bento titles, shortcuts, or command rows.
+````
+Build an obsidian-dark (`#07080a`) developer launcher flagship page for [BRAND], a [DOMAIN] platform, pairing Ember Coral (`#ff6363` / `#ff4939`) radial ambient halos with Frost Cyan (`#56c2ff`) telemetry and `rgba(255,255,255,0.10)` hairlines. Center the hero (`Inter` `600` tight headline with one italic `Instrument Serif` keyword in `#ff6363`) above an interactive `24px`-radius command palette (`⌘K` focusable, `↑`/`↓`/`Enter` navigable, `2px` sweeping `nightRider` ember scanner bar, and live filterable command rows). Below the palette, place a `2-column` tactile section pairing a `4x2` grid of physical `radial-gradient` beveled keycaps (`8px` dark key skirt with `5px` active press travel and one ember-lit primary key) against a live monospace dispatch log, with a `prefers-reduced-motion` fallback that pauses the scanner sweep while preserving all keyboard and keycap interactions.
+````
