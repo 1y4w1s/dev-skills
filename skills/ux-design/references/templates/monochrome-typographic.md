@@ -52,8 +52,7 @@
 - **WebGL2 Ping-Pong FBO Fluid Trail**:
   - **Pass 1 (Buffer A)**: Uses a **single-channel coherent grayscale smooth noise texture** (`R = G = B` so curl direction, radius jitter, and opacity stay coupled). Paints a segment-capsule brush `[iMousePrev, iMouse]` **only while moving** (`iMouse.z` drops to `0` after ~90ms idle), advects via height-field normal + 3-octave `fbm` (`scale = 0.075`, `speed = 0.01`, `strength = 1.85`), and decays linearly (`max(paint, frame.r - iTimeDelta * 0.95)`).
   - **Pass 2 (Display)**: Computes 3D normal with `pow(gray, 3.0)` for `normal.z`, renders `vec3(0.3) * (1.0 - abs(normal.z))` backlight, `pow(ndotl * 0.5 + 0.5, 20.0)` specular highlight, IQ cosine rainbow fringe on `smoothstep(mix(0.15, 1.0, iHold), 0.0, gray)`, dither, and radial `#4e4e4e` background mix.
-- **6-Slot Cursor Glitch Cluster**: `9em` monospace cluster trailing pointer via `lerp` (`0.16`), scrambling tokens (`0110`, `HOLD`, `/ 35`, `SCAN`) during movement and switching to `HOLD` over work rows.
-- **Scroll Scramble**: `IntersectionObserver` decodes `.glitch-text` elements through random ASCII characters on entry.
+- **6-Slot Cursor Glitch Cluster & Scroll Scramble (Optional)**: Keep the primary interaction focused on the WebGL2 thin-film trail and vertical split-text work rows; only add the `9em` trailing monospace cluster (`lerp 0.16`) or ASCII scramble when the project specifically calls for raw archival telemetry.
 - **Reduced Motion**: Under `@media (prefers-reduced-motion: reduce)`, skip WebGL loop, hide cursor cluster, and disable transitions.
 
 ## 4. Anti-Patterns (Hard Bans)
