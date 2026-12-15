@@ -9,12 +9,12 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 - **Owns**: Tier 0-3 situation routing, Surface Mode, Refinement vs Redesign, visual presets, hierarchy, color/contrast tokens, CJK readability, real assets, anti-AI-slop.
 - **Does NOT own**: state flows, URL-as-state, `AbortController`, CSS/JS mechanics, or gate CLIs (`skills/frontend/SKILL.md`).
 
-## Tier 0-3 Situation Routing (Never Over-Engineer)
-- **Tier 0 · Localized Edit / Bug Fix**: hard floor only (WCAG AA contrast, `>=44x44px` targets, zero overflow); **skip** presets, `DESIGN.md`, Hero critique, `doc_gate --profile ux`.
+## Tier 0-3 Routing
+- **Tier 0 · Localized Edit / Bug Fix**: hard floor only (WCAG AA, `>=44x44px`, zero overflow); **skip** presets, `DESIGN.md`, Hero critique, `doc_gate --profile ux`.
 - **Tier 1R · Brownfield Reshape**: follow `references/art-direction-and-iteration.md` §4 (Anti-Anchoring, Design Dials, Subject-Swap, Layer 2 snapshot).
-- **Tier 1 · Existing Design System (Silent Floor)**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; preserve existing polarity and tokens, stay in `Refinement` (`polish`/`bolder`/`quieter`/`extract`), and for workbench redesigns anchor on `Warm Paper Ops` (`references/visual-presets.md`) rather than web-template priors.
+- **Tier 1 · Existing Design System**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; keep polarity/tokens in `Refinement` (`polish`/`bolder`/`quieter`/`extract`); workbench redesigns anchor on `Warm Paper Ops` (`references/visual-presets.md`).
 - **Tier 2 · Greenfield `Operate` / `Read`**: restrained preset (`references/visual-presets.md`), `tabular-nums` + `0ms` high-freq motion, verify with `ui_runtime_probe.py --interact --stress`; **skip** Hero photos.
-- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: anchor on 1 user reference or present a 1-screen Hero/wireframe preview for quick Owner sign-off before full build-out; then `visual-presets.md` + `examples/tier3-*` -> `DESIGN.md`/`:root` -> real assets -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
+- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: anchor on 1 reference or 1-screen Hero/wireframe preview for Owner sign-off first; then `visual-presets.md` + `examples/tier3-*` -> `DESIGN.md`/`:root` -> real assets -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
 
 ## Conflict Precedence Stack (SSoT)
 1. **Accessibility & Safety**: WCAG AA (`>=4.5:1` body, `>=3:1` UI), `prefers-reduced-motion`, hit targets `>=44x44px`, zero page overflow (`overflow-x: auto` wrappers OK for wide tables/code).
@@ -24,14 +24,16 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 
 ## Refinement Verbs & Execution Order
 - **Verbs**: `polish` (spacing/contrast), `bolder` (scale tension), `quieter` (strip chrome), `extract` (distill tokens). Never mix `Refinement` with `Redesign`.
+- **Experiment Discipline**: treat single-line taste praise as a clue only (validate via blind/A-B test); before redesigning, decide if layout form changes, lock invariants (brand/logo/type/skeleton), and vary **1** dimension per round.
+- **External Research**: cite actually visited URLs/titles; if fetches fail, mark `NOT_RESEARCHED` and pivot to docs/help paths instead of inventing findings.
 - **Order**: (0) If `Tier 1R/2/3`, lock Global Root (`style-matrix.md` §0); `Tier 0` skips to (4) -> (1) Archetype -> (2) `DESIGN.md` & dials -> (3) Hierarchy & assets -> (4) `ui_gate.py` + `ui_runtime_probe.py` (`doc_gate --profile ux` if `docs/INDEX.md` exists).
 
 ## Lazy-Loaded References
-- `references/visual-presets.md` — 8 OKLCH/type presets, `examples/tier3-*` exemplar map, auto-`DESIGN.md` contract.
-- `references/style-matrix.md` — `Business Kind x Surface Mode`, `Do Not Use For`, `variance`/`motion`/`density` dials.
-- `references/art-direction-and-iteration.md` — 4-line Aesthetic Direction Card, Hero-First Cold Gate, screenshot critique.
+- `references/visual-presets.md` — 8 OKLCH/type presets, `examples/tier3-*`, auto-`DESIGN.md`.
+- `references/style-matrix.md` — `Business Kind x Surface Mode`, `Do Not Use For`, dials.
+- `references/art-direction-and-iteration.md` — Aesthetic Direction Card, Hero Cold Gate, critique.
 - `references/surface-modes.md` & `surface-modes-dark-and-editorial.md` — `SM-01`–`SM-15`.
-- `references/anti-slop.md` — anti-slop, EN/ZH copy purification, & real asset discipline.
-- `references/data-viz-and-icons.md` — 0-emoji linear icon discipline and bar/line/heatmap chart craft.
-- `references/color-and-type.md` — color tokens, contrast budgets, CJK scales.
-- `references/agent-ui-patterns.md` — streaming, scroll-lock, HITL cards.
+- `references/anti-slop.md` — anti-slop, EN/ZH copy, real assets.
+- `references/data-viz-and-icons.md` — 0-emoji linear icons, charts.
+- `references/color-and-type.md` — color tokens, contrast, CJK scales.
+- `references/agent-ui-patterns.md` — streaming, scroll-lock, HITL.

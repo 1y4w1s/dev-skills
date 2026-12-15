@@ -764,7 +764,9 @@ class TestDocGate(unittest.TestCase):
             (docs / "arch.md").write_text(
                 "---\ndoc_type: architecture\nstatus: active\nlang: en\n"
                 "source_files:\n  - src/app.py\n---\n"
-                "# Arch\n\n> updated 2026-12-04 · v0.4.0\n\nCalls `real_fn()` and `ghost_fn()`.\n",
+                "# Arch\n\n> updated 2026-12-04 · v0.4.0\n\nCalls `real_fn()` and `ghost_fn()`.\n"
+                "Proposal Name: `planned_fn()`\n"
+                "\u65b9\u6848\u540d: `draft_hook()`\n",
                 encoding="utf-8",
             )
             findings = doc_gate.check_repo(base, lang="en")

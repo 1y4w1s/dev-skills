@@ -16,6 +16,7 @@ description: Cross-cutting pre-fix debugging workflow for crashes, regressions, 
 2. **Hypothesize With Evidence (`<= 2` Hypotheses)**:
    - Separate **Observed** facts (`file:line`, live logs, DB counts, versions) from **Unchecked** dimensions (`[UNKNOWN]`).
    - Classify honestly as **Live-Observed**, **Code-Deterministic** (exact trigger threshold), or **Empirical/Scale-Assumed**—never disguise high-scale textbook extrapolations as live bugs.
+   - **Capability-Error Ladder**: for modality, tool, or permission capability errors, trace `local config declaration -> channel/provider adapter -> upstream model capability` in order and state which layer is verified before blaming the model.
    - State <=2 root-cause hypotheses backed by traces, logs, state diffs, or `file:line`, distinguishing **symptom** from **origin**.
 3. **Stop-Loss Rule (`2-Attempt Cap`)**:
    - If a fix fails reproduction twice, **STOP** patching the same symptom; discard the failed patch, challenge caller/state/env assumptions, and load `references/root-cause-checklist.md`.

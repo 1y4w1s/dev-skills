@@ -10,7 +10,7 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
 - **Bypass**: Skip for routine features, isolated bugfixes (`systematic-debugging`), or standard refactors (`change-impact`, `legacy-refactor`).
 - **Safety Floor**: Never trade away AST/semantic precision, security/anti-tamper checks, or negative-control tests.
 
-## 4-Track Stress-Test Protocol
+## Stress-Test Protocol
 
 ### 1. Profile Before Optimizing (100x Faster)
 - Measure first with `cProfile`/phase timings; attack structural multipliers (duplicate walks, repeated AST parses via `ScanContext`, sub-second `ProcessPoolExecutor` spawn on Windows) before micro-tuning. Reject changes that hurt recall/precision.
@@ -27,7 +27,7 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
 - **Adversarial Ratchet & Independent 2nd-Order Attack**: after non-trivial writes, run an independent read-only pass (blocking merge until passed) specifically attacking *newly introduced* locks, state machines, idempotency tickets, async side-paths, and tail `RESET`s; promote confirmed bugs into deterministic rules or property tests.
 - Report every item as `PROVED` (with command) or `COUNTEREXAMPLE` (`file:line` + minimal reproducer).
 
-### 5. ROI Subtraction & Reality Triage (`P8-01` & Ergonomics)
+### 5. ROI Subtraction & Reality Triage
 - **3-Class Reality Triage**: classify findings into (1) **Live-Observed**, (2) **Code-Deterministic** (with trigger threshold), or (3) **Empirical / Scale-Assumed**. Require a concrete real-world business or runtime metric (row counts, media/scene volume, live errors) for every defensive/preemptive fix; cut speculative items lacking empirical backing.
 - **3-Way Friction Triage**: classify UX/ops findings into *Already Fixed*, *Genuine Defect* (`Pain × Surface`), or *Intentional Invariant* (preserve rule; add feedback only).
 - **ROI Subtraction Gate**: compare heavy infra (cooldown state machines, greedy layout engines) against stateless/data-driven alternatives and reject over-engineering unless failure data justifies maintenance cost.

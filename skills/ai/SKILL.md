@@ -15,6 +15,7 @@ description: AI, RAG, and Agent engineering skill covering skip-RAG thresholds, 
 - **Workflows Before Agents**: Exhaust Prompt Chaining, Routing, Parallelization, and Evaluator-Optimizer workflows before introducing autonomous LLM loops.
 - **ID-Anchored Entity References**: Resolve entities strictly by canonical ID; never trust or interpolate raw caller-supplied display names into prompts, queries, or tool calls.
 - **Multi-Step Context Passthrough**: Audit multi-stage AI chains end-to-end to verify required constraints, locale, and anchor IDs survive every step without silent truncation.
+- **Single-Sample Restraint**: never promote a prompt or template change to production from a single-sample A/B win; require a multi-sample eval slice (`>= 5` diverse cases) or keep it as an unshipped experiment.
 - **Prompt & Sanitizer Guardrails**:
   - **Few-Shot Recency Bias**: Check trailing few-shot examples so they do not silently override earlier system/user constraints.
   - **Placeholder / Delimiter Injection**: Escape or isolate untrusted user text (`AI_PROMPT_USER_INJECTION_DELIM`) so it cannot spoof system/assistant delimiters or template placeholders.

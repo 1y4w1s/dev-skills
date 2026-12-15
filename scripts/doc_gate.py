@@ -785,7 +785,7 @@ def check_repo(
                     idx = repo_index.build_repo_index(repo_root, only_files=code_srcs)
                     doc_idx_cache[src_key] = idx
                 for line_no, txt in visible_lines:
-                    if line_no <= body_start:
+                    if line_no <= body_start or _DOC_PROPOSAL_SYMBOL_RE.search(txt):
                         continue
                     for m_sym in _DOC_SYMBOL_RE.finditer(txt):
                         sym = m_sym.group(1)
@@ -1325,6 +1325,7 @@ def _record_failures_locked(
 _DOC_SYMBOL_RE = re.compile(
     r"`(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]{3,})\([^`\n]*\)`"
 )
+_DOC_PROPOSAL_SYMBOL_RE = re.compile(r"(?i)\bproposal\s+name\b|\u65b9\u6848\u540d")
 _DOC_SYMBOL_BUILTINS = {
     "main", "open", "print", "len", "str", "int", "dict", "list", "set", "tuple",
     "super", "isinstance", "sorted", "ip_address", "HTMLParser", "getattr", "setattr", "hasattr",
