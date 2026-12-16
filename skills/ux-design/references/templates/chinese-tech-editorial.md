@@ -51,11 +51,12 @@
 - **Translucent Sticky Header**: `68px` height, `rgba(255, 255, 255, 0.88)` + `backdrop-filter: blur(16px)`, `1px` light hairline border, 4 concise nav links, and a `#171717` `9999px` pill CTA.
 - **Editorial Hero & Switchable Product Stage**: Eyebrow pill (`#f5f5f5`), mixed-script display headline (`clamp(2.4rem, 4.8vw, 3.85rem)`), dual pill actions, and a `24px`-radius `#fafafa` stage containing product-line switcher pills, 3-box spec grid, and an embedded `#181e25` dark viewport for live waveform/stream visualization.
 - **4-Column Flagship Matrix**: Four equal `20px`-radius `#fafafa` cards (`repeat(4, 1fr)`, collapsing to `2` then `1` column) each anchored by a single colored product-line dot and mono category pill; clicking a card syncs and scrolls to the hero stage.
-- **Hairline Research Feed**: Full-width `1px solid #e8eaed` row list (`140px` mono date + flexible title + right-aligned category pill) with subtle `#fafafa` row hover.
+- **Hairline Research Feed**: Full-width `1px solid #e8eaed` row list (`140px` mono date + flexible title + right-aligned category pill) with subtle `#fafafa` row hover; label sample entries explicitly as illustrative notes with external standard links (e.g., NIST/ISO), and apply `text-wrap: balance` on display headlines to prevent mobile orphan characters.
 
 ## Motion & Interaction
 
-- **Synchronized Product-Line Switching**: Clicking either hero switcher pills or 4-column matrix cards updates the stage aura color, spec boxes, and SVG waveform stroke smoothly (`200ms–350ms`).
+- **Synchronized Product-Line Switching**: Clicking either hero switcher pills or 4-column matrix cards updates the stage aura color, spec boxes, modal metric labels (never `Metric A/B` placeholders), and SVG waveform stroke smoothly (`200ms–350ms`).
+- **Console Direct Manipulation**: Include a `>=44px` integration-gain slider inside the `#181e25` console that scales the SVG waveform and updates SNR live, keeping scientific units consistent (`µg/L`, `µL/min`).
 - **Subtle Card Lift**: Limit card hover feedback to `-2px` translateY and `#ffffff` background shift—no heavy drop shadows.
 - **Reduced Motion (`prefers-reduced-motion: reduce`)**: Disable smooth scroll and transition durations while keeping all product-line switching instant.
 

@@ -37,7 +37,7 @@
 
 ## 3. Layout & Component Grammar
 
-- **Top Hazard Signal Strip**: `36px` full-width `#ff4d00` band with `#000000` monospace telemetry over an animated `-45deg` diagonal pattern (`diagonalPatternAnimation`).
+- **Top Hazard Signal Strip**: `min-height: 36px` full-width `#ff4d00` band with `flex-wrap: wrap` so `#000000` monospace telemetry never truncates at `820px`/`390px` over the animated `-45deg` diagonal pattern (`diagonalPatternAnimation`).
 - **Sticky Terminal Header**: `3-column` (`1fr auto 1fr`) `rgba(0, 0, 0, 0.88)` bar with `backdrop-filter: blur(12px)`, `8px` glowing `#ff4d00` status LED, stepped-flicker nav tabs, and solid `#ff4d00` CTA.
 - **12-Column Architectural Hairline Grid**: Outer `max-width: 1480px` shell framed by `1px solid rgba(230, 230, 230, 0.14)` dividers:
   - **Hero Split (`7 : 5`)**: Left column holds kicker, `clamp(44px, 6.2vw, 92px)` tight-tracked headline (`line-height: 0.94`), and dual `#ff4d00` / charcoal CTAs; right column frames an interactive real-time 3D wireframe/vector viewport (`#ff4d00` thermal highlight + `#e6e6e6` structural ribs) with top/bottom monospace HUD bars.
@@ -50,7 +50,7 @@
   - **Boot Shutter (`machine-reveal`)**: `1.1s steps(28, end)` vertical `#ff4d00` wipe on initial load.
   - **Phosphor Ignition (`machine-flicker`)**: `0.18s steps(3, end)` opacity snap on nav hover/active transitions.
   - **Double-Blink Focus (`actionable-blink`)**: `0.25s linear` `100% -> 35% -> 100%` terminal blink on primary button interaction.
-- **Interactive 3D Wireframe Stage**: Pointer-tracked rotation (`lerp: 0.08`) with real-time thermal vector toggle and ignition pulse boost (`#ff4d00` line opacity surge).
+- **Interactive 3D Wireframe Stage**: Pointer-tracked rotation (`lerp: 0.08`) and `ArrowLeft`/`ArrowRight`/`R` keyboard controls with a persistent `DRAG / ← → / R` HUD hint, real-time thermal vector toggle, ignition pulse boost, and synchronized stage selection across HUD, hazard strip, marquee, badges (`SELECTED`/`STANDBY`), and batch log modal.
 - **`prefers-reduced-motion` Fallback**: Hides the boot shutter and halts diagonal hatch, marquee scroll, flicker, and wireframe auto-rotation while keeping click/stage switching intact.
 
 ## 5. Anti-Patterns (Hard Bans)
@@ -58,6 +58,7 @@
 - **Never use rounded pill buttons (`border-radius: 999px`) or blurred drop shadows** — every module locks to `0px` architectural corners and `1px` hairlines.
 - **Never introduce competing neon accents (cyan, purple, green)** alongside `#ff4d00` — keep the entire palette strictly `#000000`, `#1a1a1a`, `#e6e6e6`, and `#ff4d00`.
 - **Never use smooth elastic/bounce easing** on terminal chrome — hover and boot states must feel mechanical (`steps()` or crisp linear/fast transitions).
+- **Never leak internal layout jargon (`0PX GRID`) into visible footer copy** — pair illustrative telemetry with real public materials/process references (e.g., NIST, ASTM).
 
 ## 6. Blind-Test Prompt Skeleton
 
