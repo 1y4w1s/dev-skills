@@ -1,49 +1,70 @@
-# Template: `spatial-workbench-studio`
+# Template Card: `spatial-workbench-studio`
 
-> updated 2026-12-15
+- **Tier**: `3` (`Persuade` / `Experience`)
+- **Polarity**: Dual-polarity (`#000000` dark / `#ffffff` light) studio with muted semantic tool accents (`--steel`, `--sand`, `--sage`, `--mauve`)
+- **Motion Tier**: `canvas-ambient` (live draggable 3D WebGL2 stage with smooth preset morphing and `0.45s` `clip-path: inset(...)` device viewport transitions)
+- **Best Fit**: 3D creation tools, simulation & CAD workbenches, computational science platforms, AI-native design studios, and cross-platform SDK flagships
+- **Do Not Use For**: Long-form editorial magazines, warm archival paper monographs, or high-density enterprise CRUD dashboards
+- **Verified**: `2026-12-15` · Live dual-polarity token & `clip-path` device morph extraction + round-trip blind test (`kinetix_lab.html`)
 
-## 1. Identity & Fit
+## 1. Visual Invariants & Tokens
 
-- **Archetype**: Dual-Polarity Spatial Workbench & Morphing Device Stage (`Adaptive Dark/Light Studio + Live Interactive 3D Object Stage + Clip-Path Device Morphing + 20px Spatial Canvas`).
-- **Best Fit**: 3D creation tools, simulation & CAD workbenches, computational science platforms, AI-native design studios, and cross-platform SDK flagships that showcase live interactive scenes alongside multi-device deployment.
-- **Anti-Fit**: Long-form editorial magazines, warm archival paper monographs, or high-density enterprise CRUD dashboards.
-- **Motion Tier**: `canvas-ambient` (live draggable 3D WebGL2 stage with smooth preset morphing, `0.45s cubic-bezier(.22, 1, .36, 1)` `clip-path: inset(...)` device viewport transitions, and blinking prompt caret).
+```css
+:root {
+  --ink: #000000;
+  --panel: #101010;
+  --surface: #151515;
+  --line: #1e1e1e;
+  --line-2: #2e2e2e;
+  --fg: #eeeeee;
+  --mute: #8a8a8a;
+  --steel: #8eb2f2;
+  --sand: #f2c879;
+  --sage: #6fb47e;
+  --mauve: #e39fd8;
+  --tint-rgb: 255, 255, 255;
+  --ease-morph: cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme="light"] {
+  --ink: #ffffff;
+  --panel: #f5f5f6;
+  --surface: #ffffff;
+  --line: #ebebed;
+  --line-2: #dadadd;
+  --fg: #0e0e10;
+  --mute: #6b6b72;
+  --steel: #3f6dcc;
+  --sand: #8c6116;
+  --sage: #3a7d4b;
+  --mauve: #8b3a7e;
+  --tint-rgb: 0, 0, 0;
+}
+```
 
-## 2. Design Tokens (Verified Property-Level)
+- **Typography**: Balanced geometric display sans (`500`, `clamp(36px, 5.4vw, 64px)`, `line-height: 1.04`, `letter-spacing: -0.03em`, `text-wrap: balance`) paired with `Geist Mono` / `JetBrains Mono` (`11px–13px`) for prompt bars, coordinates, and runtime tags.
+- **Hairline-First Depth**: Rely on `1px solid var(--line-2)` and `backdrop-filter: blur(16px)` rather than heavy drop shadows.
 
-### Dual-Polarity Studio & Muted Tool Accents
+## 2. Layout & Component Grammar
 
-| Token | Dark Mode | Light Mode | Role |
-|---|---|---|---|
-| `--ink` | `#000000` | `#ffffff` | Primary page ground & inverted CTA ink |
-| `--panel` | `#101010` | `#f5f5f6` | Bento card, stage, and pill container surface |
-| `--surface` | `#151515` | `#ffffff` | Floating composer, HUD bar, and gizmo box fill |
-| `--line` / `--line-2` | `#1e1e1e` / `#2e2e2e` | `#ebebed` / `#dadadd` | Subtle structural borders & hairline dividers |
-| `--fg` / `--mute` | `#eeeeee` / `#8a8a8a` | `#0e0e10` / `#6b6b72` | Primary headings & secondary body copy |
-| `--steel` | `#8eb2f2` | `#3f6dcc` | Focus rings (`1.5px solid`), active tool chips, WebGPU tag |
-| `--sand` | `#f2c879` | `#8c6116` | `1px` 3D selection bounding box & corner resize handles |
-| `--sage` | `#6fb47e` | `#3a7d4b` | Live status indicator & Vulkan/field tag |
-| `--mauve` | `#e39fd8` | `#8b3a7e` | Section kickers & shader/material pipeline tags |
+1. **Frosted Sticky Topbar**: `backdrop-filter: blur(16px)` bar with brand mark, centered 3-link nav (collapsing cleanly at `<=640px` without overflow), and right-aligned pill theme toggle + wired high-contrast `999px` pill CTA `<button>` (opens a real export/studio drawer or focuses the live prompt composer—never a dead button).
+2. **Centered Hero + Interactive 3D Stage & Floating Prompt Bar**: Balanced `<h1>` above a `20px`-radius full-width stage (`clamp(400px, 50vw, 540px)`) backed by a `20px × 20px` editor grid (`rgba(var(--tint-rgb), 0.035)`), hosting a live draggable WebGL2/3D canvas object and a bottom-anchored frosted prompt composer (`1px solid var(--line-2)`, hairline-first—no heavy dark drop shadow) with preset chips and interactive text prompt submission.
+3. **Morphing Device-Viewport Stage (`--dv-*`)**: 3-way pill `<button>` switcher (`Desktop` / `Tablet` / `Mobile`, `>=44px` mobile height) controlling a single `clamp(420px, 46vw, 560px)` stage whose bezel variables and inner `clip-path: inset(...) round var(--dv-srad)` morph smoothly (`0.45s var(--ease-morph)`) **around an actually mounted live canvas** synced to the active preset—never a static text box labeled `LIVE / 60 FPS`.
+4. **3-Column Runtime Matrix with Live Gizmo Previews**: 3 equal `16px`-radius cards (collapsing to `1fr` at `<=768px`) tagged with `--steel`, `--sand`, and `--sage` pills, each housing a `16px` radial-dot gizmo preview box with a `--sand` bounding box, 4 `6px` corner handles, and real runtime vector/mesh readout (never empty placeholder boxes).
 
-### Typography & Elevation
+## 3. Motion & Interaction
 
-- **Balanced Display & Mono Pairing**: Geometric display sans (`500` weight, `clamp(36px, 5.4vw, 64px)`, `line-height: 1.04`, `letter-spacing: -0.03em`, `text-wrap: balance`) paired with `Geist Mono` (`11px–13px`) for prompt bars, coordinates, and runtime tags.
-- **Hairline-First Depth**: Cards and prompt containers rely on `1px solid var(--line-2)` and `backdrop-filter: blur(16px..18px)` rather than heavy drop shadows (`0 18px 40px rgba(0,0,0,0.28)` reserved strictly for floating composer bars).
+- **Single-Canvas `clip-path` Device Morphing**: Keep the live WebGL2/3D canvas mounted continuously inside `.dv-stage` when switching viewports—animate only CSS custom properties (`--dv-l/t/r/b`, `--dv-srad`) on `.dv-stage[data-device="..."]` while reporting real computed frame telemetry.
+- **Live Parameter-Morphed 3D Assembly**: Clicking preset chips or submitting the prompt composer smoothly interpolates 3D vertex/point positions (`current[i] += (target[i] - current[i]) * 0.08`) with pointer-drag and touch-drag orbit (`rotX`, `rotY`).
+- **Reduced Motion**: Implement both CSS `@media (prefers-reduced-motion: reduce)` and JS checks to stop idle auto-rotation and shorten `clip-path` transitions while keeping preset switching, theme toggle, and drag orbit responsive.
 
-## 3. Structural Rhythm & Layout Geometry
+## 4. Anti-Patterns (Hard Bans)
 
-1. **Frosted Sticky Topbar**: `backdrop-filter: blur(16px)` bar with brand mark, centered 3-link nav, and right-aligned pill theme toggle + high-contrast primary pill CTA (`border-radius: 999px`).
-2. **Centered Hero + Interactive 3D Stage & Floating Prompt Bar**: Balanced headline and concise subtitle above a `20px`-radius full-width stage (`clamp(400px, 50vw, 540px)`) backed by a subtle `20px × 20px` editor grid (`rgba(var(--tint-rgb), 0.035)`), hosting a live draggable WebGL2 3D object and a bottom-anchored frosted prompt composer with clickable preset chips.
-3. **Morphing Device-Viewport Stage (`--dv-*`)**: Section header with a 3-way pill switcher (`Desktop` / `Tablet` / `Mobile`) controlling a single `clamp(420px, 46vw, 560px)` stage whose hardware bezel (`--dv-l`, `--dv-t`, `--dv-r`, `--dv-b`, `--dv-rad`) and inner `clip-path: inset(...) round var(--dv-srad)` morph smoothly (`0.45s cubic-bezier(0.22, 1, 0.36, 1)`).
-4. **3-Column Runtime Matrix with Selection Gizmo Previews**: 3 equal `16px`-radius cards tagged with `--steel`, `--sand`, and `--sage` pills, each housing a radial-dot (`16px 16px`) gizmo preview box with a `--sand` `#f2c879` bounding box and 4 `6px` corner handles.
+- Never use neon saturation on `--steel`, `--sand`, `--sage`, or `--mauve`; keep all four semantic accents muted and calibrated separately for dark and light grounds.
+- Never replace the live interactive 3D hero or morphing device stage with static screenshots or empty panels labeled `LIVE / 60 FPS`.
+- Never leave the topbar primary CTA unwired or add heavy `rgba(0,0,0,0.28)` drop shadows to the frosted composer.
 
-## 4. Signature Interactive Mechanics (Required JS/CSS)
+## 5. Blind-Test Prompt Skeleton
 
-- **Single-Canvas `clip-path` Device Morphing**: Never unmount or reload the WebGL2 canvas when switching viewports. Animate only CSS custom properties (`--dv-l/t/r/b`, `--dv-bz`, `--dv-srad`, `--dv-cam-o`) on `.dv-stage[data-device="..."]` so the live shader/3D scene continues running uninterrupted inside the resizing bezel.
-- **Live Parameter-Morphed 3D Assembly**: Clicking preset chips smoothly interpolates vertex/point positions (`current[i] += (target[i] - current[i]) * 0.08`) and accent colors in real time inside the hero WebGL2 canvas, paired with pointer-drag 3D orbit (`rotX`, `rotY`).
-- **Dual-Polarity CSS Variable Flip**: Toggle `data-theme="dark" | "light"` on `:root` to invert ground, surface, hairline, `--tint-rgb`, and muted semantic accents simultaneously.
-
-## 5. Visual Asset & Craft Guardrails
-
-- **No Neon Saturation**: Keep all four semantic accents (`--steel`, `--sand`, `--sage`, `--mauve`) muted and calibrated separately for dark and light grounds so borders and tags remain legible without glowing.
-- **Real Interactive 3D Over Static Mockups**: The hero stage and morphing device stage must render genuine interactive WebGL2/3D geometry or shaders—never static screenshots pretending to be a 3D viewport.
+````
+Build a single-page workbench flagship for [BRAND] in the [DOMAIN] domain using the `spatial-workbench-studio` aesthetic: dual-polarity dark (#000000 / #101010 / #151515) and light (#ffffff / #f5f5f6) theme switcher with muted semantic accents (--steel #8eb2f2, --sand #f2c879, --sage #6fb47e, --mauve #e39fd8) and 1px hairline borders (zero heavy drop shadows). Pair geometric sans (500, text-wrap: balance) single <h1> display headline with JetBrains Mono prompt/coordinate chrome. Include a frosted sticky topbar with 3-link nav, theme toggle, and a wired primary CTA <button> (opens a live spec/export sheet), a 20px-radius hero stage backed by a 20px editor grid hosting a draggable 3D canvas object whose geometry morphs smoothly across clickable preset chips and prompt input in a floating frosted composer, a 3-way Desktop/Tablet/Mobile device-viewport stage that morphs a genuinely mounted live canvas via CSS clip-path: inset(...) over 0.45s cubic-bezier(0.22, 1, 0.36, 1), and a 3-column runtime matrix with --sand selection gizmo bounding boxes containing live schematic previews. Ensure clean 390px stacking, CSS + JS prefers-reduced-motion: reduce fallbacks, and forbid neon saturation.
+````

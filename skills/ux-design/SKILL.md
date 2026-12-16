@@ -12,12 +12,12 @@ description: "Visual and UX design decisions: Tier 0-3 routing, Surface Mode, Re
 ## Tier 0-3 Routing
 - **Tier 0 · Localized Edit / Bug Fix**: hard floor only (WCAG AA, `>=44x44px`, zero overflow); **skip** presets, `DESIGN.md`, Hero critique, `doc_gate --profile ux`.
 - **Tier 1R · Brownfield Reshape**: follow `references/art-direction-and-iteration.md` §4 (Anti-Anchoring, Design Dials, Subject-Swap, Layer 2 snapshot).
-- **Tier 1 · Existing Design System**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; keep polarity/tokens in `Refinement` (`polish`/`bolder`/`quieter`/`extract`); workbench redesigns anchor on `Warm Paper Ops` (`references/visual-presets.md`).
-- **Tier 2 · Greenfield `Operate` / `Read`**: restrained preset (`references/visual-presets.md`), `tabular-nums` + `0ms` high-freq motion, verify with `ui_runtime_probe.py --interact --stress`; **skip** Hero photos.
-- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: anchor on 1 reference or 1-screen Hero/wireframe preview for Owner sign-off first; then `visual-presets.md` + `examples/tier3-*` -> `DESIGN.md`/`:root` -> real assets -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
+- **Tier 1 · Existing Design System**: read `DESIGN.md`/`tailwind.config.*`/CSS vars first; keep polarity/tokens in `Refinement` (`polish`/`bolder`/`quieter`/`extract`); workbenches anchor on `Warm Paper Ops` (`references/visual-presets.md`).
+- **Tier 2 · Greenfield `Operate` / `Read`**: restrained preset (`references/visual-presets.md`), `tabular-nums` + `0ms` high-freq motion, verify via `ui_runtime_probe.py --interact --stress`; **skip** Hero photos.
+- **Tier 3 · Greenfield/Redesign `Persuade` / `Experience`**: anchor on 1 reference or Hero preview for Owner sign-off first; then `visual-presets.md` + `examples/tier3-*` -> `DESIGN.md`/`:root` -> real assets -> `ui_gate.py` + `ui_runtime_probe.py --interact --stress --require-runtime`.
 
 ## Conflict Precedence Stack (SSoT)
-1. **Accessibility & Safety**: WCAG AA (`>=4.5:1` body, `>=3:1` UI), `prefers-reduced-motion`, hit targets `>=44x44px`, zero page overflow (`overflow-x: auto` wrappers OK for wide tables/code).
+1. **Accessibility & Delivery Floor**: WCAG AA (`>=4.5:1` body, `>=3:1` UI), `prefers-reduced-motion`, native `<button>`/`<h1>`, `>=44x44px` hit targets, zero `390px` overflow/collision, zero dead CTAs, and code-synced telemetry copy.
 2. **Surface Mode**: `Persuade` | `Operate` | `Read` | `Experience` (mutually exclusive).
 3. **Frequency Tier**: `100+/day` actions = `0ms` decorative motion.
 4. **Visual Polish**: subtle depth and editorial craft.

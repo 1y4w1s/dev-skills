@@ -1,55 +1,64 @@
-# Template: `luminous-shader-grid`
+# Template Card: `luminous-shader-grid`
 
-> updated 2026-12-15
+- **Tier**: `3` (`Persuade` / `Experience`)
+- **Polarity**: High-key `#ffffff` architectural grid + `#0a1026` deep midnight-indigo 3D globe band
+- **Motion Tier**: `canvas-ambient` (WebGL Simplex-noise chromatic silk shader, rotating micro-segment dividers, and draggable 3D Fibonacci-sphere globe)
+- **Best Fit**: Global infrastructure platforms, developer/API flagships, cloud/energy/logistics telemetry networks, and fintech/protocol systems
+- **Do Not Use For**: Editorial long-form magazines, dark-only gaming/cyberpunk sites, or sparse static brochure pages
+- **Verified**: `2026-12-15` · Live CSS/JS shader extraction (`SingleWave`, `WhimsyDivider`, 3D Fibonacci globe) + round-trip blind test (`meridian_grid.html`)
 
-## 1. Identity & Fit
+## 1. Visual Invariants & Tokens
 
-- **Archetype**: Luminous Kinetic Geometry & Real-Time Shader Infrastructure (`High-Key White/Indigo Architectural Grid + WebGL Silk Wave + 3D Fibonacci Globe`).
-- **Best Fit**: Global infrastructure platforms, developer/API flagships, cloud/energy/logistics telemetry networks, and fintech/protocol systems that require immediate visual awe on a crisp high-key architectural canvas contrasted with a deep midnight-indigo 3D globe band.
-- **Anti-Fit**: Editorial long-form magazines, dark-only gaming/cyberpunk sites, or sparse static brochure pages without live interactive telemetry widgets.
-- **Motion Tier**: `canvas-ambient` (real-time WebGL Simplex-Noise chromatic silk shader, rotating micro-segment spring dividers, draggable 3D Fibonacci-sphere globe with 3D→2D projected floating badges).
+```css
+:root {
+  --bg-page: #ffffff;
+  --bg-subdued: #f7f9fc;
+  --bg-midnight: #0a1026;
+  --bg-midnight-elevated: #161741;
+  --ink-solid: #0a2540;
+  --ink-soft: #425466;
+  --ink-quiet: #697386;
+  --brand-600: #533afd;
+  --brand-700: #4032c8;
+  --brand-500: #665efd;
+  --brand-300: #9a9afe;
+  --brand-25: #f5f5ff;
+  --spectrum-1: #533afd;
+  --spectrum-2: #ee30fb;
+  --spectrum-3: #00d4ff;
+  --spectrum-4: #ffd601;
+  --border-dashed: 1px dashed rgba(10, 37, 64, 0.13);
+  --border-dashed-dark: 1px dashed rgba(255, 255, 255, 0.14);
+  --shadow-widget: 0 16px 32px rgba(50, 50, 93, 0.12), 0 4px 10px rgba(10, 37, 64, 0.06);
+  --accordion-duration: 0.36s;
+  --accordion-ease: cubic-bezier(0.65, 0.05, 0.36, 1);
+}
+```
 
-## 2. Design Tokens (Verified Property-Level)
+- **Typography**: Light-weight modernist display (`font-weight: 300`, `clamp(42px, 5.2vw, 68px)`, `line-height: 1.08–1.12`, `letter-spacing: -0.025em`) with geometric humanist sans (`Inter`, `SF Pro Display`), paired with `Source Code Pro` (`11px–13px`) for telemetry feeds and API snippets.
+- **Continuous `1264px` Dashed Rail Grid**: Outer container `max-width: 1264px` framed by vertical `1px dashed` border rails and 4 internal subtle dashed column guides running continuously from header to footer (switching to white-alpha dashed rails inside the midnight band).
 
-### Color System & Polarity Contrast
+## 2. Layout & Component Grammar
 
-| Token | Value | Role |
-|---|---|---|
-| `--bg-page` | `#ffffff` | High-key primary architectural canvas |
-| `--bg-subdued` | `#f7f9fc` | Modular bento & footer surface |
-| `--bg-midnight` | `#0a1026` / `#161741` | Deep midnight-indigo contrast band for 3D Globe stage |
-| `--ink-solid` | `#0a2540` | Primary deep-navy headings & active controls |
-| `--ink-soft` | `#425466` | Body copy & card descriptions |
-| `--ink-quiet` | `#697386` | Technical labels, code tags, subtle captions |
-| `--brand-ladder` | `#533afd` (`600`) · `#4032c8` (`700`) · `#665efd` (`500`) · `#9a9afe` (`300`) · `#f5f5ff` (`25`) | Primary violet-indigo CTA and interactive highlight ramp |
-| `--spectrum-stops` | `#533afd` · `#ee30fb` · `#00d4ff` · `#ffd601` | 4-stop luminous chromatic ribbon for WebGL silk shader & continuous 4-column KPI text |
-| `--border-dashed` | `1px dashed rgba(10, 37, 64, 0.13)` | Continuous architectural 12-column guide rails (`rgba(255,255,255,0.14)` on midnight band) |
+1. **Hero + Full-Bleed WebGL Silk Shader (`SingleWave`)**: `7fr / 5fr` asymmetric split overlaying a live WebGL chromatic silk wave that dissolves cleanly into `#ffffff` on the left so light-weight typography retains maximum legibility, paired with a floating telemetry widget on the right.
+2. **Interactive Rotating-Segment Section Dividers (`WhimsyDivider`)**: `84px–120px` hit-zone Canvas overlapping `margin-block: -42px..-60px` that rests as a crisp `1px` horizontal line and ripples via rotating `12px` micro-segments on cursor glide.
+3. **Continuous 4-Column Chromatic KPI Band**: 4 equal columns whose giant stat numbers (`34px–52px`) share one continuous `270deg` gold → magenta → indigo linear-gradient via offset color stops per column.
+4. **Chromatic Edge-Accent Modular Bento**: 3-column `#ffffff` cards (`border-radius: 12px`, `1px` hairline) crowned with `4px` multi-stop gradient top bars and dark syntax-highlighted API blocks.
+5. **Deep Midnight-Indigo 3D Fibonacci Globe Band**: Full-bleed radial midnight-indigo band (`5fr / 7fr` split) hosting an interactive draggable 3D lattice globe with great-circle pulse arcs and 3D→2D projected telemetry pills.
 
-### Chromatic Elevation & Typography
+## 3. Motion & Interaction
 
-- **Multi-Layer Chromatic Shadows**: Floating product micro-widgets use `0 16px 32px rgba(50, 50, 93, 0.12), 0 4px 10px rgba(10, 37, 64, 0.06)`; projected 3D globe badges use `0 13.5px 27px -12.4px rgba(50, 50, 93, 0.22), 0 8.1px 16.2px -8.1px rgba(10, 37, 64, 0.18)`.
-- **Light-Weight Modernist Display**: Hero H1 uses **`font-weight: 300`** (`letter-spacing: -0.025em`, `line-height: 1.08–1.12`, `clamp(42px, 5.2vw, 68px)`) with geometric humanist sans (`"sohne-var"`, `"Inter"`, `"SF Pro Display"`), paired with `"Source Code Pro"` monospace (`11px–13px`) for telemetry feeds, API snippets, and orbital coordinates.
-- **Accordion Physics**: `--accordion-duration: 0.36s`, `--accordion-ease: cubic-bezier(0.65, 0.05, 0.36, 1)` driving CSS `grid-template-rows: 0fr -> 1fr` and `45deg` icon rotation.
+- **WebGL Simplex-Noise `SingleWave` Shader**: 3-octave 3D Simplex noise distorted by diagonal UV flow and damped mouse parallax (`lerp 0.04`), blended across 4 smoothly interpolated RGB spectrum stops with `smoothstep` left/vertical alpha dissolve into `#ffffff`.
+- **Rotating Micro-Segment `WhimsyDivider`**: Row of overlapping `12px` line segments (`length = step * 1.35`). When settled (`angle === 0`), draws a crisp `1px` horizontal line and cancels `rAF`; on `pointermove`, segments within `150px` rotate smoothly with spring integration (`damping: 0.92`) and edge attenuation (`120px`).
+- **Draggable 3D Fibonacci-Sphere Globe**: 2,200+ golden-spiral points with inertial drag rotation (`velY = velY * 0.96 + 0.0024 * 0.04`), animated 3D great-circle arcs, and `prefers-reduced-motion: reduce` fallback.
 
-## 3. Structural Rhythm & Layout Geometry
+## 4. Anti-Patterns (Hard Bans)
 
-1. **Continuous `1264px` Dashed Rail Grid**: Outer container `max-width: 1264px` framed by vertical `1px dashed` border rails and 4 internal subtle dashed column guides running continuously from header to footer (switching to white-alpha dashed rails inside the midnight globe band).
-2. **Hero + Full-Bleed WebGL Silk Shader (`SingleWave`)**: 7:5 asymmetric desktop split (`grid-template-columns: minmax(0, 7fr) minmax(0, 5fr)`) overlaying a live WebGL chromatic silk wave (`left: 16%..250px; width: 96%..110%`) that dissolves cleanly into `#ffffff` on the left so light-weight typography retains maximum legibility, paired with a live floating telemetry widget on the right.
-3. **Interactive Rotating-Segment Section Dividers (`WhimsyDivider`)**: Replaces static `1px` rules on desktop (`>= 940px`) with an `84px–120px` hit-zone Canvas overlapping `margin-block: -42px..-60px` that rests as a crisp `1px` horizontal line and ripples smoothly on cursor glide.
-4. **Continuous 4-Column Chromatic KPI Band**: 4 equal columns whose giant stat numbers (`34px–52px`) share **one single continuous `270deg` gold → magenta → indigo linear-gradient** via mathematically offset color stops per column (`col 1: -380%/-60%/95%`, `col 2: -240%/45%/170%`, `col 3: -60%/155%/270%`, `col 4: 10%/265%/380%`).
-5. **Chromatic Edge-Accent Modular Bento**: 3-column crisp white cards (`border-radius: 12px`, `1px` hairline border) crowned with `4px` multi-stop gradient top bars (`#9ca5ff -> #3c0fac`, `#ffafec -> #d563fb -> #665efd`, `#ffd601 -> #ff9940 -> #f56585`) and dark syntax-highlighted API/telemetry code blocks.
-6. **Deep Midnight-Indigo 3D Fibonacci Globe Band**: Full-bleed radial midnight-indigo band (`5fr / 7fr` split) hosting an interactive draggable 3D lattice globe with great-circle pulse arcs and live 3D→2D projected floating telemetry pills.
-7. **Dashed-Border Field Deployment Accordion**: Full-width dashed rows (`200px 1fr 40px`) expanding smoothly (`0.36s`) into a `1fr 1fr 2fr` metric + quote grid.
+- **Visual Protagonist Budget (Max 2 Per Page)**: Never stack all four heavy mechanics on a sparse subpage; pick at most 2 protagonists unless building a full flagship overview.
+- **Zero Divider Flicker & Zero Hard Edges**: Never hard-clip the WebGL wave against `#ffffff` or abruptly threshold-flip divider stroke colors; auto-stop `rAF` when segments settle.
 
-## 4. Signature Interactive Mechanics (Required JS/WebGL)
+## 5. Blind-Test Prompt Skeleton
 
-- **WebGL Simplex-Noise `SingleWave` Shader**: Fragment shader computes 3-octave 3D Simplex noise (`snoise`) distorted by diagonal UV flow and damped mouse parallax (`lerp 0.04`), blended across 4 smoothly interpolated RGB spectrum stops (`lerp 0.045` on preset switch), with specular silk core highlight, subtle filmic grain (`0.028`), and `smoothstep` left/vertical alpha dissolve into `#ffffff`.
-- **Rotating Micro-Segment `WhimsyDivider` (NOT a bouncing guitar string)**: Row of overlapping `12px` line segments (`length = step * 1.35`) centered on `y = height / 2`. When settled (`angle === 0`), draws a crisp `1px` horizontal line and cancels `rAF`. On horizontal `pointermove`, segments within `influenceRadius: 150px` rotate around their midpoints toward `targetAngle = ((1 + cos(dist / 150 * PI)) / 2) * 1.3 * sign(dx) * edgeFade` using spring integration (`stiffness: 0.02 + 0.1 * min(|vx|/60, 1)`, `damping: 0.92`, velocity impulse `vx * weight * 0.0015`, `edgeFadeDistance: 120px`), drawn at `lineWidth: 1.25` for a silky compass-needle / domino wave.
-- **Draggable 3D Fibonacci-Sphere Globe**: Generates 2,200+ points via golden spiral (`phi = acos(-1 + 2i/N)`, `theta = sqrt(N * PI) * phi`) with tangent-plane hash jitter and 25% twinkling corona dots (`coronaCanParticipate`). Supports `cursor: grab / grabbing` inertial drag rotation (`velY = velY * 0.96 + 0.0024 * 0.04`), animated 3D lifted great-circle arcs with travelling gold packets, and DOM badges positioned via CSS variables `--ui-x`, `--ui-y`, `--ui-scale`, `--ui-opacity` (`translate3d`).
-
-## 5. Visual Asset & Craft Guardrails
-
-- **Visual Protagonist Budget (Max 2 Per Page)**: Never stack all four heavy mechanics (Hero Silk Shader, `WhimsyDivider`, 4-Col Gradient KPIs, and 3D Fibonacci Globe) onto a single page unless building a full flagship overview; pick at most 2 protagonists that serve the page's narrative.
-- **No Static Gradient Fallbacks When WebGL Is Available**: The hero silk ribbon must be live shader-driven with smooth preset interpolation and zero harsh clipping edges against the `#ffffff` canvas.
-- **Zero Divider Flicker**: Never switch divider color/stroke abruptly on an amplitude threshold; separate stationary (`angle === 0`, `1px` neutral hairline) and rotating (`angle !== 0`, `1.25px` brand accent) passes cleanly and auto-stop `rAF` once every segment settles (`|angle| < 0.001 && |vel| < 0.001`).
-- **Reduced Motion**: Honor `@media (prefers-reduced-motion: reduce)` by halting shader/globe motion and falling back to crisp static `1px` section dividers.
+````
+Build a single-page flagship web application for [BRAND] in the [DOMAIN] domain using the `luminous-shader-grid` aesthetic: #ffffff high-key canvas framed by a max-width 1264px continuous 1px dashed architectural rail grid, deep-navy #0a2540 ink, #533afd primary violet-indigo CTA, and a 4-stop luminous spectrum (#533afd, #ee30fb, #00d4ff, #ffd601). Use font-weight 300 geometric sans display headlines paired with Source Code Pro monospace telemetry. Structure the page with a 7fr/5fr hero over a smoothstep-dissolved WebGL Simplex-noise silk shader, rotating micro-segment WhimsyDivider horizontal section rules that settle to 1px and stop rAF when idle, a 4-column KPI band sharing one continuous 270deg gradient across its numerals, a 3-column bento grid with 4px top gradient bars, and a #0a1026 midnight-indigo band hosting a draggable 3D Fibonacci-sphere globe with 3D-to-2D projected callout pills. Honor prefers-reduced-motion: reduce and ensure zero hard-clipped shader edges.
+````
