@@ -44,13 +44,13 @@
 
 1. **Frosted Obsidian Top Bar**: Fixed translucent bar (`rgba(0, 0, 0, 0.72)` + `blur(12px)`) with a `0.8rem` `#584dff` brand dot left, clean text links, and a `#584dff` pill CTA right.
 2. **Dark Editorial Hero**: Full-height `#000000` stage with a mixed sans + italic-serif display headline (`clamp(4.4rem, 7.2vw, 10.4rem)`), bottom hairline summary bar, and a boundary-faded `#584dff`/`#100037` radial aura canvas behind it.
-3. **Cool-Grey Case Archive (`#edf1f5`)**: Full-bleed polarity flip to `#edf1f5` featuring a full-span `#100037` featured monograph card followed by a `2`-column `#ffffff` card grid with `1px solid #c7c7c7` borders and `999px` pill tags.
+3. **Cool-Grey Case Archive (`#edf1f5`)**: Full-bleed polarity flip to `#edf1f5` featuring a full-span `#100037` featured monograph card followed by a `2`-column `#ffffff` card grid with `1px solid #c7c7c7` borders and `999px` pill tags; include the featured card in category filtering so filter counts (`All (N)`, discipline counts) match visible cards exactly.
 4. **Deep Indigo Spectrum Band (`#100037`)**: Asymmetric `1.1fr / 0.9fr` split pairing an italic-serif thesis statement with an interactive hairline-ruled specification list.
 
 ## 3. Motion & Interaction
 
 - **Boundary-Faded Radial Aura**: Compute each radial orb's max radius relative to container edges via `ResizeObserver` and fade outer stops smoothly to `rgba(0,0,0,0)` so glows never clip against viewport edges.
-- **Editorial Lift**: Case cards lift `translateY(-4px)` over `0.35s cubic-bezier(0.22, 1, 0.36, 1)` with border highlight shifting to `#584dff`.
+- **Editorial Lift & Modal Focus**: Case cards lift `translateY(-4px)` over `0.35s cubic-bezier(0.22, 1, 0.36, 1)` with `#584dff` border highlight; dossier modals stay `inert` + `visibility: hidden` when closed, open with `visibility 0s linear 0s` + background landmark `inert`, and trap focus in both normal and reduced motion.
 - **Reduced Motion**: Collapse transition durations and pause orb drift under `prefers-reduced-motion: reduce`.
 
 ## 4. Anti-Patterns (Hard Bans)

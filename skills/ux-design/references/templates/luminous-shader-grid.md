@@ -48,9 +48,9 @@
 
 ## 3. Motion & Interaction
 
-- **WebGL Simplex-Noise `SingleWave` Shader**: 3-octave 3D Simplex noise distorted by diagonal UV flow and damped mouse parallax (`lerp 0.04`), blended across 4 smoothly interpolated RGB spectrum stops with `smoothstep` left/vertical alpha dissolve into `#ffffff`.
+- **WebGL Simplex-Noise `SingleWave` Shader**: 3-octave 3D Simplex noise distorted by diagonal UV flow and damped mouse parallax (`lerp 0.04`), blended across 4 smoothly interpolated RGB spectrum stops with `smoothstep` left/vertical alpha dissolve into `#ffffff`; declare `precision highp float;` on both shader stages and assert `LINK_STATUS` after `linkProgram`.
 - **Rotating Micro-Segment `WhimsyDivider`**: Row of overlapping `12px` line segments (`length = step * 1.35`). When settled (`angle === 0`), draws a crisp `1px` horizontal line and cancels `rAF`; on `pointermove`, segments within `150px` rotate smoothly with spring integration (`damping: 0.92`) and edge attenuation (`120px`).
-- **Draggable 3D Fibonacci-Sphere Globe**: 2,200+ golden-spiral points with inertial drag rotation (`velY = velY * 0.96 + 0.0024 * 0.04`), animated 3D great-circle arcs, and `prefers-reduced-motion: reduce` fallback.
+- **Draggable 3D Fibonacci-Sphere Globe**: 2,200+ golden-spiral points with inertial drag rotation (`velY = velY * 0.96 + 0.0024 * 0.04`), keyboard rotation/reset (`tabindex="0"`, `ArrowLeft`/`ArrowRight`/`R` + `Reset View` button, never mislabeling an interactive canvas as static `role="img"`), measured-width clamped projected pins, auto-resetting copy feedback, and `prefers-reduced-motion: reduce` fallback.
 
 ## 4. Anti-Patterns (Hard Bans)
 

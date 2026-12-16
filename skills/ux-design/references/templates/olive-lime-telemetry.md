@@ -32,20 +32,22 @@
 
 ## 2. Layout & Component Grammar
 
-1. **Theme-Flipping Sticky Header (`[data-nav-theme="light"|"dark"]`)**: Transparent top bar with rotating emblem, frosted pill mid-nav (`rgba(17, 17, 18, 0.42)` + `blur(12px)`), and split-text pill CTA that flips ink color automatically across olive, bone, and lime bands.
+1. **Theme-Flipping Sticky Header (`[data-nav-theme="light"|"dark"]`)**:
+   - Use a frosted backdrop scrim in both themes (`rgba(40, 44, 32, 0.92)` for `light`, `rgba(244, 244, 237, 0.95)` for `dark`, `blur(14px)`) with a high-contrast mid-nav pill (`#181a15` fill + `#f4f4ed` ink) and split-text pill CTA so scrolling copy never bleeds through or drops below `4.5:1`.
 2. **Topographic 3D Hero + Floating Telemetry Card**: Full-viewport `#282c20` stage with interactive 3D elevation isolines + wireframe craft, anchored by bottom-left condensed/serif H1 and bottom-right 3-metric telemetry card.
 3. **Warm Bone Dual-Envelope Split Band**: `#f4f4ed` section featuring two side-by-side panels whose radial masks morph on hover (`clip-path: ellipse(100% 50% at 50% 50%)` -> `ellipse(78% 50% at 50% 50%)`).
-4. **Chamfered Hardware Vault + Electric Lime Marquee Footer**: 4-column `45deg` notched-corner cards (`polygon(1.25rem 0, ...)`) with `ellipse(130% 130% at 50% 0%)` hover reveals, followed by a full-bleed `#d2ff00` marquee footer.
+4. **Chamfered Hardware Vault + Electric Lime Marquee Footer**: 4-column `45deg` notched-corner cards (`polygon(1.25rem 0, ...)`) with `ellipse(130% 130% at 50% 0%)` hover reveals and an accessible detail drawer (`inert` + `visibility 0s` open focus), followed by a full-bleed `#d2ff00` marquee footer.
 
 ## 3. Motion & Interaction
 
 - **Dual-Line Split-Text Kinetic Button**: Wrap button labels in an `overflow: hidden` `1.15em` mask with `text-shadow: 0 1.15em 0 currentColor`; translate `Y(-1.15em)` over `0.5s cubic-bezier(0.65, 0.05, 0, 1)` on hover.
-- **Scroll-Driven Nav Polarity Flip**: Track section bounds via `IntersectionObserver` and toggle `[data-nav-theme]` smoothly over `0.75s`.
+- **Scroll-Aligned Nav Polarity Flip**: Sample which `[data-theme-section]` covers the header's exact vertical midpoint (`y = navHeight / 2`) on `scroll`/`resize` instead of an offset `IntersectionObserver` margin that flips polarity early over the previous band.
 - **Damped 3D Topographic Canvas**: Lerp pointer coordinates (`0.05` damping) and attenuate isoline stroke opacity smoothly near container edges; honor `prefers-reduced-motion: reduce`.
 
 ## 4. Anti-Patterns (Hard Bans)
 
 - Never use pure `#000` or `#0a0a0f` cyberpunk black as the primary ground—keep it strictly warm olive-slate (`#282c20`) paired with warm bone (`#f4f4ed`).
+- Never leave the sticky polarity header transparent over scrolling copy or flip `[data-nav-theme]` before the next section reaches the header; verify contrast across all scrolled anchor positions.
 - Reserve italic serif/script `<strong>` accents strictly for 1–2 punch words per display headline—never inside telemetry tables or body copy.
 
 ## 5. Blind-Test Prompt Skeleton
