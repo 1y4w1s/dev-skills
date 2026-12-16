@@ -62,5 +62,8 @@
 ## 6. Blind-Test Prompt Skeleton
 
 ````
-Build an obsidian-dark (`#07080a`) developer launcher flagship page for [BRAND], a [DOMAIN] platform, pairing Ember Coral (`#ff6363` / `#ff4939`) radial ambient halos with Frost Cyan (`#56c2ff`) telemetry and `rgba(255,255,255,0.10)` hairlines. Center the hero (`Inter` `600` tight headline with one italic `Instrument Serif` keyword in `#ff6363`) above an interactive `24px`-radius command palette (`⌘K` focusable, `↑`/`↓`/`Enter` navigable, `2px` sweeping `nightRider` ember scanner bar, and live filterable command rows). Below the palette, place a `2-column` tactile section pairing a `4x2` grid of physical `radial-gradient` beveled keycaps (`8px` dark key skirt with `5px` active press travel and one ember-lit primary key) against a live monospace dispatch log, with a `prefers-reduced-motion` fallback that pauses the scanner sweep while preserving all keyboard and keycap interactions.
+Build an obsidian-dark (`#07080a`) developer launcher flagship page for [BRAND], a [DOMAIN] platform:
+- Palette & Surface: Pair Ember Coral (`#ff6363` / `#ff4939`) radial ambient halos with Frost Cyan (`#56c2ff`) telemetry and `rgba(255,255,255,0.10)` hairlines.
+- Hero & Command Palette: Center the hero (`Inter` `600` tight headline with one italic `Instrument Serif` keyword in `#ff6363`) above an interactive `24px`-radius command palette (`⌘K` focusable, `↑`/`↓`/`Enter` navigable, `2px` sweeping `nightRider` ember scanner bar, and live filterable command rows).
+- Tactile Keycaps & Reduced Motion: Place a `2-column` section pairing a `4x2` grid of physical `radial-gradient` beveled keycaps (`8px` dark key skirt with `5px` active press travel and one ember-lit primary key) against a live monospace dispatch log, with a `prefers-reduced-motion` fallback that pauses the scanner sweep while preserving all keyboard and keycap interactions.
 ````

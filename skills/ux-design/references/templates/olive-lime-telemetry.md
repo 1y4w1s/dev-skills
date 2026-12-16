@@ -51,5 +51,8 @@
 ## 5. Blind-Test Prompt Skeleton
 
 ````
-Build a single-page flagship web application for [BRAND] in the [DOMAIN] domain using the `olive-lime-telemetry` aesthetic: #282c20 deep olive-slate primary ground, #f4f4ed warm bone contrast bands, and #d2ff00 electric neon lime primary CTAs and closing marquee footer. Use 1728px-anchored fluid root scaling and pair condensed uppercase display sans headlines with contrasting italic Instrument Serif punch keywords and JetBrains Mono telemetry labels. Include a sticky [data-nav-theme] header with a frosted pill mid-nav and dual-line text-shadow split-text CTA, a full-viewport hero with a damped boundary-attenuated 3D topographic isoline canvas and 3-metric telemetry card, a #f4f4ed dual-panel section with elliptical clip-path hover morphing, and a 4-column chamfered-corner card vault above the #d2ff00 footer. Honor prefers-reduced-motion: reduce and avoid pure #000 cyberpunk grounds.
+Build a single-page flagship web application for [BRAND] in the [DOMAIN] domain using the `olive-lime-telemetry` aesthetic:
+- Palette & Type: #282c20 deep olive-slate primary ground, #f4f4ed warm bone contrast bands, and #d2ff00 electric neon lime primary CTAs and closing marquee footer; use 1728px-anchored fluid root scaling and pair condensed uppercase display sans headlines with contrasting italic Instrument Serif punch keywords and JetBrains Mono telemetry labels.
+- Header & Hero: Include a sticky [data-nav-theme] header with a frosted pill mid-nav and dual-line text-shadow split-text CTA, plus a full-viewport hero with a damped boundary-attenuated 3D topographic isoline canvas and 3-metric telemetry card.
+- Bands & Guardrails: Add a #f4f4ed dual-panel section with elliptical clip-path hover morphing and a 4-column chamfered-corner card vault above the #d2ff00 footer; honor prefers-reduced-motion: reduce and avoid pure #000 cyberpunk grounds.
 ````
