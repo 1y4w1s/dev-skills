@@ -26,11 +26,17 @@ Every page generated from a template card must satisfy these baseline invariants
 
 - **Zero Dead Controls & Code-Synced Copy**: Every visible CTA, tab, toggle, or clickable row must bind a real state transition (or be omitted); never render `LIVE` badges over empty panels or hardcode particle/node/camera counts that contradict runtime code constants.
 - **390px Mobile Layout & Touch Parity**: Collapse desktop grids, display scales, and fixed HUD chrome cleanly at `<=430px` (`390×844` viewport) with zero horizontal overflow, zero element overlap/clipping, and touch/tap equivalents for wheel or pointer-hover stages.
-- **Semantic & Keyboard Floor**: Exactly one semantic `<h1>` per page, native `<button>`/`<a>` for interactive controls (never clickable `<div>` with zero buttons), visible `:focus-visible` states, `Enter`/`Space`/`Escape` keyboard handling, focus trapping (`Tab`/`Shift+Tab` + background `inert`) on all `aria-modal="true"` dialogs, and both CSS and JS `prefers-reduced-motion: reduce` fallbacks.
+- **Semantic & Keyboard Floor**:
+  - Require one semantic `<h1>`, native `<button>`/`<a>` controls (never clickable `<div>`), visible `:focus-visible` states, `Enter`/`Space`/`Escape` handling, and `Tab`/`Shift+Tab` focus trapping on `aria-modal="true"` dialogs.
+  - Set both `inert` and `visibility: hidden` on closed modals/drawers (releasing them only while open) so `Tab` cannot reach off-screen buttons and `Enter` cannot fire hidden actions; verify with keyboard tests since automated axe checks miss this.
+  - Under `@media (prefers-reduced-motion: reduce)`, set `transition: none !important; animation: none !important;` and force a synchronous reflow (`void el.offsetWidth`) before calling `.focus()` on open dialogs so delayed `visibility` transitions never drop focus to `document.body`.
 - **No Stationary Clip/Dim & Honest UI Copy**:
   - Scroll-driven `animation-timeline: view()` effects must only animate decorative rules, progress bars, or visual panels—never leave readable text clipped (`clip-path`) or dimmed (`opacity < 1`) at stationary scroll positions.
   - Never leak internal QA/implementation jargon (`NATIVE ACTIVE`, `VERIFIED`, `ARCHETYPE`) into visible UI, and never silently fall back on unmatched user input or change only a header label without updating linked content.
-- **Explicit Single-File Fallback**: Cards centered on WebGL2 or real photography must define a faithful standalone-HTML fallback (e.g., procedural WebGL2 shaders or procedural high-craft halftone/grain canvas plates) so offline blind tests never degrade into flat CSS gradient rectangles or mismatched 2D stubs.
+  - Separate renderer metadata (WebGL2 counts, camera FOV, synthesized audio, illustrative model assumptions) from domain telemetry into a labeled footnote with verifiable reference links, and clamp near-zero signed floats (`|n| < 0.005 ? 0 : n`) to prevent `-0.00` readouts.
+- **Explicit Single-File Fallback & WebGL2 Shader Gate**:
+  - Cards centered on WebGL2 or real photography must define a faithful standalone-HTML fallback (e.g., procedural WebGL2 shaders or procedural halftone/grain canvas plates) so offline blind tests never degrade into flat CSS gradients or mismatched 2D stubs.
+  - Every WebGL2 GLSL ES 3.00 vertex/fragment shader pair must declare matching explicit precision (`precision highp float;` on both stages) and assert `gl.getProgramParameter(prog, gl.LINK_STATUS)` after `linkProgram` so uniform precision mismatches never silently fail.
 
 ## Ingestion & Verification Gate
 

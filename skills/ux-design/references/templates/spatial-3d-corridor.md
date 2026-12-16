@@ -31,26 +31,33 @@
 
 1. **Locked Full-Viewport 3D Canvas (`overflow: hidden; touch-action: none`)**: `#webgl` spans `100vw × 100vh` (`position: fixed; inset: 0`), layered beneath an atmospheric radial vignette (`z-index: 2`), an SVG dashed-leader-line overlay (`z-index: 3`), 3D-projected DOM callout pins (`z-index: 6`), and perimeter HUD chrome (`z-index: 10`).
 2. **Four-Edge Perimeter Telemetry Chrome & 390px Safe Zones**:
-   - Place top-left brand lockup with glowing `6px` frost dot, top-right native `<button>` `SOUND: OFF/ON` toggle (real Web Audio API synth or explicit mute state), right-edge Vertical Depth Rail (`00` → `03`) with `>=44px` hit targets and `14px -> 28px` active tick indicators, and a bottom live coordinate bar.
-   - At `<=640px` (`390×844`), reserve dedicated top (`56px`) and bottom (`76px`) safe bands, compact the depth rail to a horizontal pill bar or slim right-edge margin (`right: 12px`) with hero title constrained (`max-width: calc(100vw - 88px)`) so title, rail, and bottom HUD never collide.
-3. **3D-to-2D Projected Spatial Callout Pins**: Native `<button>` DOM cards (`min-width: 196px`, `1px` hairline + `6px` corner brackets) positioned via `translate3d` from world-space coordinates (`vpMat * vec4(pos, 1.0)`), linked to monoliths by SVG `stroke-dasharray: 3 3` leader lines.
-4. **Slide-In Detail Inspection Panel**: Clicking any spatial pin or monolith flies the camera into close-up orbit, narrows FOV (`32° -> 26°`), and opens a left-anchored `min(400px, calc(100vw - 24px))` frosted detail card (`ESC // RETURN TO CORRIDOR`).
+   - Place top-left brand lockup with glowing `6px` frost dot, top-right native `<button>` `SOUND: OFF/ON` toggle (real Web Audio API synth disclosed as synthesized audio, or explicit mute state), right-edge Vertical Depth Rail (`00` → `03`) with `>=44px` hit targets, and a bottom live coordinate bar.
+   - At `<=640px` (`390×844`), dock the depth rail and bottom coordinate bar inside one shared flex-column container (`gap >= 8px`, `position: static` children) rather than independent fixed bottom offsets, guaranteeing `0 px²` rail/bottom overlap and intact `>=44px` tap targets.
+3. **3D-to-2D Projected Spatial Callout Pins**:
+   - Render native `<button>` DOM cards (`1px` hairline + `6px` corner brackets) positioned via `translate3d` from world-space coordinates (`vpMat * vec4(pos, 1.0)`), linked to monoliths by SVG `stroke-dasharray: 3 3` leader lines.
+   - Clamp each pin's screen coordinates using its **measured rendered width/height** (`offsetWidth`/`offsetHeight`) and active hero/rail safe-zone rectangles so cards never clip off-viewport or overlap hero copy; pair the pin with a persistent active-station inspect `<button>` so every stage remains inspectable.
+4. **Slide-In Detail Inspection Panel**:
+   - Clicking a pin or active-station inspect button orbits the camera, narrows FOV (`32° -> 26°`), and opens a left-anchored `min(400px, calc(100vw - 24px))` frosted drawer (`ESC // RETURN TO CORRIDOR`) with verifiable external reference links.
+   - Keep closed drawers `inert` + `visibility: hidden`; on close, restore pin visibility (`renderOnce()`) **before** focusing the triggering pin, falling back to the persistent inspect `<button>` if the pin is hidden so focus never drops to `document.body`.
 
 ## 3. Motion & Interaction
 
 - **Virtual Scroll Z-Corridor + Exponential Damping + Touch Parity**:
   - Capture `wheel`, `touchstart`/`touchmove` vertical drag, and `ArrowUp`/`ArrowDown` into `targetScroll ∈ [0, 1]`; integrate `smoothScroll += (targetScroll - smoothScroll) * (1 - exp(-5.5 * dt))` (clamped `dt <= 0.05`) to drive camera `Z` (`+14 -> -60`) and `FOV` (`32° -> 40°`).
-  - Compute every displayed metric (`DEPTH`, `CAM Z`, `FOV`, particle count) directly from live state constants—never hardcode conflicting zone/depth copy.
-- **Procedural 3D Terrain + Fresnel Crystal Monoliths**: Dual-pass WebGL2 displaced height-field with exponential fog (`exp(-dist * 0.032)`) + faceted octahedral prisms (`depthMask(false)` glass pass + `gl.LINES` edge pass) and `1,400+` depth-attenuated particles. If WebGL2 context creation fails, render a density-matched procedural 3D perspective Canvas fallback and report actual rendered particle count.
-- **Reduced Motion**: Honor `@media (prefers-reduced-motion: reduce)` in both CSS and JS by pausing idle drift and switching stage transitions to instant camera jumps.
+  - Derive HUD `DEPTH` via piecewise-linear interpolation across station scroll stops so HUD depth, rail state, and drawer readings match identically at every station; compute `CAM Z`, `FOV`, and particle counts from live runtime constants.
+- **Procedural 3D Terrain + Fresnel Crystal Monoliths**:
+  - Render a dual-pass WebGL2 displaced height-field with exponential fog (`exp(-dist * 0.032)`) + faceted octahedral prisms (`depthMask(false)` glass pass + `gl.LINES` edge pass) and `1,400+` depth-attenuated particles; if WebGL2 fails, render a density-matched procedural 3D Canvas fallback.
+  - Declare explicit `precision highp float;` in every vertex and fragment shader and assert `gl.getProgramParameter(prog, gl.LINK_STATUS)` after `linkProgram`.
+- **Reduced Motion**: Honor `@media (prefers-reduced-motion: reduce)` in CSS (`transition: none !important; animation: none !important;`) and JS (instant camera jumps + synchronous reflow before `.focus()` when opening the drawer).
 
 ## 4. Anti-Patterns (Hard Bans)
 
 - Never use raw linear frame steps for camera damping—always use `1 - Math.exp(-speed * dt)` with `dt <= 0.05`.
-- Never render inverted or clipping 2D pins: hide pins whenever `w <= 0.1`, `dist > 38`, `dist < 2.2`, or during Detail Inspection mode.
-- Never omit `touchmove` virtual scrolling on mobile or let the Stage 0 title collide with the depth rail or bottom coordinate bar at `390px`.
-- Never ship contradictory telemetry (e.g., claiming a depth zone or particle count that disagrees with live runtime constants) or leave `SOUND` / HUD buttons unwired.
-- Never rely on external `.glb` binary meshes for standalone deliverables; generate terrain and monoliths procedurally in WebGL2.
+- Never render inverted or clipping 2D pins: hide pins whenever `w <= 0.1`, `dist > 38`, `dist < 2.2`, or during Detail Inspection mode, and never clamp pins with a hardcoded width smaller than the rendered card.
+- Never omit `touchmove` virtual scrolling on mobile, or position the depth rail and bottom bar with independent fixed offsets at `<=640px` where they can overlap.
+- Never leave a closed drawer focusable (`inert` omitted) or restore focus to a hidden pin before `renderOnce()` runs (dropping focus to `document.body`).
+- Never ship contradictory telemetry (e.g., global linear depth drifting from station values) or leave `SOUND` / HUD buttons unwired.
+- Never rely on external `.glb` binary meshes for standalone deliverables; generate terrain and monoliths procedurally in WebGL2 with matching `highp` shader precision and `LINK_STATUS` checks.
 
 ## 5. Blind-Test Prompt Skeleton
 

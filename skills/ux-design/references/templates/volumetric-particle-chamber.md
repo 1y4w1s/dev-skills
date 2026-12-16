@@ -50,25 +50,30 @@
 
 - **Full-Viewport Spatial Canvas**: A fixed `#gl-canvas` (`z-index: 1`) owns 100% of the viewport behind a subtle edge vignette (`z-index: 2`), serving as the sole visual protagonist.
 - **Corner-Anchored Minimal HUD (`z-index: 10`) & 390px Stacking**: Four corners carry lightweight floating chrome with `pointer-events: none` on the wrapper and `pointer-events: auto` only on interactive `<button>` controls:
-  - **Top-Left**: Brand lockup with a `7px` glowing status dot + 1-line live camera/waypoint telemetry (`CHAMBER 01/04 · FOV 30° · GAZE +0.00, +0.00`) populated from live JS constants.
-  - **Top-Right**: Frosted pill capsule (`backdrop-filter: blur(16px)`) housing 3–4 spatial waypoint `<button>` controls (`999px` radius, `>=44px` mobile touch target; active state flips to solid `#b4e0e3` with `#000000` ink).
+  - **Top-Left**: Brand lockup with a `7px` glowing status dot + 1-line live camera/waypoint telemetry (`CHAMBER 01/04 · FOV 30° · VIEW +0.00, +0.00`) populated from live JS constants with near-zero signed floats clamped (`|n| < 0.005 ? 0 : n`) so `-0.00` never appears.
+  - **Top-Right**: Frosted pill capsule (`backdrop-filter: blur(16px)`) housing 3–4 spatial waypoint `<button>` controls (`999px` radius, `>=44px` mobile touch target, explicit `aria-label` when visible text is numeric `01`–`04`, consistent domain noun across HUD/modal/JSON).
   - **Bottom-Left**: Kicker with `24px` hairline rule, single `<h1>` 2-word light/bold display headline, and 1–2 sentence chamber thesis (`max-width: 46ch`).
-  - **Bottom-Right**: Single frosted `999px` CTA `<button>` (`Inspect Chamber ↗`) + subtle keyboard/wheel navigation hint.
+  - **Bottom-Right**: Single frosted `999px` CTA `<button>` (`Inspect Chamber ↗`) + optional single-parameter live control whose readout uses `white-space: nowrap` and enough width to stay single-line across `1440px`/`820px`/`390px`.
   - **Mobile (`<=640px`, `390×844`)**: Switch from 4-corner absolute positioning to a flex column (`justify-content: space-between`) with a stacked top bar (brand + compact waypoint pills) and a stacked bottom block (headline + full-width CTA button) so zero HUD text or pills ever overlap.
-- **Slide-Over Dossier Drawer**: Clicking the CTA opens a single translucent obsidian modal (`rgba(14, 16, 22, 0.86)`, `16px` radius, `1px solid rgba(180, 224, 227, 0.24)`, `Escape` + close `<button>`) with a `2x2` specification grid whose particle count, FOV, and active geometry read directly from runtime constants.
+- **Slide-Over Dossier Drawer**:
+  - Clicking the CTA opens a single translucent obsidian modal (`rgba(14, 16, 22, 0.86)`, `16px` radius, `1px solid rgba(180, 224, 227, 0.24)`, `Escape` + close `<button>`) that stays `inert` + `visibility: hidden` when closed.
+  - Keep domain parameters in the `2x2` grid and place renderer specs (`WebGL2 gl.POINTS`, `FOV`) and literature/data references in a separate footnote; keep copied JSON snapshots and status messages synced to the exact exported schema (`illustrativeParameters`, `liveView`, `renderer`, `timestamp`, `source`).
 
 ## 4. Motion & Interaction
 
-- **WebGL2 Curl-Noise Particle Core**: `3,000–5,000` real WebGL2 `gl.POINTS` GPU particles driven by 3D trigonometric/curl turbulence inside a refractive containment cube wireframe, morphing smoothly (`lerp: 0.055`) between 4 spatial geometries (Singularity Sphere, 3D Metamaterial Lattice, Standing Wave Plane, Helical Z-Vortex).
-  - If WebGL2 is unavailable, fall back cleanly to Canvas 2D and display the exact fallback particle count in telemetry/dossier.
-- **Screen-Space Mouse Fluid Impulse**: Pointer position projects into NDC clip space to displace nearby particles and boost their brightness toward `#cceeff` ice-white, while `GazeCamera` tracks cursor offset with smooth exponential damping.
+- **WebGL2 Curl-Noise Particle Core**:
+  - Render `3,000–5,000` real WebGL2 `gl.POINTS` GPU particles driven by 3D trigonometric/curl turbulence inside a refractive containment cube wireframe, morphing smoothly (`lerp: 0.055`) between 4 spatial geometries (Singularity Sphere, 3D Metamaterial Lattice, Standing Wave Plane, Helical Z-Vortex).
+  - Declare explicit `precision highp float;` in both vertex and fragment shaders and assert `gl.getProgramParameter(prog, gl.LINK_STATUS)` after `linkProgram` so shared uniforms never fail to link silently and degrade soft circular points into static squares; if WebGL2 is unavailable, fall back to Canvas 2D and report the exact fallback count.
+- **Screen-Space Mouse Fluid Impulse**: Pointer position projects into NDC clip space to displace nearby particles and boost their brightness toward `#cceeff` ice-white, while the view camera tracks cursor offset with smooth exponential damping.
 - **Discrete Waypoint Navigation**: Wheel delta (debounced `520ms`), vertical touch swipe (`touchstart`/`touchend`), `1–4` number keys, `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown` keys, or pill clicks smoothly fly the camera (`camPos` + `lookAt`) and crossfade the chamber palette (`#C64DFF`/`#84C8C3` -> `#0bed90`/`#d600ff` -> `#93e5ff`/`#1a90ad` -> `#cceeff`/`#C64DFF`).
-- **`prefers-reduced-motion` Fallback**: Both CSS `@media (prefers-reduced-motion: reduce)` and JS check halt continuous curl turbulence and camera wobble while preserving crisp waypoint switching, gaze pointer response, and dossier inspection.
+- **`prefers-reduced-motion` Fallback**: CSS `@media (prefers-reduced-motion: reduce)` (`transition: none !important; animation: none !important;`) and JS checks halt continuous curl turbulence and camera wobble while preserving waypoint switching, pointer view response, and synchronous reflow focus into the dossier modal.
 
 ## 5. Anti-Patterns (Hard Bans)
 
 - **Never enable vertical page scrolling or stack traditional marketing bands** (`#stage` must remain `100vh`/`overflow: hidden`).
-- **Never hardcode particle counts or camera FOV in the Dossier that contradict runtime code** (e.g., displaying `4,800` while rendering `1,600`).
+- **Never mismatch vertex/fragment shader uniform precision or skip `LINK_STATUS` verification** — silent program link failure breaks particle visuals with zero thrown page errors.
+- **Never leave closed dossier modals without `inert` + `visibility: hidden`**, or use numeric-only (`01`–`04`) waypoint buttons without descriptive `aria-label` attributes.
+- **Never mix renderer specs (`WebGL2`, `FOV`) into domain parameter cells** or hardcode counts that contradict runtime code; isolate renderer/source notes in a labeled footnote.
 - **Never let corner HUD blocks collide on `390px` viewports** — use stacked top/bottom flex safe bands below `640px`.
 - **Never clutter the center viewport with cards, carousels, or opaque panels** — the 3D containment cube and particle core own the center 70% of the screen.
 - **Never use opaque gray drop shadows or harsh `0px` brutalist borders on HUD pills** — use `backdrop-filter: blur()` with `1px` translucent Fresnel ice hairlines (`rgba(180, 224, 227, 0.18–0.34)`).
