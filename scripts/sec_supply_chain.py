@@ -686,6 +686,9 @@ def _scan_secret_literals(
             continue
         bm = _BEARER_LITERAL_RE.search(line)
         if bm and not _PLACEHOLDER_SECRET_RE.search(bm.group(1)):
+            after = line[bm.end(1):].lstrip()
+            if after.startswith("=") or "www-authenticate" in line.lower():
+                continue
             out.append(
                 Finding(
                     "SEC_SECRET_LITERAL", "error", rel, idx, msg, "hardcoded Bearer token"

@@ -162,14 +162,18 @@ _AI_PY_FAST_TOKENS = (
 
 
 def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = path.read_text(encoding="utf-8-sig")
+    raw, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
     has_llm_sdk = bool(LLM_HINT_RE.search(raw))
     has_ai_token = any(tok in raw for tok in _AI_PY_FAST_TOKENS)
     has_prompt_var = bool(_USER_PROMPT_VAR_RE.search(raw))
     if not has_ai_token and not has_prompt_var:
         return []
     py_lines = raw.splitlines()
-    tree = gate_common.parse_python_ast(raw, filename=rel_str)
+    tree = gate_common.parse_python_ast_cached(path, raw)
     findings: list[Finding] = []
     need_clients = "OpenAI" in raw or "Anthropic" in raw
     need_try_lines = has_llm_sdk and "json.loads" in raw and "try:" in raw
@@ -368,7 +372,11 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
 
 
 def _scan_js(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = path.read_text(encoding="utf-8-sig")
+    raw, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
     findings: list[Finding] = []
     if not LLM_HINT_RE.search(raw):
         return findings
@@ -427,7 +435,11 @@ def _scan_js(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
 
 
 def _scan_deps(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = path.read_text(encoding="utf-8-sig")
+    raw, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
     findings: list[Finding] = []
     for idx, line in enumerate(raw.splitlines(), 1):
         s = line.strip()

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import code_ir
+import gate_common
 import lang_lexer
 import repo_index
 from be_constants import (
@@ -48,6 +49,22 @@ def _is_js_test_file(rel_path: Path, root_is_test_dir: bool = False) -> bool:
     )
 
 
+_C_MASK_ALL_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"|\x27(?:\\.|[^\x27\\\n])*\x27|`[^`]*`|//[^\n]*|/\*[\s\S]*?\*/'
+)
+_NON_NL_BE_RE = re.compile(r"[^\n]")
+
+
+def _mask_c_comments_and_strings(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        if s[0] in '"\x27`' and len(s) >= 2:
+            return s[0] + _NON_NL_BE_RE.sub(" ", s[1:-1]) + s[-1]
+        return _NON_NL_BE_RE.sub(" ", s)
+
+    return _C_MASK_ALL_RE.sub(_repl, text)
+
+
 def _strip_js_comments_keep_lines(text: str) -> str:
     out: list[str] = []
     i = 0
@@ -73,7 +90,7 @@ def _strip_js_comments_keep_lines(text: str) -> str:
             i += 1
             continue
         if ch == "/" and i + 1 < n and text[i + 1] not in ("/", "*"):
-            tail = "".join(out).rstrip()
+            tail = "".join(out[-32:]).rstrip()
             is_regex_start = (
                 not tail
                 or tail[-1] in "=(,[{:;!?&|~^+"
@@ -195,14 +212,16 @@ def _scan_js_ts_file(
     repo_io_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
+    if _is_js_test_file(rel_path, root_is_test_dir):
+        return [], []
     rel_str = rel_path.as_posix()
     raw, read_unk = _read_be_source(js_path, rel_str, messages)
     if raw is None:
         return [], [read_unk] if read_unk is not None else []
+    if gate_common.is_generated_source_text(raw):
+        return [], []
     cleaned = _strip_js_comments_keep_lines(raw)
     findings: list[Finding] = []
-    if _is_js_test_file(rel_path, root_is_test_dir):
-        return findings, []
 
     js_fetch_aliases = re.findall(
         r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*fetch\b", cleaned
@@ -831,13 +850,15 @@ def _scan_go_file(
     repo_io_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
+    if _is_go_test_file(rel_path, root_is_test_dir):
+        return [], []
     rel_str = rel_path.as_posix()
     raw, read_unk = _read_be_source(go_path, rel_str, messages)
     if raw is None:
         return [], [read_unk] if read_unk is not None else []
-    if _is_go_test_file(rel_path, root_is_test_dir):
+    if gate_common.is_generated_source_text(raw):
         return [], []
-    cleaned = _strip_js_comments_keep_lines(raw)
+    cleaned = _mask_c_comments_and_strings(raw)
     findings: list[Finding] = []
     msg = messages.get(
         "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
@@ -1108,11 +1129,13 @@ def _scan_rust_file(
     repo_io_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
 ) -> tuple[list[Finding], list[UnknownItem]]:
+    if _is_rust_test_file(rel_path, root_is_test_dir):
+        return [], []
     rel_str = rel_path.as_posix()
     raw, read_unk = _read_be_source(rs_path, rel_str, messages)
     if raw is None:
         return [], [read_unk] if read_unk is not None else []
-    if _is_rust_test_file(rel_path, root_is_test_dir):
+    if gate_common.is_generated_source_text(raw):
         return [], []
     cleaned = _mask_rust_cfg_test(_strip_rust_comments_keep_lines(raw))
     findings: list[Finding] = []
@@ -1286,7 +1309,9 @@ def _scan_java_file(
     raw, read_unk = _read_be_source(java_path, rel_str, messages)
     if raw is None:
         return [], [read_unk] if read_unk is not None else []
-    cleaned = _strip_js_comments_keep_lines(raw)
+    if gate_common.is_generated_source_text(raw):
+        return [], []
+    cleaned = _mask_c_comments_and_strings(raw)
     findings: list[Finding] = []
     for m in re.finditer(r"\bcatch\s*\([^)]+\)\s*\{\s*\}", cleaned):
         findings.append(

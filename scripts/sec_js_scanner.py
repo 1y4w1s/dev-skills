@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import code_ir
+import gate_common
 import repo_index
 from sec_constants import (
     _ALLOWLIST_NAME_RE,
@@ -710,13 +711,24 @@ def _scan_js_ts(
                 for fqn in repo_authz_helpers:
                     if fqn.startswith(cur_pref):
                         ir_extra_authz.add(fqn[len(cur_pref):])
-        file_ir = code_ir.analyze_file_dataflow(
-            text,
-            "js",
-            extra_authz_helpers=ir_extra_authz,
-            extra_sink_helpers=repo_sink_helpers,
-            extra_sanitizers=repo_sanitizers,
-        )
+        if gate_common.is_generated_source_text(text) or len(text) > 256_000:
+            file_ir = code_ir.FileIRSummary(
+                functions=(),
+                dataflows={},
+                authz_helpers=frozenset(),
+                sink_helpers={},
+                flows=(),
+                sanitizer_helpers=frozenset(),
+            )
+        else:
+            file_ir = code_ir.analyze_file_dataflow(
+                text,
+                "js",
+                extra_authz_helpers=ir_extra_authz,
+                extra_sink_helpers=repo_sink_helpers,
+                extra_sanitizers=repo_sanitizers,
+                require_sink_or_route=True,
+            )
 
         def _ir_js_has_authz(line: int, code_snip: str) -> bool:
             for fn in file_ir.functions:

@@ -16,8 +16,29 @@ from typing import Any
 import code_ir
 import gate_common
 
-CACHE_SCHEMA = 11
+CACHE_SCHEMA = 12
 CACHE_TTL_SECONDS = 7 * 24 * 3600
+_MAX_INDEX_BYTES = 256_000
+_TEST_DIR_PARTS = frozenset({"test", "tests", "__tests__", "fixtures", "testdata", "mocks"})
+
+
+def _is_test_source_path(rel: str) -> bool:
+    parts = rel.replace("\\", "/").split("/")
+    if any(p.lower() in _TEST_DIR_PARTS for p in parts[:-1]):
+        return True
+    name = parts[-1]
+    low = name.lower()
+    if low.endswith(("_test.go", "_test.rs", "_test.py")) or low.startswith("test_"):
+        return True
+    if ".test." in low or ".spec." in low:
+        return True
+    if name.endswith("Test.java") or name.endswith("Tests.java"):
+        return True
+    return False
+
+
+def _is_generated_source(text: str) -> bool:
+    return gate_common.is_generated_source_text(text)
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
     ".pytest_cache", "dist", "build", ".mypy_cache", ".ruff_cache",
@@ -956,6 +977,13 @@ def build_repo_index(
         ):
             entry = cached
             hits += 1
+        elif st.st_size > _MAX_INDEX_BYTES:
+            entry = {
+                "schema": CACHE_SCHEMA, "sha256": "",
+                "mtime_ns": st.st_mtime_ns, "size": st.st_size,
+                "symbols": [], "imports": {}, "calls": {},
+                "authz": [], "io": [], "sinks": {}, "sanitizers": [],
+            }
         else:
             try:
                 raw = fp.read_bytes()
@@ -973,44 +1001,35 @@ def build_repo_index(
             else:
                 text = raw.decode("utf-8", errors="replace")
                 cur_mod = rel_to_module(rel)
-                if ext in PY_EXTS:
+                if _is_generated_source(text):
+                    parsed = {
+                        "symbols": [], "imports": {}, "calls": {},
+                        "authz": [], "io": [], "sinks": {}, "sanitizers": [],
+                    }
+                elif ext in PY_EXTS:
                     parsed = _index_python(text, cur_mod)
-                elif ext in JS_TS_EXTS:
-                    parsed = _index_js_ts(text, rel)
-                    ir_s = code_ir.analyze_file_dataflow(text, "js")
-                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
-                    parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
-                    if ir_s.authz_helpers:
-                        parsed["authz"] = sorted(
-                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
-                        )
-                elif ext in GO_EXTS:
-                    parsed = _index_go(text, rel)
-                    ir_s = code_ir.analyze_file_dataflow(text, "go")
-                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
-                    parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
-                    if ir_s.authz_helpers:
-                        parsed["authz"] = sorted(
-                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
-                        )
-                elif ext in RS_EXTS:
-                    parsed = _index_rust(text, rel)
-                    ir_s = code_ir.analyze_file_dataflow(text, "rust")
-                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
-                    parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
-                    if ir_s.authz_helpers:
-                        parsed["authz"] = sorted(
-                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
-                        )
                 else:
-                    parsed = _index_java(text, rel)
-                    ir_s = code_ir.analyze_file_dataflow(text, "java")
-                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
-                    parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
-                    if ir_s.authz_helpers:
-                        parsed["authz"] = sorted(
-                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
-                        )
+                    is_test = _is_test_source_path(rel)
+                    if ext in JS_TS_EXTS:
+                        parsed = _index_js_ts(text, rel)
+                        ir_lang = "js"
+                    elif ext in GO_EXTS:
+                        parsed = _index_go(text, rel)
+                        ir_lang = "go"
+                    elif ext in RS_EXTS:
+                        parsed = _index_rust(text, rel)
+                        ir_lang = "rust"
+                    else:
+                        parsed = _index_java(text, rel)
+                        ir_lang = "java"
+                    if not is_test:
+                        ir_s = code_ir.analyze_file_dataflow(text, ir_lang)
+                        parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
+                        parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
+                        if ir_s.authz_helpers:
+                            parsed["authz"] = sorted(
+                                set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
+                            )
                 entry = {
                     "schema": CACHE_SCHEMA, "sha256": digest,
                     "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,

@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 import code_ir
+import gate_common
 import lang_lexer
 import repo_index
 from sec_constants import Finding, _extract_balanced_call, _is_test_rel
@@ -89,6 +90,8 @@ def _scan_go_rust(
 ) -> list[Any]:
     if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
         return []
+    if gate_common.is_generated_source_text(text):
+        return []
     lex_lang = "go" if ext == ".go" else "rust"
     text = _strip_c_comments_keep_lines(text, lang=lex_lang)
     findings: list[Any] = []
@@ -125,6 +128,7 @@ def _scan_go_rust(
         extra_authz_helpers=ir_extra_authz,
         extra_sink_helpers=repo_sink_helpers,
         extra_sanitizers=repo_sanitizers,
+        require_sink_or_route=True,
     )
 
     def add(rule_id: str, line: int, detail: str) -> None:
@@ -292,6 +296,8 @@ def _scan_java(
     norm = rel.replace("\\", "/").lower()
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
+    if gate_common.is_generated_source_text(text):
+        return []
     text = _strip_c_comments_keep_lines(text, lang="java")
     java_extra_authz: set[str] = set()
     for h in repo_authz_helpers:
@@ -306,6 +312,7 @@ def _scan_java(
         extra_authz_helpers=java_extra_authz,
         extra_sink_helpers=repo_sink_helpers,
         extra_sanitizers=repo_sanitizers,
+        require_sink_or_route=True,
     )
     findings: list[Any] = []
 

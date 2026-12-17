@@ -214,8 +214,12 @@ def _internal_mock_target(call: ast.Call, aliases: dict[str, str]) -> str | None
 
 
 def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = path.read_text(encoding="utf-8-sig")
-    tree = gate_common.parse_python_ast(raw, filename=rel_str)
+    raw, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
+    tree = gate_common.parse_python_ast_cached(path, raw)
     findings: list[Finding] = []
     has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
     check_try_else = "try:" in raw and "else:" in raw
@@ -466,47 +470,27 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
     return findings
 
 
+_C_COMMENT_STRIP_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"|\x27(?:\\.|[^\x27\\\n])*\x27|`[^`]*`|//[^\n]*|/\*[\s\S]*?\*/'
+)
+
+
 def _strip_js_comments(text: str) -> str:
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    in_str = ""
-    while i < n:
-        ch = text[i]
-        if in_str:
-            out.append(ch)
-            if ch == chr(92) and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == in_str:
-                in_str = ""
-            i += 1
-            continue
-        if ch in (chr(39), chr(34), chr(96)):
-            in_str = ch
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            while i < n and text[i] != chr(10):
-                i += 1
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            i += 2
-            while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
-                if text[i] == chr(10):
-                    out.append(chr(10))
-                i += 1
-            i += 2
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    if "//" not in text and "/*" not in text:
+        return text
+    return _C_COMMENT_STRIP_RE.sub(
+        lambda m: m.group(0) if m.group(0)[0] in '"\x27`' else "\n" * m.group(0).count("\n"),
+        text,
+    )
 
 
 def _scan_go_rs_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
+    text, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or text is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
+    raw = _strip_js_comments(text)
     findings: list[Finding] = []
     for idx, line in enumerate(raw.splitlines(), 1):
         if re.search(r"\bt\.Skip(?:Now)?\s*\(\s*\)|#\[ignore\]", line):
@@ -561,7 +545,11 @@ def _balanced_js_paren(raw: str, open_idx: int) -> int:
 
 
 def _scan_java_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = path.read_text(encoding="utf-8-sig")
+    raw, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
     findings: list[Finding] = []
     for idx, line in enumerate(raw.splitlines(), 1):
         if re.search(r"@Disabled(?![A-Za-z0-9_])", line) and not re.search(
@@ -635,7 +623,12 @@ def _scan_java_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Find
 
 
 def _scan_js_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
-    raw = _strip_js_comments(path.read_text(encoding="utf-8-sig"))
+    text, read_err = gate_common.read_source_safely(path)
+    if read_err is not None or text is None:
+        if read_err and read_err.startswith("decode_error:"):
+            raise UnicodeDecodeError("utf-8", b"", 0, 1, read_err)
+        return []
+    raw = _strip_js_comments(text)
     findings: list[Finding] = []
     for idx, line in enumerate(raw.splitlines(), 1):
         if re.search(r"\bprocess\.exit\s*\(", line):

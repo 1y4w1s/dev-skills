@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
@@ -587,11 +588,39 @@ def _scan_masked(source: str, lang: str, *, mask_comments: bool, mask_strings: b
     return "".join(out)
 
 
+_C_COMMENT_OR_STR_RE = re.compile(
+    r'"(?:\\.|[^"\\\n])*"|\x27(?:\\.|[^\x27\\\n])*\x27|`[^`]*`|//[^\n]*|/\*[\s\S]*?\*/'
+)
+_NON_NL_RE = re.compile(r"[^\n]")
+
+
+def _replace_c_comment(m: re.Match[str]) -> str:
+    s = m.group(0)
+    if s[0] in '"\x27`':
+        return s
+    return _NON_NL_RE.sub(" ", s)
+
+
+def _replace_c_string(m: re.Match[str]) -> str:
+    s = m.group(0)
+    if s[0] not in '"\x27`':
+        return s
+    return _NON_NL_RE.sub(" ", s)
+
+
 def strip_comments_keep_lines(source: str, lang: str = "generic") -> str:
     """Replace // and /* */ comments with spaces/newlines while keeping strings intact."""
+    if "//" not in source and "/*" not in source:
+        return source
+    if lang != "rust":
+        return _C_COMMENT_OR_STR_RE.sub(_replace_c_comment, source)
     return _scan_masked(source, lang, mask_comments=True, mask_strings=False)
 
 
 def mask_strings_keep_offsets(source: str, lang: str = "generic") -> str:
     """Replace string/char literals with spaces/newlines, preserving offsets and Rust lifetimes."""
+    if lang != "rust":
+        if '"' not in source and "'" not in source and "`" not in source:
+            return source
+        return _C_COMMENT_OR_STR_RE.sub(_replace_c_string, source)
     return _scan_masked(source, lang, mask_comments=False, mask_strings=True)

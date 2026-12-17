@@ -1973,6 +1973,18 @@ class TestSecGate(unittest.TestCase):
             self.assertIsNone(sec_gate._resolve_semgrep_bin())
             self.assertEqual(m_which.call_count, 1)
 
+    def test_www_authenticate_bearer_challenge_not_secret_literal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "auth.js"
+            fp.write_text(
+                "res.writeHead(401, {\n"
+                "  'WWW-Authenticate': `Bearer resource_metadata=\"${origin}/.well-known/mcp\"`,\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(fp, lang="en")
+            self.assertNotIn("SEC_SECRET_LITERAL", [f.rule_id for f in rep.findings])
+
 
 if __name__ == "__main__":
     unittest.main()

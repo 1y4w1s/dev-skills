@@ -756,6 +756,55 @@ def _extract_call_arg_slices(
     return args
 
 
+_SINK_PREFILTER_BY_LANG: dict[str, re.Pattern[str]] = {
+    "go": re.compile(
+        r"(?:\bexec\.Command(?:Context)?|\bhttp\.(?:Get|Post|NewRequest)"
+        r"|\bos\.(?:Open|ReadFile)|\.\s*(?:Query|Exec))\s*\("
+    ),
+    "js": re.compile(
+        r"(?:\b(?:eval|exec|execSync|fetch|got)"
+        r"|\.\s*(?:exec|execSync|query|\$executeRawUnsafe|\$queryRawUnsafe"
+        r"|readFile|readFileSync|writeFile|writeFileSync"
+        r"|get|post|request|runInNewContext|runInThisContext))\s*\("
+    ),
+    "rust": re.compile(
+        r"(?:\bCommand(?:::|\.)new|\bfs::read_to_string|\breqwest::get)\s*\("
+    ),
+    "java": re.compile(
+        r"(?:\bRuntime\.getRuntime\(\)\.exec|\.\s*(?:exec|executeQuery|executeUpdate))\s*\("
+    ),
+}
+_ROUTE_HINT_BY_LANG: dict[str, re.Pattern[str]] = {
+    "go": re.compile(r"http\.ResponseWriter|\*gin\.Context|echo\.Context|\*fiber\.Ctx"),
+    "js": re.compile(
+        r"\.(?:get|post|put|delete|patch|all|use|handle|handlefunc)\s*\(", re.I
+    ),
+    "rust": re.compile(r"(?:#\[|::)(?:get|post|put|delete|patch|route)\("),
+    "java": re.compile(
+        r"@(?:GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping)\b"
+    ),
+}
+
+
+def _has_sink_or_route_hint(
+    source: str,
+    lang: str,
+    extra_sink_helpers: dict[str, tuple[int, str, str]] | None,
+) -> bool:
+    sink_re = _SINK_PREFILTER_BY_LANG.get(lang)
+    if sink_re is not None and sink_re.search(source):
+        return True
+    route_re = _ROUTE_HINT_BY_LANG.get(lang)
+    if route_re is not None and route_re.search(source):
+        return True
+    if extra_sink_helpers:
+        for k in extra_sink_helpers:
+            leaf = k.rsplit(".", 1)[-1]
+            if leaf and leaf in source:
+                return True
+    return False
+
+
 def analyze_file_dataflow(
     source: str,
     lang: str,
@@ -763,8 +812,18 @@ def analyze_file_dataflow(
     extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
     extra_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
     extra_sanitizers: set[str] | frozenset[str] = frozenset(),
+    require_sink_or_route: bool = False,
 ) -> FileIRSummary:
     """Intra-file (+ optional cross-file) call-graph summary: authz, sanitizer & sink helpers."""
+    if require_sink_or_route and not _has_sink_or_route_hint(source, lang, extra_sink_helpers):
+        return FileIRSummary(
+            functions=(),
+            dataflows={},
+            authz_helpers=frozenset(),
+            sink_helpers={},
+            flows=(),
+            sanitizer_helpers=frozenset(),
+        )
     fns = tuple(extract_functions(source, lang))
     sanitizer_helpers: set[str] = set(extra_sanitizers)
 

@@ -814,19 +814,22 @@ def _scan_py_drop_all(
     if _is_test_py_path(rel_path):
         return [], []
     rel_str = rel_path.as_posix()
-    try:
-        raw = py_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
+    raw, read_err = gate_common.read_source_safely(py_path)
+    if read_err is not None or raw is None:
+        if read_err and read_err.startswith("file_too_large:"):
+            return [], []
         return [], [
             UnknownItem(
                 "DB_DECODE_ERROR",
                 rel_str,
                 1,
-                messages.get("DB_DECODE_ERROR", str(exc)[:120]),
+                messages.get("DB_DECODE_ERROR", str(read_err or "read error")[:120]),
             )
         ]
+    if "drop_all" not in raw:
+        return [], []
     try:
-        tree = ast.parse(raw, filename=rel_str)
+        tree = gate_common.parse_python_ast_cached(py_path, raw)
     except SyntaxError:
         return [], []
     findings: list[Finding] = []
