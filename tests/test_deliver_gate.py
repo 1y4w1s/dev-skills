@@ -2677,6 +2677,63 @@ class TestDeliverGate(unittest.TestCase):
         self.assertIn('[REMAINING] +2 finding(s): UI_TRANSITION_ALL (2)', rendered)
         self.assertIn('[WARNINGS] 1 non-blocking warning(s) hidden in agent mode', rendered)
 
+    def test_hook_block_uses_agent_summary_with_fix_prompt_and_remaining(self) -> None:
+        fake_rep = {
+            'passed': False,
+            'checked': ['sec_gate', 'be_gate'],
+            'failures': ['sec_gate: 1 finding(s)', 'be_gate: 5 finding(s)'],
+            'findings': [
+                {
+                    'rule_id': 'BE_RAW_ERROR_LEAK',
+                    'severity': 'high',
+                    'file': f'src/f{i}.py',
+                    'line': i,
+                    'message': f'leak {i}',
+                    'fix_prompt': f'Sanitize response {i}',
+                }
+                for i in range(1, 6)
+            ]
+            + [
+                {
+                    'rule_id': 'SEC_SECRET_LITERAL',
+                    'severity': 'critical',
+                    'file': 'src/auth.py',
+                    'line': 10,
+                    'message': 'hardcoded key',
+                    'fix_prompt': 'Move key to environment variable.',
+                },
+            ],
+            'warnings': ['optional warning'],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_file = root / 'src' / 'auth.py'
+            target_file.parent.mkdir(parents=True)
+            target_file.write_text('x = 1\n', encoding='utf-8')
+            ev = {
+                'cwd': str(root),
+                'hook_event_name': 'PostToolUse',
+                'tool_name': 'Edit',
+                'tool_input': {'file_path': str(target_file)},
+            }
+            buf = io.StringIO()
+            with (
+                patch.object(deliver_gate, 'run_deliver_gate', return_value=fake_rep),
+                patch.object(sys, 'stdin', io.StringIO(json.dumps(ev))),
+                patch.object(sys, 'stdout', buf),
+            ):
+                rc = deliver_gate.main(['hook'])
+        self.assertEqual(rc, 2)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload['decision'], 'block')
+        reason = payload['reason']
+        self.assertIn(
+            '[FAIL] deliver_gate: 6 finding(s), 2 gate failure(s) — showing top 5', reason
+        )
+        self.assertIn('1. src/auth.py:10 [SEC_SECRET_LITERAL] (CRITICAL)', reason)
+        self.assertIn('Fix: Move key to environment variable.', reason)
+        self.assertIn('[REMAINING] +1 finding(s): BE_RAW_ERROR_LEAK (1)', reason)
+
     def test_ci_lint_runs_safe_workflow_checks_and_warns_when_tool_missing(self) -> None:
         import shutil
 

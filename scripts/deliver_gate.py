@@ -4883,10 +4883,14 @@ def main(argv: list[str] | None = None) -> int:
                             )
                         )
                 return 0
-            reason = ", ".join(rep["failures"])
+            reason = (
+                _to_agent_summary(rep).strip()
+                if rep.get("findings")
+                else ", ".join(rep["failures"])
+            )
             if hook_event == "PostToolUse" and touched_file is not None and fail_count >= 2:
                 reason += (
-                    f"; STOP_LOSS_TRIGGERED (2+ consecutive failures on {touched_file.name}): "
+                    f"\nSTOP_LOSS_TRIGGERED (2+ consecutive failures on {touched_file.name}): "
                     "stop patching the same symptom and load "
                     "skills/systematic-debugging/references/root-cause-checklist.md"
                 )
