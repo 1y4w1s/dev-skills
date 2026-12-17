@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
+import lang_lexer
 import repo_index
 
 try:
@@ -2528,20 +2529,12 @@ _BROWSER_JS_RE = re.compile(
 )
 
 
-def _strip_c_comments_keep_lines(text: str) -> str:
-    return re.sub(
-        r"//[^\n]*|/\*[\s\S]*?\*/",
-        lambda m: "\n" * m.group(0).count("\n"),
-        text,
-    )
+def _strip_c_comments_keep_lines(text: str, lang: str = "generic") -> str:
+    return lang_lexer.strip_comments_keep_lines(text, lang=lang)
 
 
-def _strip_c_strings_keep_lines(text: str) -> str:
-    return re.sub(
-        r'"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\\n])\'|`[^`]*`',
-        lambda m: "\n" * m.group(0).count("\n"),
-        text,
-    )
+def _strip_c_strings_keep_lines(text: str, lang: str = "generic") -> str:
+    return lang_lexer.mask_strings_keep_offsets(text, lang=lang)
 
 
 _AUTHZ_SEMANTIC_RE = re.compile(
@@ -2556,12 +2549,8 @@ _AUTHZ_SEMANTIC_RE = re.compile(
 )
 
 
-def _mask_c_strings_keep_offsets(text: str) -> str:
-    return re.sub(
-        r'"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\\n])\'|`[^`]*`',
-        lambda m: "".join("\n" if ch == "\n" else " " for ch in m.group(0)),
-        text,
-    )
+def _mask_c_strings_keep_offsets(text: str, lang: str = "generic") -> str:
+    return lang_lexer.mask_strings_keep_offsets(text, lang=lang)
 
 
 def _scan_go_rust(
@@ -2576,7 +2565,8 @@ def _scan_go_rust(
 ) -> list[Finding]:
     if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
         return []
-    text = _strip_c_comments_keep_lines(text)
+    lex_lang = "go" if ext == ".go" else "rust"
+    text = _strip_c_comments_keep_lines(text, lang=lex_lang)
     findings: list[Finding] = []
     if ext == ".go":
         local_defs = set(
@@ -2600,7 +2590,7 @@ def _scan_go_rust(
         )
 
     def _has_authz_call(snip: str) -> bool:
-        code_snip = _strip_c_strings_keep_lines(snip)
+        code_snip = _strip_c_strings_keep_lines(snip, lang=lex_lang)
         if _AUTHZ_SEMANTIC_RE.search(code_snip):
             return True
         if not repo_authz_helpers:
@@ -2738,7 +2728,7 @@ def _scan_java(
     norm = rel.replace("\\", "/").lower()
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
-    text = _strip_c_comments_keep_lines(text)
+    text = _strip_c_comments_keep_lines(text, lang="java")
     findings: list[Finding] = []
 
     def add(rule_id: str, line: int, detail: str) -> None:
@@ -2766,7 +2756,7 @@ def _scan_java(
         text,
     ):
         add("SEC_APP_INJECTION_SQL_OR_CMD", text[: m.start()].count("\n") + 1, "Java dynamic SQL")
-    masked = _mask_c_strings_keep_offsets(text)
+    masked = _mask_c_strings_keep_offsets(text, lang="java")
     class_m = re.search(r"\b(?:class|interface)\s+[A-Za-z_]\w*", masked)
     class_hdr = text[: class_m.start()] if class_m else ""
     class_authz = bool(

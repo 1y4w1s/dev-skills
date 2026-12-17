@@ -78,6 +78,50 @@ class TestLangLexer(unittest.TestCase):
         )
         self.assertEqual(lang_lexer.max_brace_nesting(src, "go"), 2)
 
+    def test_strip_comments_preserves_urls_in_strings_and_nested_rust_comments(self) -> None:
+        rs = (
+            'let url = "https://example.com/api"; // real comment\n'
+            'let raw = r#"// not a comment /* also not */"#;\n'
+            "/* outer /* inner */ still outer */ let x = 1;\n"
+        )
+        stripped = lang_lexer.strip_comments_keep_lines(rs, "rust")
+        self.assertIn('"https://example.com/api"', stripped)
+        self.assertNotIn("real comment", stripped)
+        self.assertIn('r#"// not a comment /* also not */"#', stripped)
+        self.assertNotIn("still outer", stripped)
+        self.assertIn("let x = 1;", stripped)
+        self.assertEqual(stripped.count("\n"), rs.count("\n"))
+
+    def test_mask_strings_preserves_offsets_and_rust_lifetimes(self) -> None:
+        rs = (
+            "// don't break on apostrophe in comment\n"
+            "fn borrow<'a, 'b>(x: &'a str, y: &'b str) -> &'a str {\n"
+            '    let s = "secret_value";\n'
+            "    let c = 'z';\n"
+            "    x\n"
+            "}\n"
+        )
+        masked = lang_lexer.mask_strings_keep_offsets(rs, "rust")
+        self.assertEqual(len(masked), len(rs))
+        self.assertIn("&'a str", masked)
+        self.assertIn("&'b str", masked)
+        self.assertNotIn("secret_value", masked)
+        self.assertNotIn("'z'", masked)
+
+    def test_js_for_await_and_awaited_calls(self) -> None:
+        js = (
+            "async function run(items) {\n"
+            "  for await (const item of items) {\n"
+            "    // await fetch(ignored)\n"
+            "    await prisma.user.findUnique({ where: { id: item } });\n"
+            "  }\n"
+            "}\n"
+        )
+        loops = list(lang_lexer.iter_loop_bodies(js, "js"))
+        self.assertEqual(len(loops), 1)
+        awaited = list(lang_lexer.iter_awaited_calls_in_tokens(loops[0][1]))
+        self.assertEqual(awaited, [("prisma.user.findUnique", 4)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1953,7 +1953,7 @@ def _scan_js_ts_file(
                 "Array.forEach(async ...) does not await callbacks; use for..of or Promise.all",
             )
         )
-    js_peak = _max_brace_nesting(cleaned)
+    js_peak = lang_lexer.max_brace_nesting(raw, "js")
     if js_peak > 6:
         findings.append(
             Finding(
@@ -1969,34 +1969,24 @@ def _scan_js_ts_file(
             )
         )
     js_imports = repo_index.resolve_js_imports(raw, rel_str) if repo_io_helpers else {}
-    js_loop_re = re.compile(r"\b(?:for|while)\s*\([^)]*\)\s*\{")
-    js_io_re = re.compile(
-        r"\bawait\s+(?:fetch|axios\.\w+|got|undici\.request|(?:db|prisma|pool)\.\w+)\s*\("
-    )
-    for m_lp in js_loop_re.finditer(cleaned):
-        if re.search(r"\b(?:retry|retries|backoff)\b", m_lp.group(0), re.I) or re.search(
+    is_seed = bool(re.search(r"(?:^|/)(?:setup|seed|migrate|migrations?)\.", rel_str, re.I))
+    for hdr_tokens, body_tokens in lang_lexer.iter_loop_bodies(raw, "js"):
+        hdr_text = " ".join(t.value for t in hdr_tokens)
+        if re.search(r"\b(?:retry|retries|backoff)\b", hdr_text, re.I) or re.search(
             r"\bfor\s*\(\s*(?:let|var)\s+(?:attempt|attempts)\s*=",
-            m_lp.group(0),
+            hdr_text,
             re.I,
         ):
             continue
-        b_start = m_lp.end() - 1
-        depth = 0
-        b_end = b_start
-        while b_end < len(cleaned):
-            ch = cleaned[b_end]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            b_end += 1
-        loop_body = cleaned[b_start : b_end + 1]
-        m_io = js_io_re.search(loop_body)
-        is_seed = bool(re.search(r"(?:^|/)(?:setup|seed|migrate|migrations?)\.", rel_str, re.I))
-        if m_io and not (is_seed and any(k in m_io.group(0) for k in ("db.", "prisma.", "pool."))):
-            line_no = cleaned[: b_start + m_io.start()].count("\n") + 1
+        matched_direct = False
+        for callee, line_no in lang_lexer.iter_awaited_calls_in_tokens(body_tokens):
+            is_direct_io = callee in ("fetch", "got", "undici.request") or callee.startswith(
+                ("axios.", "db.", "prisma.", "pool.")
+            )
+            if not is_direct_io:
+                continue
+            if is_seed and callee.startswith(("db.", "prisma.", "pool.")):
+                continue
             findings.append(
                 Finding(
                     "BE_N_PLUS_ONE_LOOP_IO",
@@ -2007,9 +1997,10 @@ def _scan_js_ts_file(
                     "sequential await I/O inside JS/TS loop",
                 )
             )
-        elif repo_io_helpers:
-            for cm in re.finditer(r"\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(", loop_body):
-                cname = cm.group(1)
+            matched_direct = True
+            break
+        if not matched_direct and repo_io_helpers:
+            for cname, line_no in lang_lexer.iter_calls_in_tokens(body_tokens, lang="js"):
                 head = cname.split(".")[0]
                 cands: set[str] = {cname}
                 if head in js_imports:
@@ -2017,7 +2008,6 @@ def _scan_js_ts_file(
                 if cur_module and "." not in cname:
                     cands.add(f"{cur_module}.{cname}")
                 if cands & repo_io_helpers:
-                    line_no = cleaned[: b_start + cm.start()].count("\n") + 1
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",

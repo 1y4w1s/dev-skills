@@ -366,8 +366,16 @@ def iter_loop_bodies(
             "for",
             "while",
         ):
-            if i + 1 < n and tokens[i + 1].value == "(":
-                close_p = _match_balanced(tokens, i + 1, "(", ")")
+            paren_idx = i + 1
+            if (
+                lang in ("js", "ts", "javascript", "typescript")
+                and tok.value == "for"
+                and paren_idx < n
+                and tokens[paren_idx].value == "await"
+            ):
+                paren_idx += 1
+            if paren_idx < n and tokens[paren_idx].value == "(":
+                close_p = _match_balanced(tokens, paren_idx, "(", ")")
                 if close_p != -1 and close_p + 1 < n and tokens[close_p + 1].value == "{":
                     end_b = _match_balanced(tokens, close_p + 1, "{", "}")
                     if end_b != -1:
@@ -423,3 +431,165 @@ def max_brace_nesting(source: str, lang: str = "generic") -> int:
         elif tok.value == "}" and depth > 0:
             depth -= 1
     return peak
+
+
+def iter_awaited_calls_in_tokens(tokens: Sequence[Token]) -> Iterator[tuple[str, int]]:
+    """Yield (dotted_callee, line) for JS/TS `await callee(...)` expressions."""
+    n = len(tokens)
+    for idx in range(n - 2):
+        tok = tokens[idx]
+        if tok.kind != "IDENT" or tok.value != "await":
+            continue
+        j = idx + 1
+        if j >= n or tokens[j].kind != "IDENT":
+            continue
+        parts = [tokens[j].value]
+        j += 1
+        while j + 1 < n and tokens[j].value == "." and tokens[j + 1].kind == "IDENT":
+            parts.append(tokens[j + 1].value)
+            j += 2
+        if j < n and tokens[j].value == "(":
+            yield ".".join(parts), tok.line
+
+
+def _scan_masked(source: str, lang: str, *, mask_comments: bool, mask_strings: bool) -> str:
+    """Single-pass O(N) masker preserving exact line numbers (and offsets when mask_strings)."""
+    out: list[str] = []
+    n = len(source)
+    i = 0
+    is_rust = lang == "rust"
+    is_go = lang == "go"
+    is_js = lang in {"js", "ts", "javascript", "typescript"}
+
+    def _emit_masked(seg: str) -> None:
+        out.append("".join("\n" if c == "\n" else " " for c in seg))
+
+    while i < n:
+        ch = source[i]
+        # Line comment //
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            nl = source.find("\n", i + 2)
+            end = n if nl == -1 else nl
+            seg = source[i:end]
+            if mask_comments:
+                out.append(" " * len(seg))
+            else:
+                out.append(seg)
+            i = end
+            continue
+        # Block comment /* ... */ (nested in Rust)
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            start = i
+            i += 2
+            depth = 1
+            while i < n and depth > 0:
+                if is_rust and source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            seg = source[start:i]
+            if mask_comments:
+                _emit_masked(seg)
+            else:
+                out.append(seg)
+            continue
+        # Rust raw string r#"..."# / br#"..."#
+        if is_rust and (
+            ch == "r" or (ch == "b" and i + 1 < n and source[i + 1] == "r")
+        ):
+            raw_res = _skip_rust_raw_string(source, i, 1)
+            if raw_res is not None:
+                end = raw_res[0]
+                seg = source[i:end]
+                if mask_strings:
+                    _emit_masked(seg)
+                else:
+                    out.append(seg)
+                i = end
+                continue
+        # Double-quoted string
+        if ch == '"':
+            start = i
+            i += 1
+            while i < n:
+                c = source[i]
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == '"':
+                    i += 1
+                    break
+                i += 1
+            seg = source[start:i]
+            if mask_strings:
+                _emit_masked(seg)
+            else:
+                out.append(seg)
+            continue
+        # Backtick raw/template string (Go / JS / TS)
+        if ch == "`" and (is_go or is_js):
+            start = i
+            i += 1
+            while i < n:
+                c = source[i]
+                if is_js and c == "\\":
+                    i += 2
+                    continue
+                if c == "`":
+                    i += 1
+                    break
+                i += 1
+            seg = source[start:i]
+            if mask_strings:
+                _emit_masked(seg)
+            else:
+                out.append(seg)
+            continue
+        # Single-quoted literal (or Rust lifetime)
+        if ch == "'":
+            if is_rust:
+                end, _ = _skip_rust_char_or_lifetime(source, i, 1)
+                seg = source[i:end]
+                is_char_lit = len(seg) >= 3 and seg.endswith("'")
+                if mask_strings and is_char_lit:
+                    _emit_masked(seg)
+                else:
+                    out.append(seg)
+                i = end
+                continue
+            start = i
+            i += 1
+            while i < n:
+                c = source[i]
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == "'" or c == "\n":
+                    if c == "'":
+                        i += 1
+                    break
+                i += 1
+            seg = source[start:i]
+            if mask_strings:
+                _emit_masked(seg)
+            else:
+                out.append(seg)
+            continue
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def strip_comments_keep_lines(source: str, lang: str = "generic") -> str:
+    """Replace // and /* */ comments with spaces/newlines while keeping strings intact."""
+    return _scan_masked(source, lang, mask_comments=True, mask_strings=False)
+
+
+def mask_strings_keep_offsets(source: str, lang: str = "generic") -> str:
+    """Replace string/char literals with spaces/newlines, preserving offsets and Rust lifetimes."""
+    return _scan_masked(source, lang, mask_comments=False, mask_strings=True)
