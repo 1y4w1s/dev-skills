@@ -318,6 +318,16 @@ def _norm_exclude_prefix(raw: str) -> str:
 
 
 _COMMON_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules"})
+_ALWAYS_SKIP_DIR_NAMES = frozenset({"site-packages", "vendor"})
+_ALWAYS_SKIP_DIR_PREFIXES = ("dist-", ".venv-", ".venv_", "venv-", "venv_")
+
+
+def _is_skipped_dir_part(name: str, skip_dirs: set[str] | frozenset[str]) -> bool:
+    return (
+        name in skip_dirs
+        or name in _ALWAYS_SKIP_DIR_NAMES
+        or name.startswith(_ALWAYS_SKIP_DIR_PREFIXES)
+    )
 
 
 @dataclass
@@ -441,7 +451,7 @@ def _walk_files_pruned_uncached(
                         continue
                     rel = raw.decode("utf-8", errors="replace").replace("\\", "/")
                     parts = rel.split("/")
-                    if any(pt in skip_dirs or pt.startswith("dist-") for pt in parts[:-1]):
+                    if any(_is_skipped_dir_part(pt, skip_dirs) for pt in parts[:-1]):
                         continue
                     if parts[-1].endswith((".min.js", ".min.css")):
                         continue
@@ -459,7 +469,11 @@ def _walk_files_pruned_uncached(
         rel_dir = "" if dp == root else dp.relative_to(root).as_posix()
         kept_dirs: list[str] = []
         for d in sorted(dirnames):
-            if d in skip_dirs or d.startswith("dist-") or (dp / d / "CACHEDIR.TAG").is_file():
+            if (
+                _is_skipped_dir_part(d, skip_dirs)
+                or (dp / d / "CACHEDIR.TAG").is_file()
+                or (dp / d / "pyvenv.cfg").is_file()
+            ):
                 continue
             if norm_excludes:
                 sub_rel = f"{rel_dir}/{d}" if rel_dir else d

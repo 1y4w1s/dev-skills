@@ -2153,6 +2153,12 @@ def _check_script_ui_lines(
         if re.search(
             r"\b(?:e|ev|event|evt)\.key\s*===?\s*[\x27\x22]Enter[\x27\x22]|\bkeyCode\s*===?\s*13\b",
             line,
+        ) and not re.search(
+            r"(?:[\x27\x22](?:\s|Space|Spacebar)[\x27\x22]\s*\|\|\s*"
+            r"(?:e|ev|event|evt)\.key\s*===?\s*[\x27\x22]Enter[\x27\x22]"
+            r"|[\x27\x22]Enter[\x27\x22]\s*\|\|\s*"
+            r"(?:e|ev|event|evt)\.key\s*===?\s*[\x27\x22](?:\s|Space|Spacebar)[\x27\x22])",
+            line,
         ):
             win = chr(10).join(lines[max(0, idx - 6) : min(len(lines), idx + 5)])
             if re.search(

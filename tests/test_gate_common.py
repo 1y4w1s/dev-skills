@@ -198,6 +198,25 @@ class GateCommonTests(unittest.TestCase):
             self.assertIn("pytest", ctx["test_frameworks"])
             self.assertEqual(gate_common.load_repo_config(repo), {"profile": "lite"})
 
+    def test_walk_files_pruned_skips_named_venvs_site_packages_and_vendor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("x = 1\n", encoding="utf-8")
+            for skip_rel in (
+                ".venv-mcp/Lib/site-packages/pkg.py",
+                "venv_dev/lib/mod.py",
+                "vendor/third_party/lib.py",
+                "custom_env/lib/tool.py",
+            ):
+                fp = root / skip_rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("x = 2\n", encoding="utf-8")
+            (root / "custom_env" / "pyvenv.cfg").write_text("home = /usr\n", encoding="utf-8")
+
+            files = gate_common.walk_files_pruned(root, {".git", ".venv", "venv"})
+            rels = [p.relative_to(root).as_posix() for p in files]
+            self.assertEqual(rels, ["app.py"])
+
 
 if __name__ == "__main__":
     unittest.main()

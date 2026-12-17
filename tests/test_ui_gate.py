@@ -1203,6 +1203,35 @@ class TestUiGate(unittest.TestCase):
             self.assertIn("status", entry)
             self.assertIn(f'id="{entry["id"].lower()}"', rules_md)
 
+    def test_wai_aria_space_or_enter_activation_not_flagged_as_ime_unsafe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = Path(tmp) / "keys.js"
+            ok.write_text(
+                "el.addEventListener('keydown', (e) => {\n"
+                "  if (e.key === ' ' || e.key === 'Enter') {\n"
+                "    e.preventDefault();\n"
+                "    activate(e.target);\n"
+                "  }\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(ui_gate.check_path(ok, lang="en"), [])
+
+            bad = Path(tmp) / "chat.js"
+            bad.write_text(
+                "input.addEventListener('keydown', (e) => {\n"
+                "  if (e.key === 'Enter') {\n"
+                "    e.preventDefault();\n"
+                "    handleSubmit();\n"
+                "  }\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [f.rule_id for f in ui_gate.check_path(bad, lang="en")],
+                ["UI_IME_ENTER_UNSAFE"],
+            )
+
     def test_high_risk_form_guard_catches_number_money_and_loading_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "BadPay.tsx"
