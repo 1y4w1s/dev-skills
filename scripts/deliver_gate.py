@@ -1323,6 +1323,10 @@ def _run_deliver_gate_inner(
         import repo_index
 
         pre_idx = repo_index.build_repo_index(root.parent, cache_only=cache_only_index)
+    elif not is_single and not diff_active:
+        import repo_index
+
+        pre_idx = repo_index.build_repo_index(root, cache_only=cache_only_index)
 
     def _scan_diff_gate(
         gate_mod: Any,

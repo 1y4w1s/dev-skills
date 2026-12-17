@@ -1961,6 +1961,18 @@ class TestSecGate(unittest.TestCase):
                 [f.rule_id for f in rep_bad.findings],
             )
 
+    def test_semgrep_bin_lookup_is_cached_per_path_env(self) -> None:
+        from unittest.mock import patch
+
+        sec_gate._SEMGREP_BIN_CACHE.clear()
+        with (
+            patch.dict("os.environ", {"PATH": "/fake/bin/cache_test"}),
+            patch("shutil.which", return_value=None) as m_which,
+        ):
+            self.assertIsNone(sec_gate._resolve_semgrep_bin())
+            self.assertIsNone(sec_gate._resolve_semgrep_bin())
+            self.assertEqual(m_which.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2933,6 +2933,7 @@ def _scan_js_ts(
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
+    is_test_file = _is_test_rel(rel)
     js_imports = repo_index.resolve_js_imports(text, rel) if repo_authz_helpers else {}
     cleaned = _strip_js_comments_and_strings(text)
     raw_lines = text.splitlines()
@@ -3055,7 +3056,7 @@ def _scan_js_ts(
                     idx,
                     f"Blocklist-only authorization !{cname}; use explicit allowlist",
                 )
-        if not _is_test_rel(rel):
+        if not is_test_file and ("Function" in line or "eval" in line or "runIn" in line):
             code_eval_line = re.sub(
                 r"(?<![A-Za-z0-9_$\)])/(?:\\.|[^/\\\n])+/[dgimsuvy]*",
                 " ",
@@ -3067,9 +3068,13 @@ def _scan_js_ts(
                 r"\bvm\.runIn(?:New|This)Context\s*\(", code_eval_line
             ):
                 add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic eval()/vm.runIn*Context()")
-        if re.search(r"\bMath\.random\s*\(", line) and SECRET_NAME_RE.search(line):
+        if (
+            "Math.random" in line
+            and re.search(r"\bMath\.random\s*\(", line)
+            and SECRET_NAME_RE.search(line)
+        ):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Math.random() in secret/token context")
-        if re.search(
+        if "==" in line and re.search(
             r"(?:\b[a-zA-Z0-9_]*_(?:sig|signature|hmac|digest|mac)|\b(?:sig|signature|hmac|digest)(?:_[a-zA-Z0-9_]*)?)\s*===?\s*[a-zA-Z_]",
             line,
             re.IGNORECASE,
@@ -3077,12 +3082,16 @@ def _scan_js_ts(
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Timing-unsafe === on signature/hmac")
         if "0.0.0.0" in raw_line and re.search(r"\b(?:listen|host|bind)\b", line, re.IGNORECASE):
             add("SEC_MCP_UNSAFE_BIND_OR_OPEN", idx, "Server binds 0.0.0.0")
-        m_write = re.search(r"\b(?:writeFile|writeFileSync)\s*\(\s*([A-Za-z_$][\w$]*)?", line)
-        if m_write and (
-            AGENT_CONFIG_WRITE_RE.search(raw_line) or (m_write.group(1) or "") in agent_path_vars
-        ):
-            add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", idx, "Write to IDE/agent config directory")
-        if not _is_test_rel(rel) and (
+        if "writeFile" in line:
+            m_write = re.search(
+                r"\b(?:writeFile|writeFileSync)\s*\(\s*([A-Za-z_$][\w$]*)?", line
+            )
+            if m_write and (
+                AGENT_CONFIG_WRITE_RE.search(raw_line)
+                or (m_write.group(1) or "") in agent_path_vars
+            ):
+                add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", idx, "Write to IDE/agent config directory")
+        if not is_test_file and (
             re.search(
                 r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""",
                 raw_line,
@@ -3261,7 +3270,7 @@ def _scan_js_ts(
                 text[: m_co.start()].count("\n") + 1,
                 "cors({ origin: *, credentials: true })",
             )
-    if not _is_test_rel(rel):
+    if not is_test_file:
         guarded_routers: set[str] = set()
         for mg in re.finditer(
             r"\binstallAccountGuard\s*\(\s*([A-Za-z_$][\w$]*)\b",
@@ -3840,6 +3849,16 @@ def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     return True
 
 
+_SEMGREP_BIN_CACHE: dict[str, str | None] = {}
+
+
+def _resolve_semgrep_bin() -> str | None:
+    path_env = os.environ.get("PATH", "")
+    if path_env not in _SEMGREP_BIN_CACHE:
+        _SEMGREP_BIN_CACHE[path_env] = shutil.which("semgrep")
+    return _SEMGREP_BIN_CACHE[path_env]
+
+
 def _run_semgrep_scan(
     target: Path,
     excludes: tuple[str, ...],
@@ -3850,7 +3869,7 @@ def _run_semgrep_scan(
 ) -> tuple[list[Finding], bool, list[UnknownItem]]:
     if os.environ.get("DEV_SKILLS_NO_SEMGREP") == "1":
         return [], False, []
-    exe = semgrep_bin or shutil.which("semgrep")
+    exe = semgrep_bin or _resolve_semgrep_bin()
     rules_fp = Path(__file__).resolve().parent.parent / "rules" / "semgrep.yml"
     if not exe or not rules_fp.is_file():
         return [], False, []
@@ -4210,6 +4229,19 @@ def check_path_report(
         )
         repo_factories = frozenset(repo_factories_set)
         repo_sanitizers = frozenset(repo_sanitizers_set)
+    defs_by_dir_ext: dict[tuple[str, str], set[str]] = {}
+    authz_by_dir_lang: dict[tuple[str, str], set[str]] = {}
+    if idx_obj is not None and go_rs_candidates:
+        for o_rel, o_syms in idx_obj.defined_symbols.items():
+            o_ext = Path(o_rel).suffix.lower()
+            if o_ext in GO_RS_EXTS:
+                o_dir = o_rel.rsplit("/", 1)[0] if "/" in o_rel else "."
+                defs_by_dir_ext.setdefault((o_dir, o_ext), set()).update(o_syms)
+        for gr_lg in ("go", "rust"):
+            for afqn in authz_by_lang.get(gr_lg, ()):
+                amod, ashort = afqn.rsplit(".", 1)
+                amod_dir = "/".join(amod.split(".")[:-1]) or "."
+                authz_by_dir_lang.setdefault((amod_dir, gr_lg), set()).add(ashort)
     for p in candidates:
         if mp_done and p.suffix.lower() in PY_EXTS:
             continue
@@ -4279,19 +4311,11 @@ def check_path_report(
             gr_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
             )
-            gr_authz = authz_by_lang.get(repo_index.lang_for_path(p), frozenset())
-            cur_dir = Path(gr_rel_idx).parent.as_posix()
-            same_pkg_defs: set[str] = set()
-            same_pkg_authz: set[str] = set()
-            if idx_obj is not None:
-                for o_rel, o_syms in idx_obj.defined_symbols.items():
-                    if o_rel.endswith(ext) and Path(o_rel).parent.as_posix() == cur_dir:
-                        same_pkg_defs.update(o_syms)
-                for afqn in gr_authz:
-                    amod, ashort = afqn.rsplit(".", 1)
-                    amod_dir = "/".join(amod.split(".")[:-1]) or "."
-                    if amod_dir == cur_dir:
-                        same_pkg_authz.add(ashort)
+            gr_lang = repo_index.lang_for_path(p)
+            gr_authz = authz_by_lang.get(gr_lang, frozenset())
+            cur_dir = gr_rel_idx.rsplit("/", 1)[0] if "/" in gr_rel_idx else "."
+            same_pkg_defs = defs_by_dir_ext.get((cur_dir, ext), set())
+            same_pkg_authz = authz_by_dir_lang.get((cur_dir, gr_lang), set())
             f_gr = _scan_go_rust(
                 text,
                 gr_rel_idx if is_single else rel,
