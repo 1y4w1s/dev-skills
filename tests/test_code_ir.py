@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import code_ir  # noqa: E402
+
+
+class TestCodeIR(unittest.TestCase):
+    def test_js_multi_hop_taint_and_sanitizer_kill(self) -> None:
+        js = (
+            "router.get('/proxy', async (req, res) => {\n"
+            "  const raw = req.query.url;\n"
+            "  const target = raw;\n"
+            "  await fetch(target);\n"
+            "  const safeId = parseInt(req.query.id, 10);\n"
+            "  await db.query(safeId);\n"
+            "});\n"
+        )
+        fns = code_ir.extract_functions(js, "js")
+        self.assertEqual(len(fns), 1)
+        self.assertTrue(fns[0].is_route_handler)
+        df = code_ir.analyze_function_dataflow(fns[0])
+        self.assertEqual(len(df.flows), 1)
+        self.assertEqual(df.flows[0].sink_kind, "ssrf")
+        self.assertEqual(df.flows[0].sink_call, "fetch")
+        self.assertIn("target", df.flows[0].chain)
+
+    def test_go_method_receiver_taint_and_long_body_authz(self) -> None:
+        padding = "    _ = x\n" * 200  # > 1,600 chars, beyond old 900-char regex window
+        go_src = (
+            "package api\n"
+            "func (s *Server) DeleteOrder(w http.ResponseWriter, r *http.Request) {\n"
+            '    cmd := r.URL.Query().Get("cmd")\n'
+            '    exec.Command("sh", "-c", cmd)\n'
+            f"{padding}"
+            "    if !checkOwner(r, current_user) {\n"
+            "        w.WriteHeader(403)\n"
+            "        return\n"
+            "    }\n"
+            "}\n"
+        )
+        fns = code_ir.extract_functions(go_src, "go")
+        self.assertEqual(len(fns), 1)
+        self.assertEqual(fns[0].name, "DeleteOrder")
+        self.assertTrue(fns[0].is_route_handler)
+        df = code_ir.analyze_function_dataflow(fns[0])
+        self.assertTrue(df.has_authz)
+        self.assertTrue(any(f.sink_kind == "cmd" for f in df.flows))
+
+    def test_java_annotations_and_preauthorize(self) -> None:
+        java_src = (
+            "public class OrderController {\n"
+            '    @DeleteMapping("/orders/{id}")\n'
+            '    @PreAuthorize("hasRole(\'ADMIN\')")\n'
+            "    public void deleteOrder(@PathVariable String id) {\n"
+            "        String q = id;\n"
+            "        stmt.executeUpdate(q);\n"
+            "    }\n"
+            "}\n"
+        )
+        fns = code_ir.extract_functions(java_src, "java")
+        self.assertEqual(len(fns), 1)
+        self.assertEqual(fns[0].name, "deleteOrder")
+        self.assertTrue(fns[0].is_route_handler)
+        df = code_ir.analyze_function_dataflow(fns[0])
+        self.assertTrue(df.has_authz)
+        self.assertTrue(any(f.sink_kind == "sql" for f in df.flows))
+
+    def test_rust_route_attr_and_command_taint(self) -> None:
+        rs_src = (
+            '#[post("/exec")]\n'
+            "pub async fn run_cmd(Query(arg): Query<String>) {\n"
+            "    let target = arg;\n"
+            "    Command::new(target);\n"
+            "}\n"
+        )
+        fns = code_ir.extract_functions(rs_src, "rust")
+        self.assertEqual(len(fns), 1)
+        self.assertEqual(fns[0].name, "run_cmd")
+        self.assertTrue(fns[0].is_route_handler)
+        df = code_ir.analyze_function_dataflow(fns[0])
+        self.assertFalse(df.has_authz)
+        self.assertTrue(any(f.sink_kind == "cmd" for f in df.flows))
+
+
+if __name__ == "__main__":
+    unittest.main()

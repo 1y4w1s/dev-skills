@@ -43,6 +43,8 @@ class Token:
     kind: str  # IDENT | PUNCT | OP | NUM
     value: str
     line: int
+    start: int = 0
+    end: int = 0
 
 
 def _skip_rust_raw_string(src: str, pos: int, line: int) -> tuple[int, int] | None:
@@ -200,7 +202,7 @@ def tokenize(source: str, lang: str = "generic") -> list[Token]:
                 source[i].isalnum() or source[i] == "_" or (is_js and source[i] == "$")
             ):
                 i += 1
-            tokens.append(Token("IDENT", source[start:i], line))
+            tokens.append(Token("IDENT", source[start:i], line, start, i))
             continue
         # Number
         if ch.isdigit():
@@ -208,23 +210,23 @@ def tokenize(source: str, lang: str = "generic") -> list[Token]:
             i += 1
             while i < n and (source[i].isalnum() or source[i] in "._"):
                 i += 1
-            tokens.append(Token("NUM", source[start:i], line))
+            tokens.append(Token("NUM", source[start:i], line, start, i))
             continue
         # Two-char punctuation / operators
         if i + 1 < n:
             two = source[i : i + 2]
             if two == "::":
-                tokens.append(Token("PUNCT", "::", line))
+                tokens.append(Token("PUNCT", "::", line, i, i + 2))
                 i += 2
                 continue
             if two in ("->", "=>", ":=", "&&", "||", "==", "!=", "<=", ">="):
-                tokens.append(Token("OP", two, line))
+                tokens.append(Token("OP", two, line, i, i + 2))
                 i += 2
                 continue
         if ch in "{}()[];,.:<>":
-            tokens.append(Token("PUNCT", ch, line))
+            tokens.append(Token("PUNCT", ch, line, i, i + 1))
         else:
-            tokens.append(Token("OP", ch, line))
+            tokens.append(Token("OP", ch, line, i, i + 1))
         i += 1
 
     return tokens

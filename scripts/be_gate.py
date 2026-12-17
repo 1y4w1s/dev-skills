@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+import code_ir
 import gate_common
 import lang_lexer
 import repo_index
@@ -2135,26 +2136,34 @@ def _scan_js_ts_file(
                     "child_process call missing timeout option",
                 )
             )
-    for m_bf in re.finditer(
-        r"(?:async\s+function|function)\s+(?:advance|poll|worker|processBatch|runBatch|sweep|drain|tick)\w*\s*\(",
-        cleaned,
-        re.I,
-    ):
-        win = cleaned[m_bf.end() : m_bf.end() + 1800]
-        m_lp = re.search(r"\bfor\s*(?:await\s*)?\([^)]+\)\s*\{", win)
-        if m_lp:
-            lp_body = win[m_lp.end() : m_lp.end() + 900]
-            if re.search(r"\bawait\s+", lp_body) and not re.search(r"\btry\s*\{", lp_body):
+    _batch_fn_re = re.compile(
+        r"^(?:advance|poll|worker|processBatch|runBatch|sweep|drain|tick)", re.I
+    )
+    for fn_unit in code_ir.extract_functions(raw, "js"):
+        if not _batch_fn_re.match(fn_unit.name):
+            continue
+        for hdr_toks, body_toks in lang_lexer.iter_loop_bodies(fn_unit.body_text, "js"):
+            has_await = any(t.kind == "IDENT" and t.value == "await" for t in body_toks)
+            has_try = any(
+                t.kind == "IDENT"
+                and t.value == "try"
+                and idx + 1 < len(body_toks)
+                and body_toks[idx + 1].value == "{"
+                for idx, t in enumerate(body_toks)
+            )
+            if has_await and not has_try:
+                lp_line = fn_unit.start_line + (hdr_toks[0].line - 1 if hdr_toks else 0)
                 findings.append(
                     Finding(
                         "BE_BATCH_UNISOLATED_LOOP",
                         "error",
                         rel_str,
-                        cleaned[: m_bf.start() + m_lp.start()].count("\n") + 1,
+                        lp_line,
                         messages["BE_BATCH_UNISOLATED_LOOP"],
                         "worker/batch loop without per-item try/catch",
                     )
                 )
+                break
     for m_rl in re.finditer(
         r"(?:res\.(?:status\(\d+\)\.)?(?:json|send)|NextResponse\.json|Response\.json)\s*\([^;\n]{0,200}(?:err\.message|error\.message|err\.stack|error\.stack|String\(err\)|String\(error\))",
         cleaned,

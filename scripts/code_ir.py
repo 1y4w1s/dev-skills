@@ -1,0 +1,710 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import lang_lexer
+from lang_lexer import Token
+
+_JS_LANGS = frozenset({"js", "ts", "javascript", "typescript"})
+_NON_FUNC_KEYWORDS = frozenset(
+    {
+        "if",
+        "else",
+        "for",
+        "while",
+        "switch",
+        "catch",
+        "synchronized",
+        "return",
+        "new",
+        "throw",
+        "case",
+        "default",
+        "do",
+        "try",
+        "finally",
+        "class",
+        "interface",
+        "enum",
+        "record",
+        "struct",
+        "match",
+    }
+)
+_ROUTE_METHODS = frozenset(
+    {"get", "post", "put", "delete", "patch", "all", "use", "handle", "handlefunc"}
+)
+_JAVA_ROUTE_ANNOS = frozenset(
+    {"GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping", "RequestMapping"}
+)
+_RUST_ROUTE_ATTRS = frozenset({"get", "post", "put", "delete", "patch", "route"})
+
+_AUTHZ_SEMANTIC_RE = re.compile(
+    r"\b(?:current_user|actor_id|owner_id|tenant_id|forbidden|unauthorized|"
+    r"StatusForbidden|StatusUnauthorized|HttpStatus\.(?:FORBIDDEN|UNAUTHORIZED)|"
+    r"SC_(?:FORBIDDEN|UNAUTHORIZED)|StatusCode::(?:FORBIDDEN|UNAUTHORIZED)|"
+    r"AccessDenied(?:Exception)?|SecurityContextHolder)\b"
+    r"|@(?:PreAuthorize|Secured|RolesAllowed)\b"
+    r"|\.(?:status|sendStatus|WriteHeader)\s*\(\s*40[13]\s*\)"
+    r"|\bhttp\.Error\s*\([^)]*,\s*40[13]\s*\)",
+    re.I,
+)
+
+_TAINT_SOURCE_PATTERNS = (
+    re.compile(r"\breq\.(?:query|params|body|headers|cookies)\b"),
+    re.compile(r"\brequest\.(?:query|params|body|headers|args|form|json|url)\b", re.I),
+    re.compile(r"\b(?:searchParams|URLSearchParams)\b.*\bget\b"),
+    re.compile(r"\br\.(?:URL\.Query|FormValue|PostFormValue|PathValue|Header\.Get)\b"),
+    re.compile(r"\bc\.(?:Query|Param|DefaultQuery|PostForm|GetHeader|Params|QueryParam)\b"),
+    re.compile(r"\b(?:getParameter|getHeader|getQueryString|getPathInfo)\b"),
+)
+
+_SANITIZER_CALLS = frozenset(
+    {
+        "parseInt",
+        "parseFloat",
+        "Number",
+        "Boolean",
+        "encodeURIComponent",
+        "encodeURI",
+        "escape",
+        "sanitize",
+        "validateUrl",
+        "validate_url",
+        "isAllowedUrl",
+        "allowlist",
+        "Clean",
+        "Base",
+        "basename",
+        "Atoi",
+        "ParseInt",
+        "ParseUint",
+        "ParseBool",
+        "valueOf",
+        "parseLong",
+        "UUID",
+    }
+)
+
+_SINK_MAP: dict[str, str] = {
+    # Command execution
+    "exec": "cmd",
+    "execSync": "cmd",
+    "child_process.exec": "cmd",
+    "child_process.execSync": "cmd",
+    "cp.exec": "cmd",
+    "cp.execSync": "cmd",
+    "exec.Command": "cmd",
+    "exec.CommandContext": "cmd",
+    "Command.new": "cmd",
+    "Runtime.exec": "cmd",
+    # SQL execution
+    "db.query": "sql",
+    "db.Query": "sql",
+    "db.Exec": "sql",
+    "pool.query": "sql",
+    "conn.query": "sql",
+    "stmt.executeQuery": "sql",
+    "stmt.executeUpdate": "sql",
+    "statement.executeQuery": "sql",
+    "statement.executeUpdate": "sql",
+    "prisma.$queryRawUnsafe": "sql",
+    "prisma.$executeRawUnsafe": "sql",
+    # SSRF / outbound HTTP
+    "fetch": "ssrf",
+    "axios.get": "ssrf",
+    "axios.post": "ssrf",
+    "axios.request": "ssrf",
+    "got": "ssrf",
+    "http.Get": "ssrf",
+    "http.Post": "ssrf",
+    "http.NewRequest": "ssrf",
+    "reqwest.get": "ssrf",
+    # Code eval
+    "eval": "eval",
+    "vm.runInNewContext": "eval",
+    "vm.runInThisContext": "eval",
+    # Path / file access
+    "fs.readFile": "path",
+    "fs.readFileSync": "path",
+    "fs.writeFile": "path",
+    "fs.writeFileSync": "path",
+    "os.ReadFile": "path",
+    "os.Open": "path",
+    "fs.read_to_string": "path",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionUnit:
+    name: str
+    lang: str
+    start_line: int
+    end_line: int
+    body_start: int
+    body_end: int
+    header_text: str
+    body_text: str
+    body_tokens: tuple[Token, ...]
+    params: tuple[str, ...]
+    decorators: tuple[str, ...]
+    is_route_handler: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TaintFlow:
+    sink_kind: str
+    sink_call: str
+    line: int
+    source_var: str
+    chain: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DataflowSummary:
+    bindings: dict[str, tuple[str, int]]
+    tainted_vars: dict[str, tuple[str, ...]]
+    flows: tuple[TaintFlow, ...]
+    has_authz: bool
+    calls: tuple[tuple[str, int], ...]
+
+
+def _match_balanced(tokens: Sequence[Token], start_idx: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    for idx in range(start_idx, len(tokens)):
+        v = tokens[idx].value
+        if v == open_ch:
+            depth += 1
+        elif v == close_ch:
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _extract_param_names(param_tokens: Sequence[Token], lang: str) -> tuple[str, ...]:
+    """Extract parameter identifier names from a tokenized parameter list."""
+    params: list[str] = []
+    # Split on top-level commas
+    seg: list[Token] = []
+    depth = 0
+
+    def _flush() -> None:
+        if not seg:
+            return
+        idents = [t.value for t in seg if t.kind == "IDENT"]
+        if not idents:
+            return
+        if lang == "go":
+            # Go: `name Type` or `a, b Type` -> first ident
+            params.append(idents[0])
+        elif lang == "rust":
+            # Rust: `mut name: Type` or `Path(id): Path<u64>`
+            for idx, tok in enumerate(seg):
+                if tok.kind == "IDENT" and tok.value not in ("mut", "ref", "self"):
+                    if idx + 1 < len(seg) and seg[idx + 1].value == "(":
+                        # Destructured extractor like Path(id) -> grab inner ident
+                        inner = [
+                            t.value
+                            for t in seg[idx + 2 :]
+                            if t.kind == "IDENT" and t.value not in ("mut", "ref")
+                        ]
+                        if inner:
+                            params.append(inner[0])
+                            return
+                    params.append(tok.value)
+                    return
+        elif lang == "java":
+            # Java: `@Anno Type name` -> last ident
+            params.append(idents[-1])
+        else:
+            # JS/TS: `name: Type = default` -> first ident
+            params.append(idents[0])
+
+    for tok in param_tokens:
+        if tok.value in ("(", "[", "<", "{"):
+            depth += 1
+            seg.append(tok)
+        elif tok.value in (")", "]", ">", "}"):
+            if depth > 0:
+                depth -= 1
+            seg.append(tok)
+        elif tok.value == "," and depth == 0:
+            _flush()
+            seg = []
+        else:
+            seg.append(tok)
+    _flush()
+    return tuple(params)
+
+
+def _collect_leading_decorators(
+    source: str, sig_start_offset: int, lang: str
+) -> tuple[str, ...]:
+    """Collect Java @Annotations or Rust #[attrs] immediately preceding a function."""
+    line_start = source.rfind("\n", 0, sig_start_offset)
+    if line_start == -1:
+        return ()
+    prefix = source[max(0, line_start - 600) : line_start]
+    lines = prefix.splitlines()
+    collected: list[str] = []
+    for raw_ln in reversed(lines):
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("//"):
+            continue
+        if lang == "java" and ln.startswith("@"):
+            collected.append(ln)
+            continue
+        if lang == "rust" and ln.startswith("#["):
+            collected.append(ln)
+            continue
+        break
+    collected.reverse()
+    return tuple(collected)
+
+
+def extract_functions(source: str, lang: str) -> list[FunctionUnit]:
+    """Extract functions, methods, and route handlers with exact `{...}` boundaries."""
+    tokens = lang_lexer.tokenize(source, lang=lang)
+    n = len(tokens)
+    units: list[FunctionUnit] = []
+    seen_bodies: set[tuple[int, int]] = set()
+    i = 0
+
+    def _add_unit(
+        name: str,
+        start_tok: Token,
+        brace_idx: int,
+        end_brace_idx: int,
+        param_tokens: Sequence[Token],
+        decorators: tuple[str, ...],
+        is_route: bool,
+    ) -> None:
+        b_start = tokens[brace_idx].start
+        b_end = tokens[end_brace_idx].end
+        if (b_start, b_end) in seen_bodies:
+            return
+        seen_bodies.add((b_start, b_end))
+        units.append(
+            FunctionUnit(
+                name=name,
+                lang=lang,
+                start_line=start_tok.line,
+                end_line=tokens[end_brace_idx].line,
+                body_start=b_start,
+                body_end=b_end,
+                header_text=source[start_tok.start : b_start].strip(),
+                body_text=source[b_start:b_end],
+                body_tokens=tuple(tokens[brace_idx + 1 : end_brace_idx]),
+                params=_extract_param_names(param_tokens, lang),
+                decorators=decorators,
+                is_route_handler=is_route,
+            )
+        )
+
+    while i < n:
+        tok = tokens[i]
+        if lang == "go" and tok.kind == "IDENT" and tok.value == "func":
+            j = i + 1
+            # Optional method receiver: func (r *Recv) Name(...)
+            if j < n and tokens[j].value == "(":
+                close_r = _match_balanced(tokens, j, "(", ")")
+                if close_r != -1 and close_r + 1 < n and tokens[close_r + 1].kind == "IDENT":
+                    j = close_r + 1
+            if j < n and tokens[j].kind == "IDENT":
+                fname = tokens[j].value
+                p_open = j + 1
+            else:
+                fname = "<func>"
+                p_open = j
+            if p_open < n and tokens[p_open].value == "(":
+                p_close = _match_balanced(tokens, p_open, "(", ")")
+                if p_close != -1:
+                    k = p_close + 1
+                    p_d = 0
+                    while k < n:
+                        v = tokens[k].value
+                        if v == "(":
+                            p_d += 1
+                        elif v == ")" and p_d > 0:
+                            p_d -= 1
+                        elif p_d == 0 and v == "{":
+                            break
+                        elif p_d == 0 and v == ";":
+                            k = n
+                            break
+                        k += 1
+                    if k < n and tokens[k].value == "{":
+                        end_b = _match_balanced(tokens, k, "{", "}")
+                        if end_b != -1:
+                            param_slice = tokens[p_open + 1 : p_close]
+                            hdr_str = source[tok.start : tokens[k].start]
+                            is_route = (
+                                "http.ResponseWriter" in hdr_str
+                                or "*gin.Context" in hdr_str
+                                or "echo.Context" in hdr_str
+                                or "*fiber.Ctx" in hdr_str
+                            )
+                            _add_unit(fname, tok, k, end_b, param_slice, (), is_route)
+            i += 1
+            continue
+
+        if lang == "rust" and tok.kind == "IDENT" and tok.value == "fn":
+            if i + 1 < n and tokens[i + 1].kind == "IDENT":
+                fname = tokens[i + 1].value
+                j = i + 2
+                # Skip optional generics <...>
+                if j < n and tokens[j].value == "<":
+                    g_depth = 1
+                    j += 1
+                    while j < n and g_depth > 0:
+                        if tokens[j].value == "<":
+                            g_depth += 1
+                        elif tokens[j].value == ">":
+                            g_depth -= 1
+                        j += 1
+                if j < n and tokens[j].value == "(":
+                    p_close = _match_balanced(tokens, j, "(", ")")
+                    if p_close != -1:
+                        k = p_close + 1
+                        while k < n and tokens[k].value not in ("{", ";"):
+                            k += 1
+                        if k < n and tokens[k].value == "{":
+                            end_b = _match_balanced(tokens, k, "{", "}")
+                            if end_b != -1:
+                                decs = _collect_leading_decorators(source, tok.start, "rust")
+                                is_route = any(
+                                    any(f"#[{m}(" in d or f"::{m}(" in d for m in _RUST_ROUTE_ATTRS)
+                                    for d in decs
+                                )
+                                _add_unit(
+                                    fname,
+                                    tok,
+                                    k,
+                                    end_b,
+                                    tokens[j + 1 : p_close],
+                                    decs,
+                                    is_route,
+                                )
+            i += 1
+            continue
+
+        if lang == "java" and tok.kind == "IDENT" and tok.value not in _NON_FUNC_KEYWORDS:
+            if (
+                i + 1 < n
+                and tokens[i + 1].value == "("
+                and i > 0
+                and tokens[i - 1].kind == "IDENT"
+                and tokens[i - 1].value not in _NON_FUNC_KEYWORDS
+                and tokens[i - 1].value not in ("new", "return", "throw")
+            ):
+                p_close = _match_balanced(tokens, i + 1, "(", ")")
+                if p_close != -1:
+                    k = p_close + 1
+                    if k < n and tokens[k].kind == "IDENT" and tokens[k].value == "throws":
+                        while k < n and tokens[k].value not in ("{", ";"):
+                            k += 1
+                    if k < n and tokens[k].value == "{":
+                        end_b = _match_balanced(tokens, k, "{", "}")
+                        if end_b != -1:
+                            sig_start = tokens[i - 1]
+                            decs = _collect_leading_decorators(source, sig_start.start, "java")
+                            is_route = any(
+                                any(f"@{ann}" in d for ann in _JAVA_ROUTE_ANNOS) for d in decs
+                            )
+                            _add_unit(
+                                tok.value,
+                                sig_start,
+                                k,
+                                end_b,
+                                tokens[i + 2 : p_close],
+                                decs,
+                                is_route,
+                            )
+            i += 1
+            continue
+
+        if lang in _JS_LANGS:
+            # 1) function name(...) { ... }
+            if tok.kind == "IDENT" and tok.value == "function":
+                j = i + 1
+                if j < n and tokens[j].value == "*":
+                    j += 1
+                if j < n and tokens[j].kind == "IDENT":
+                    fname = tokens[j].value
+                    p_open = j + 1
+                else:
+                    fname = "<function>"
+                    p_open = j
+                if p_open < n and tokens[p_open].value == "(":
+                    p_close = _match_balanced(tokens, p_open, "(", ")")
+                    if p_close != -1:
+                        k = p_close + 1
+                        while k < n and tokens[k].value not in ("{", ";"):
+                            k += 1
+                        if k < n and tokens[k].value == "{":
+                            end_b = _match_balanced(tokens, k, "{", "}")
+                            if end_b != -1:
+                                _add_unit(
+                                    fname,
+                                    tok,
+                                    k,
+                                    end_b,
+                                    tokens[p_open + 1 : p_close],
+                                    (),
+                                    False,
+                                )
+                i += 1
+                continue
+            # 2) Arrow function: (...) => { ... } (named or route callback)
+            if tok.value == "=>" and i + 1 < n and tokens[i + 1].value == "{":
+                end_b = _match_balanced(tokens, i + 1, "{", "}")
+                if end_b != -1 and i > 0:
+                    p_close = i - 1
+                    # Skip optional TypeScript return type `: Promise<void>`
+                    if tokens[p_close].value != ")":
+                        scan_p = p_close
+                        while scan_p > 0 and tokens[scan_p].value not in (")", ";", "{", "}"):
+                            scan_p -= 1
+                        if tokens[scan_p].value == ")":
+                            p_close = scan_p
+                    param_slice: Sequence[Token] = ()
+                    start_tok = tok
+                    fname = "<arrow>"
+                    is_route = False
+                    if tokens[p_close].value == ")":
+                        # Find matching '(' backwards
+                        d = 0
+                        p_open = -1
+                        for back in range(p_close, max(-1, p_close - 60), -1):
+                            if tokens[back].value == ")":
+                                d += 1
+                            elif tokens[back].value == "(":
+                                d -= 1
+                                if d == 0:
+                                    p_open = back
+                                    break
+                        if p_open != -1:
+                            param_slice = tokens[p_open + 1 : p_close]
+                            start_tok = tokens[p_open]
+                            # Check for `const foo = async (...) =>`
+                            pre = p_open - 1
+                            if pre >= 0 and tokens[pre].value == "async":
+                                pre -= 1
+                            if (
+                                pre >= 1
+                                and tokens[pre].value == "="
+                                and tokens[pre - 1].kind == "IDENT"
+                            ):
+                                fname = tokens[pre - 1].value
+                                start_tok = tokens[pre - 1]
+                            elif pre >= 1 and tokens[pre].value == ",":
+                                # Check if inside router.get('/...', async (req, res) => {
+                                lb_start = max(0, tokens[p_open].start - 120)
+                                lookback = source[lb_start : tokens[p_open].start]
+                                m_rt = re.search(
+                                    r"\.\s*(get|post|put|delete|patch|all|use)\s*\(",
+                                    lookback,
+                                    re.I,
+                                )
+                                if m_rt and m_rt.group(1).lower() in _ROUTE_METHODS:
+                                    fname = f"<route:{m_rt.group(1).lower()}>"
+                                    is_route = True
+                    _add_unit(fname, start_tok, i + 1, end_b, param_slice, (), is_route)
+            i += 1
+            continue
+
+        i += 1
+
+    return units
+
+
+def _is_taint_source_expr(expr_text: str) -> bool:
+    return any(p.search(expr_text) for p in _TAINT_SOURCE_PATTERNS)
+
+
+def _has_sanitizer_call(rhs_tokens: Sequence[Token]) -> bool:
+    for idx, tok in enumerate(rhs_tokens):
+        if (
+            tok.kind == "IDENT"
+            and tok.value in _SANITIZER_CALLS
+            and idx + 1 < len(rhs_tokens)
+            and rhs_tokens[idx + 1].value == "("
+        ):
+            return True
+    return False
+
+
+def analyze_function_dataflow(
+    fn: FunctionUnit,
+    *,
+    extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
+) -> DataflowSummary:
+    """Analyze local bindings, taint flows, and authz presence inside a FunctionUnit."""
+    tokens = fn.body_tokens
+    n = len(tokens)
+    bindings: dict[str, tuple[str, int]] = {}
+    tainted: dict[str, tuple[str, ...]] = {}
+    flows: list[TaintFlow] = []
+
+    # Seed tainted params from route/request extractors
+    if fn.is_route_handler:
+        for p in fn.params:
+            if p.lower() in ("req", "request", "c", "ctx", "r"):
+                tainted[p] = (f"param:{p}",)
+    for dec in fn.decorators:
+        if any(k in dec for k in ("@RequestParam", "@PathVariable", "@RequestBody")):
+            for p in fn.params:
+                tainted.setdefault(p, (f"param:{p}",))
+    if fn.lang == "java" and any(
+        k in fn.header_text for k in ("@RequestParam", "@PathVariable", "@RequestBody")
+    ):
+        for p in fn.params:
+            tainted.setdefault(p, (f"param:{p}",))
+    if fn.lang == "rust" and any(k in fn.header_text for k in ("Path(", "Query(", "Json(")):
+        for p in fn.params:
+            tainted.setdefault(p, (f"param:{p}",))
+
+    def _stmt_end(start_idx: int) -> int:
+        depth = 0
+        j = start_idx
+        start_line = tokens[start_idx].line if start_idx < n else 0
+        while j < n:
+            v = tokens[j].value
+            if v in ("(", "[", "{"):
+                depth += 1
+            elif v in (")", "]", "}"):
+                if depth == 0:
+                    return j
+                depth -= 1
+            elif depth == 0 and v == ";":
+                return j
+            elif depth == 0 and j > start_idx and tokens[j].line > start_line:
+                # Statement boundary in Go/JS without semicolons
+                if tokens[j - 1].value not in (".", "+", ",", "?", ":", "&&", "||", "=", ":="):
+                    return j
+            j += 1
+        return j
+
+    # Pass 1: Track local variable assignments & taint propagation/sanitization
+    i = 0
+    while i < n:
+        tok = tokens[i]
+        lhs: str | None = None
+        rhs_start = -1
+        # JS/TS/Rust: `const|let|var [mut] name [: Type] = rhs`
+        if tok.kind == "IDENT" and tok.value in ("const", "let", "var"):
+            j = i + 1
+            if j < n and tokens[j].value == "mut":
+                j += 1
+            if j < n and tokens[j].kind == "IDENT":
+                cand = tokens[j].value
+                k = j + 1
+                while k < n and tokens[k].value not in ("=", ";", "{", "}"):
+                    k += 1
+                if k < n and tokens[k].value == "=":
+                    lhs = cand
+                    rhs_start = k + 1
+        # Go short decl / general reassignment: `name := rhs` or `name = rhs`
+        elif (
+            tok.kind == "IDENT"
+            and i + 1 < n
+            and tokens[i + 1].value in (":=", "=")
+            and (i == 0 or tokens[i - 1].value not in (".", "::"))
+        ):
+            lhs = tok.value
+            rhs_start = i + 2
+
+        if lhs and rhs_start != -1 and rhs_start < n:
+            end_idx = _stmt_end(rhs_start)
+            rhs_slice = tokens[rhs_start:end_idx]
+            rhs_compact = "".join(t.value for t in rhs_slice)
+            bindings[lhs] = (rhs_compact, tok.line)
+            if _has_sanitizer_call(rhs_slice):
+                tainted.pop(lhs, None)
+            elif _is_taint_source_expr(rhs_compact):
+                tainted[lhs] = (rhs_compact[:48], lhs)
+            else:
+                # Check if RHS references any tainted variable
+                propagated = False
+                for rt in rhs_slice:
+                    if rt.kind == "IDENT" and rt.value in tainted:
+                        tainted[lhs] = tainted[rt.value] + (lhs,)
+                        propagated = True
+                        break
+                if not propagated and lhs in tainted:
+                    tainted.pop(lhs, None)
+            i = max(i + 1, end_idx)
+            continue
+        i += 1
+
+    # Pass 2: Inspect calls for tainted arguments reaching security sinks
+    all_calls: list[tuple[str, int]] = list(
+        lang_lexer.iter_calls_in_tokens(tokens, lang=fn.lang)
+    )
+    for idx in range(n - 1):
+        tok = tokens[idx]
+        if tok.kind != "IDENT" or tokens[idx + 1].value != "(":
+            continue
+        if idx >= 2 and tokens[idx - 1].value in (".", "::") and tokens[idx - 2].kind == "IDENT":
+            callee = f"{tokens[idx - 2].value}.{tok.value}"
+        else:
+            callee = tok.value
+        sink_kind = _SINK_MAP.get(callee)
+        if not sink_kind:
+            continue
+        close_p = _match_balanced(tokens, idx + 1, "(", ")")
+        if close_p == -1:
+            continue
+        arg_tokens = tokens[idx + 2 : close_p]
+        if _has_sanitizer_call(arg_tokens):
+            continue
+        arg_compact = "".join(t.value for t in arg_tokens)
+        if _is_taint_source_expr(arg_compact):
+            flows.append(
+                TaintFlow(
+                    sink_kind=sink_kind,
+                    sink_call=callee,
+                    line=tok.line,
+                    source_var=arg_compact[:48],
+                    chain=(arg_compact[:48], callee),
+                )
+            )
+            continue
+        for at in arg_tokens:
+            if at.kind == "IDENT" and at.value in tainted:
+                chain = tainted[at.value]
+                flows.append(
+                    TaintFlow(
+                        sink_kind=sink_kind,
+                        sink_call=callee,
+                        line=tok.line,
+                        source_var=at.value,
+                        chain=chain + (callee,),
+                    )
+                )
+                break
+
+    # Pass 3: Authz presence across decorators, header, and full exact body (strings masked)
+    masked_body = lang_lexer.mask_strings_keep_offsets(fn.body_text, lang=fn.lang)
+    has_authz = bool(
+        _AUTHZ_SEMANTIC_RE.search(masked_body)
+        or _AUTHZ_SEMANTIC_RE.search(fn.header_text)
+        or any(_AUTHZ_SEMANTIC_RE.search(d) for d in fn.decorators)
+    )
+    if not has_authz and extra_authz_helpers:
+        for cname, _ln in all_calls:
+            base = cname.split(".")[-1]
+            if cname in extra_authz_helpers or base in extra_authz_helpers:
+                has_authz = True
+                break
+
+    return DataflowSummary(
+        bindings=bindings,
+        tainted_vars=tainted,
+        flows=tuple(flows),
+        has_authz=has_authz,
+        calls=tuple(all_calls),
+    )
