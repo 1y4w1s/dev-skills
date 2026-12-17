@@ -749,8 +749,9 @@ def analyze_file_dataflow(
     lang: str,
     *,
     extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    extra_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
 ) -> FileIRSummary:
-    """Intra-file call-graph summary: propagates authz helpers and sink helpers across functions."""
+    """Intra-file (+ optional cross-file) call-graph summary: propagates authz & sink helpers."""
     fns = tuple(extract_functions(source, lang))
     base_df: dict[str, DataflowSummary] = {}
     authz_helpers: set[str] = set(extra_authz_helpers)
@@ -788,7 +789,7 @@ def analyze_file_dataflow(
             break
 
     # Identify intra-file sink helpers: fn(param_i) -> sink(param_i)
-    sink_helpers: dict[str, tuple[int, str, str]] = {}
+    sink_helpers: dict[str, tuple[int, str, str]] = dict(extra_sink_helpers or {})
     for fn in fns:
         if fn.name.startswith("<") or not fn.params or fn.is_route_handler:
             continue
@@ -830,9 +831,20 @@ def analyze_file_dataflow(
                 tok = toks[idx]
                 if tok.kind != "IDENT" or toks[idx + 1].value != "(":
                     continue
-                if tok.value not in sink_helpers:
+                if (
+                    idx >= 2
+                    and toks[idx - 1].value in (".", "::")
+                    and toks[idx - 2].kind == "IDENT"
+                ):
+                    dotted = f"{toks[idx - 2].value}.{tok.value}"
+                    sink_spec = sink_helpers.get(dotted) or sink_helpers.get(tok.value)
+                    callee_label = dotted if dotted in sink_helpers else tok.value
+                else:
+                    sink_spec = sink_helpers.get(tok.value)
+                    callee_label = tok.value
+                if not sink_spec:
                     continue
-                p_idx, sink_kind, sink_call = sink_helpers[tok.value]
+                p_idx, sink_kind, sink_call = sink_spec
                 arg_slices = _extract_call_arg_slices(toks, idx + 1)
                 if p_idx >= len(arg_slices):
                     continue
@@ -844,10 +856,10 @@ def analyze_file_dataflow(
                     fn_flows.append(
                         TaintFlow(
                             sink_kind=sink_kind,
-                            sink_call=f"{tok.value}->{sink_call}",
+                            sink_call=f"{callee_label}->{sink_call}",
                             line=tok.line,
                             source_var=arg_compact[:48],
-                            chain=(arg_compact[:48], tok.value, sink_call),
+                            chain=(arg_compact[:48], callee_label, sink_call),
                         )
                     )
                     continue
@@ -857,10 +869,10 @@ def analyze_file_dataflow(
                         fn_flows.append(
                             TaintFlow(
                                 sink_kind=sink_kind,
-                                sink_call=f"{tok.value}->{sink_call}",
+                                sink_call=f"{callee_label}->{sink_call}",
                                 line=tok.line,
                                 source_var=at.value,
-                                chain=chain + (tok.value, sink_call),
+                                chain=chain + (callee_label, sink_call),
                             )
                         )
                         break

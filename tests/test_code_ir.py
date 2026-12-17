@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +10,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import code_ir  # noqa: E402
+import sec_gate  # noqa: E402
 
 
 class TestCodeIR(unittest.TestCase):
@@ -128,6 +130,30 @@ class TestCodeIR(unittest.TestCase):
         self.assertEqual(inter_flows[0].sink_kind, "cmd")
         self.assertIn("runShell", inter_flows[0].chain)
         self.assertIn("execSync", inter_flows[0].chain)
+
+    def test_cross_file_sink_helper_detected_via_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "shell_helper.js").write_text(
+                "export function runHelperCmd(cmd) {\n"
+                "  return execSync(cmd);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "routes.js").write_text(
+                "import { runHelperCmd } from './shell_helper.js';\n"
+                "router.post('/exec', async (req, res) => {\n"
+                "  const raw = req.body.cmd;\n"
+                "  runHelperCmd(raw);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(root, lang="en")
+            cmds = [f for f in rep.findings if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD"]
+            self.assertTrue(
+                any(f.file == "routes.js" and "runHelperCmd" in f.detail for f in cmds),
+                rep.findings,
+            )
 
 
 if __name__ == "__main__":

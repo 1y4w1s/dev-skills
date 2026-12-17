@@ -1767,8 +1767,13 @@ def check_path_report(
             lg: idx_obj.authz_helpers_for_lang(lg)
             for lg in ("python", "js_ts", "go", "rust", "java")
         }
+        sinks_by_lang = {
+            lg: idx_obj.sink_helpers_for_lang(lg)
+            for lg in ("js_ts", "go", "rust", "java")
+        }
     else:
         authz_by_lang = {}
+        sinks_by_lang = {}
     repo_authz_helpers: frozenset[str] = authz_by_lang.get("python", frozenset())
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
@@ -1897,6 +1902,7 @@ def check_path_report(
                 messages,
                 repo_authz_helpers=authz_by_lang.get("js_ts", frozenset()),
                 cur_module=repo_index.rel_to_module(js_rel_idx),
+                repo_sink_helpers=sinks_by_lang.get("js_ts"),
             )
             if is_single:
                 f_js_ts = [
@@ -1931,6 +1937,7 @@ def check_path_report(
                 cur_module=repo_index.rel_to_module(gr_rel_idx),
                 same_pkg_defs=same_pkg_defs,
                 same_pkg_authz=same_pkg_authz,
+                repo_sink_helpers=sinks_by_lang.get(gr_lang),
             )
             if is_single:
                 f_gr = [
@@ -1948,6 +1955,7 @@ def check_path_report(
                 messages,
                 repo_authz_helpers=authz_by_lang.get("java", frozenset()),
                 cur_module=repo_index.rel_to_module(jv_rel_idx),
+                repo_sink_helpers=sinks_by_lang.get("java"),
             )
             if is_single:
                 f_jv = [

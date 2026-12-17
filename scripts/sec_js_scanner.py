@@ -353,6 +353,7 @@ def _scan_js_ts(
     messages: dict[str, str],
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
+    repo_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -694,7 +695,9 @@ def _scan_js_ts(
                 "cors({ origin: *, credentials: true })",
             )
     if not is_test_file:
-        file_ir = code_ir.analyze_file_dataflow(text, "js")
+        file_ir = code_ir.analyze_file_dataflow(
+            text, "js", extra_sink_helpers=repo_sink_helpers
+        )
 
         def _ir_js_has_authz(line: int, code_snip: str) -> bool:
             for fn in file_ir.functions:

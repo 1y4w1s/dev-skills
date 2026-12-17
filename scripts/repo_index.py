@@ -13,9 +13,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import code_ir
 import gate_common
 
-CACHE_SCHEMA = 8
+CACHE_SCHEMA = 9
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
@@ -182,6 +183,7 @@ class RepoIndex:
     authz_helpers_by_lang: dict[str, set[str]] = field(default_factory=dict)
     io_helpers_by_lang: dict[str, set[str]] = field(default_factory=dict)
     module_langs: dict[str, set[str]] = field(default_factory=dict)
+    sink_helpers_by_lang: dict[str, dict[str, tuple[int, str, str]]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.module_langs and self.defined_symbols:
@@ -221,6 +223,9 @@ class RepoIndex:
 
     def authz_helpers_for_lang(self, lang: str) -> frozenset[str]:
         return frozenset(self.authz_helpers_by_lang.get(lang, set()))
+
+    def sink_helpers_for_lang(self, lang: str) -> dict[str, tuple[int, str, str]]:
+        return dict(self.sink_helpers_by_lang.get(lang, {}))
 
 
 def rel_to_module(rel: str) -> str:
@@ -916,6 +921,7 @@ def build_repo_index(
     io_fqn: set[str] = set()
     authz_by_lang: dict[str, set[str]] = {}
     io_by_lang: dict[str, set[str]] = {}
+    sinks_by_lang: dict[str, dict[str, tuple[int, str, str]]] = {}
     mod_langs: dict[str, set[str]] = {}
     module_symbols: dict[str, set[str]] = {}
     imports_by_mod: dict[str, dict[str, str]] = {}
@@ -966,12 +972,20 @@ def build_repo_index(
                     parsed = _index_python(text, cur_mod)
                 elif ext in JS_TS_EXTS:
                     parsed = _index_js_ts(text, rel)
+                    ir_s = code_ir.analyze_file_dataflow(text, "js")
+                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                 elif ext in GO_EXTS:
                     parsed = _index_go(text, rel)
+                    ir_s = code_ir.analyze_file_dataflow(text, "go")
+                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                 elif ext in RS_EXTS:
                     parsed = _index_rust(text, rel)
+                    ir_s = code_ir.analyze_file_dataflow(text, "rust")
+                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                 else:
                     parsed = _index_java(text, rel)
+                    ir_s = code_ir.analyze_file_dataflow(text, "java")
+                    parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                 entry = {
                     "schema": CACHE_SCHEMA, "sha256": digest,
                     "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,
@@ -999,6 +1013,13 @@ def build_repo_index(
             io_fqn.add(fqn)
             if lg:
                 io_by_lang.setdefault(lg, set()).add(fqn)
+        if lg and isinstance(entry.get("sinks"), dict):
+            lang_sinks = sinks_by_lang.setdefault(lg, {})
+            for s_fn, spec in entry["sinks"].items():
+                if isinstance(spec, (list, tuple)) and len(spec) == 3:
+                    tup = (int(spec[0]), str(spec[1]), str(spec[2]))
+                    lang_sinks.setdefault(s_fn, tup)
+                    lang_sinks[f"{mod}.{s_fn}"] = tup
     for _ in range(3):
         changed = False
         for (c_lg, caller_fqn), callees in calls_by_fqn.items():
@@ -1048,6 +1069,7 @@ def build_repo_index(
         authz_helpers_by_lang=authz_by_lang,
         io_helpers_by_lang=io_by_lang,
         module_langs=mod_langs,
+        sink_helpers_by_lang=sinks_by_lang,
     )
     if ctx is not None:
         ctx.repo_indexes[ctx_key] = idx_out

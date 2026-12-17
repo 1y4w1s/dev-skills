@@ -84,6 +84,7 @@ def _scan_go_rust(
     cur_module: str = "",
     same_pkg_defs: set[str] | frozenset[str] = frozenset(),
     same_pkg_authz: set[str] | frozenset[str] = frozenset(),
+    repo_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
 ) -> list[Any]:
     if _is_test_rel(rel) or rel.lower().endswith(("_test.go", "_test.rs")):
         return []
@@ -107,7 +108,10 @@ def _scan_go_rust(
         go_rs_imports = repo_index.resolve_rust_imports(text) if repo_authz_helpers else {}
 
     file_ir = code_ir.analyze_file_dataflow(
-        text, lex_lang, extra_authz_helpers=same_pkg_authz
+        text,
+        lex_lang,
+        extra_authz_helpers=same_pkg_authz,
+        extra_sink_helpers=repo_sink_helpers,
     )
 
     def add(rule_id: str, line: int, detail: str) -> None:
@@ -269,12 +273,13 @@ def _scan_java(
     messages: dict[str, str],
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
+    repo_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
 ) -> list[Any]:
     norm = rel.replace("\\", "/").lower()
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
     text = _strip_c_comments_keep_lines(text, lang="java")
-    file_ir = code_ir.analyze_file_dataflow(text, "java")
+    file_ir = code_ir.analyze_file_dataflow(text, "java", extra_sink_helpers=repo_sink_helpers)
     findings: list[Any] = []
 
     def add(rule_id: str, line: int, detail: str) -> None:
