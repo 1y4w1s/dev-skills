@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import gate_common
+import lang_lexer
 import repo_index
 
 BE_RULE_IDS = (
@@ -2579,41 +2580,34 @@ def _scan_go_file(
                     "context.Background()/TODO() used in HTTP handler instead of request context",
                 )
             )
-    for m_lp in re.finditer(r"\bfor\b[^{;\n]*(?:\{|[^{]*\{)", cleaned):
-        b_start = m_lp.end() - 1
-        depth = 0
-        b_end = b_start
-        while b_end < len(cleaned):
-            ch = cleaned[b_end]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            b_end += 1
-        body = cleaned[b_start : b_end + 1]
-        for m_go in re.finditer(r"\bgo\s+func\s*\(", body):
-            findings.append(
-                Finding(
-                    "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
-                    "error",
-                    rel_str,
-                    cleaned[: b_start + m_go.start()].count("\n") + 1,
-                    msg,
-                    "unbounded go func() spawned inside loop",
+    for _hdr, body_tokens in lang_lexer.iter_loop_bodies(cleaned, "go"):
+        for idx in range(len(body_tokens) - 2):
+            if (
+                body_tokens[idx].kind == "IDENT"
+                and body_tokens[idx].value == "go"
+                and body_tokens[idx + 1].kind == "IDENT"
+                and body_tokens[idx + 1].value == "func"
+                and body_tokens[idx + 2].value == "("
+            ):
+                findings.append(
+                    Finding(
+                        "BE_GO_UNHANDLED_ERR_OR_GOROUTINE",
+                        "error",
+                        rel_str,
+                        body_tokens[idx].line,
+                        msg,
+                        "unbounded go func() spawned inside loop",
+                    )
                 )
-            )
         if repo_io_helpers:
-            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
-                cname = cm.group(1)
+            for cname, call_line in lang_lexer.iter_calls_in_tokens(body_tokens, lang="go"):
                 if _match_repo_io_helper(cname, cur_module, repo_io_helpers, _GO_BUILTINS):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
                             "error",
                             rel_str,
-                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            call_line,
                             messages.get(
                                 "BE_N_PLUS_ONE_LOOP_IO",
                                 "Avoid I/O or DB queries inside loops (N+1)",
@@ -2622,7 +2616,7 @@ def _scan_go_file(
                         )
                     )
                     break
-    go_peak = _max_brace_nesting(cleaned)
+    go_peak = lang_lexer.max_brace_nesting(cleaned, "go")
     if go_peak > 6:
         findings.append(
             Finding(
@@ -2769,42 +2763,15 @@ def _scan_rust_file(
             )
         )
     if repo_io_helpers:
-        for m_lp in re.finditer(r"\b(?:for|while)\b[^{;\n]*\{", cleaned):
-            hdr = m_lp.group(0)
-            if hdr.startswith("for"):
-                line_start = cleaned.rfind("\n", 0, m_lp.start()) + 1
-                line_prefix = cleaned[line_start : m_lp.start()]
-                if re.search(r"\bimpl\b", line_prefix) or not re.search(r"\bin\b", hdr):
-                    continue
-            if re.search(
-                r"\bwhile\s+let\b.*\.\s*(?:try_recv|recv|recv_timeout|recv_async|next_event|poll)\s*\(",
-                hdr,
-            ):
-                continue
-            b_start = m_lp.end() - 1
-            depth = 0
-            b_end = b_start
-            while b_end < len(cleaned):
-                ch = cleaned[b_end]
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                b_end += 1
-            body = cleaned[b_start : b_end + 1]
-            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", body):
-                if re.search(r"\bfn\s+$", body[max(0, cm.start() - 16) : cm.start()]):
-                    continue
-                cname = cm.group(1).replace("::", ".")
+        for _hdr, body_tokens in lang_lexer.iter_loop_bodies(cleaned, "rust"):
+            for cname, call_line in lang_lexer.iter_calls_in_tokens(body_tokens, lang="rust"):
                 if _match_repo_io_helper(cname, cur_module, repo_io_helpers):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
                             "error",
                             rel_str,
-                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            call_line,
                             messages.get(
                                 "BE_N_PLUS_ONE_LOOP_IO",
                                 "Avoid I/O or DB queries inside loops (N+1)",
@@ -2967,29 +2934,15 @@ def _scan_java_file(
             )
         )
     if repo_io_helpers:
-        for m_lp in re.finditer(r"\b(?:for|while)\s*\([^)]*\)\s*\{", cleaned):
-            b_start = m_lp.end() - 1
-            depth = 0
-            b_end = b_start
-            while b_end < len(cleaned):
-                ch = cleaned[b_end]
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                b_end += 1
-            body = cleaned[b_start : b_end + 1]
-            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", body):
-                cname = cm.group(1)
+        for _hdr, body_tokens in lang_lexer.iter_loop_bodies(cleaned, "java"):
+            for cname, call_line in lang_lexer.iter_calls_in_tokens(body_tokens, lang="java"):
                 if _match_repo_io_helper(cname, cur_module, repo_io_helpers):
                     findings.append(
                         Finding(
                             "BE_N_PLUS_ONE_LOOP_IO",
                             "error",
                             rel_str,
-                            cleaned[: b_start + cm.start()].count("\n") + 1,
+                            call_line,
                             messages.get(
                                 "BE_N_PLUS_ONE_LOOP_IO",
                                 "Avoid I/O or DB queries inside loops (N+1)",
