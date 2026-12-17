@@ -829,6 +829,9 @@ def analyze_file_dataflow(
     for fn in fns:
         if fn.name.startswith("<") or not fn.params or fn.is_route_handler:
             continue
+        fn_df = base_df.get(f"{fn.name}@{fn.start_line}")
+        if fn_df is not None and not any(c in _SINK_MAP for c, _ln in fn_df.calls):
+            continue
         # Test each parameter as a synthetic taint source to see if it reaches a sink
         for p_idx, pname in enumerate(fn.params):
             if pname in ("self", "this", "w", "res", "response", "ctx", "c"):

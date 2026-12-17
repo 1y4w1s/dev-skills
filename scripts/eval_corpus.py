@@ -808,6 +808,7 @@ def _evaluate_single_external_repo(
             lang="en",
             strict_unknown=False,
             no_suppress=True,
+            with_ci_lint=False,
         )
         p50 = round((time.perf_counter() - t0) * 1000.0, 2)
         if timed_runs > 1:
@@ -817,6 +818,7 @@ def _evaluate_single_external_repo(
                 lang="en",
                 strict_unknown=False,
                 no_suppress=True,
+                with_ci_lint=False,
             )
             p50 = round(statistics.median([p50, (time.perf_counter() - t1) * 1000.0]), 2)
         scanned = int(

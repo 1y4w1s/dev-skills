@@ -16,7 +16,7 @@ from typing import Any
 import code_ir
 import gate_common
 
-CACHE_SCHEMA = 10
+CACHE_SCHEMA = 11
 CACHE_TTL_SECONDS = 7 * 24 * 3600
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "node_modules",
@@ -980,21 +980,37 @@ def build_repo_index(
                     ir_s = code_ir.analyze_file_dataflow(text, "js")
                     parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                     parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
+                    if ir_s.authz_helpers:
+                        parsed["authz"] = sorted(
+                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
+                        )
                 elif ext in GO_EXTS:
                     parsed = _index_go(text, rel)
                     ir_s = code_ir.analyze_file_dataflow(text, "go")
                     parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                     parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
+                    if ir_s.authz_helpers:
+                        parsed["authz"] = sorted(
+                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
+                        )
                 elif ext in RS_EXTS:
                     parsed = _index_rust(text, rel)
                     ir_s = code_ir.analyze_file_dataflow(text, "rust")
                     parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                     parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
+                    if ir_s.authz_helpers:
+                        parsed["authz"] = sorted(
+                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
+                        )
                 else:
                     parsed = _index_java(text, rel)
                     ir_s = code_ir.analyze_file_dataflow(text, "java")
                     parsed["sinks"] = {k: list(v) for k, v in ir_s.sink_helpers.items()}
                     parsed["sanitizers"] = sorted(ir_s.sanitizer_helpers)
+                    if ir_s.authz_helpers:
+                        parsed["authz"] = sorted(
+                            set(parsed.get("authz", [])) | set(ir_s.authz_helpers)
+                        )
                 entry = {
                     "schema": CACHE_SCHEMA, "sha256": digest,
                     "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,

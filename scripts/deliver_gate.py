@@ -1492,6 +1492,7 @@ def _run_deliver_gate_inner(
     ci_lint_results: list[dict[str, Any]] = []
     eff_ci_lint = with_ci_lint and bool(repo_cfg.get("ci_lint", True))
     if not is_single and eff_ci_lint:
+        _switch_phase("ci_lint")
         vc_ci_lints = [
             g
             for g in (vibecheck_summary or {}).get("project_guards", [])

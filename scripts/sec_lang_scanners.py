@@ -108,10 +108,21 @@ def _scan_go_rust(
         )
         go_rs_imports = repo_index.resolve_rust_imports(text) if repo_authz_helpers else {}
 
+    ir_extra_authz: set[str] = set(same_pkg_authz)
+    if repo_authz_helpers and go_rs_imports:
+        for alias, imp_raw in go_rs_imports.items():
+            imp_norm = imp_raw.replace("/", ".").strip(".")
+            if imp_norm in repo_authz_helpers or any(
+                h.endswith(f".{imp_norm}") for h in repo_authz_helpers
+            ):
+                ir_extra_authz.add(alias)
+            for h in repo_authz_helpers:
+                if f".{imp_norm}." in f".{h}":
+                    ir_extra_authz.add(f"{alias}.{h.rsplit('.', 1)[-1]}")
     file_ir = code_ir.analyze_file_dataflow(
         text,
         lex_lang,
-        extra_authz_helpers=same_pkg_authz,
+        extra_authz_helpers=ir_extra_authz,
         extra_sink_helpers=repo_sink_helpers,
         extra_sanitizers=repo_sanitizers,
     )
@@ -282,9 +293,17 @@ def _scan_java(
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
     text = _strip_c_comments_keep_lines(text, lang="java")
+    java_extra_authz: set[str] = set()
+    for h in repo_authz_helpers:
+        short = h.rsplit(".", 1)[-1]
+        java_extra_authz.add(short)
+        parts = h.split(".")
+        if len(parts) >= 2:
+            java_extra_authz.add(f"{parts[-2]}.{parts[-1]}")
     file_ir = code_ir.analyze_file_dataflow(
         text,
         "java",
+        extra_authz_helpers=java_extra_authz,
         extra_sink_helpers=repo_sink_helpers,
         extra_sanitizers=repo_sanitizers,
     )

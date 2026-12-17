@@ -187,6 +187,37 @@ class TestCodeIR(unittest.TestCase):
             ]
             self.assertEqual(cmds, [], rep.findings)
 
+    def test_cross_file_authz_helper_via_wrapper_suppresses_bola(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "auth.js").write_text(
+                "export function ensureTenantOwner(req) {\n"
+                "  if (!req.user || !req.user.tenantId) {\n"
+                "    throw new Error('403 Forbidden');\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "routes.js").write_text(
+                "import { ensureTenantOwner } from './auth.js';\n"
+                "function loadOrderForActor(req, res) {\n"
+                "  ensureTenantOwner(req);\n"
+                "  return db.orders.find(req.params.id);\n"
+                "}\n"
+                "app.get('/orders/:id', async (req, res) => {\n"
+                "  const order = await loadOrderForActor(req, res);\n"
+                "  res.json(order);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(root, lang="en")
+            bolas = [
+                f
+                for f in rep.findings
+                if f.rule_id == "SEC_APP_BOLA_MISSING_AUTHZ" and f.file == "routes.js"
+            ]
+            self.assertEqual(bolas, [], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

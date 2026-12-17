@@ -9,14 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Zero-dependency multi-language lexer & IR dataflow engine (`scripts/lang_lexer.py`, `scripts/code_ir.py`)**: Replaced regex-only comment/string stripping and single-function taint heuristics with a unified lexer and `FileIRSummary` / `analyze_file_dataflow` engine supporting 3-hop intra-file `authz`, `sink`, and `sanitizer` helper propagation.
-- **Cross-file `sink_helpers` & `sanitizer_helpers` summaries (`scripts/repo_index.py`, `CACHE_SCHEMA = 10`)**: Propagated cross-file sink and sanitizer helper summaries across JS/TS, Go, Rust, and Java into `sec_gate` (`sec_js_scanner.py`, `sec_lang_scanners.py`) to close the `Source -> Cross-file Sanitizer -> Cross-file Sink` loop.
+- **Cross-file `authz_helpers`, `sink_helpers`, & `sanitizer_helpers` summaries (`scripts/repo_index.py`, `CACHE_SCHEMA = 11`)**: Propagated cross-file authz, sink, and sanitizer helper summaries across JS/TS, Go, Rust, and Java into `sec_gate` (`sec_js_scanner.py`, `sec_lang_scanners.py`) to close the `Source -> Cross-file Authz -> Cross-file Sanitizer -> Cross-file Sink` loop, plus sink-probe fast-path pruning in `scripts/code_ir.py`.
 
 ### Changed
-- **Monolith decomposition across core gates**: Split oversized gate orchestrators into focused domain modules while preserving CLI/API backward compatibility:
-  - `deliver_gate.py` -> `deliver_diff.py`, `deliver_doctor.py`, `deliver_formatters.py`, `deliver_guards.py`, `deliver_hooks.py`
+- **Monolith decomposition across core gates & semantic providers**: Split oversized orchestrators into focused domain modules while preserving CLI/API backward compatibility:
+  - `deliver_gate.py` -> `deliver_diff.py`, `deliver_doctor.py`, `deliver_formatters.py`, `deliver_guards.py`, `deliver_hooks.py` (with dedicated `ci_lint` timing phase and isolated external-benchmark `with_ci_lint=False`)
   - `sec_gate.py` -> `sec_constants.py`, `sec_py_helpers.py`, `sec_js_scanner.py`, `sec_lang_scanners.py`, `sec_supply_chain.py`
   - `be_gate.py` -> `be_constants.py`, `be_lang_scanners.py`
   - `ui_gate.py` -> `ui_constants.py`, `ui_css_scanner.py`, `ui_markup_scanner.py` (with `lang_lexer`-backed comment stripping)
+  - `semantic_providers.py` -> `semantic_go_inspector.py`, `semantic_ts_provider.py`, `semantic_py_provider.py`
 
 ## [0.9.0] - 2026-12-09
 

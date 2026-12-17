@@ -696,9 +696,24 @@ def _scan_js_ts(
                 "cors({ origin: *, credentials: true })",
             )
     if not is_test_file:
+        ir_extra_authz: set[str] = set()
+        if repo_authz_helpers:
+            for alias, target in js_imports.items():
+                if target in repo_authz_helpers:
+                    ir_extra_authz.add(alias)
+                pref = f"{target}."
+                for fqn in repo_authz_helpers:
+                    if fqn.startswith(pref):
+                        ir_extra_authz.add(f"{alias}.{fqn[len(pref):]}")
+            if cur_module:
+                cur_pref = f"{cur_module}."
+                for fqn in repo_authz_helpers:
+                    if fqn.startswith(cur_pref):
+                        ir_extra_authz.add(fqn[len(cur_pref):])
         file_ir = code_ir.analyze_file_dataflow(
             text,
             "js",
+            extra_authz_helpers=ir_extra_authz,
             extra_sink_helpers=repo_sink_helpers,
             extra_sanitizers=repo_sanitizers,
         )
