@@ -307,11 +307,15 @@ class TestRelGate(unittest.TestCase):
 
     def test_skips_ast_parse_when_no_ready_route(self) -> None:
         from unittest.mock import patch
+
         import gate_common
 
         with tempfile.TemporaryDirectory() as tmp:
             plain = Path(tmp) / "plain.py"
-            plain.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+            plain.write_text(
+                "def add(a: int, b: int) -> int:\n    return a + b\n",
+                encoding="utf-8",
+            )
             with patch.object(
                 gate_common, "parse_python_ast", side_effect=AssertionError("should not parse")
             ):
