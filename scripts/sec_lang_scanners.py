@@ -76,6 +76,36 @@ def _mask_c_strings_keep_offsets(text: str, lang: str = "generic") -> str:
     return lang_lexer.mask_strings_keep_offsets(text, lang=lang)
 
 
+_AUTHZ_IMPORT_INDEX_CACHE: dict[
+    frozenset[str], tuple[frozenset[str], dict[str, tuple[str, ...]]]
+] = {}
+
+
+def _build_authz_import_index(
+    helpers: frozenset[str],
+) -> tuple[frozenset[str], dict[str, tuple[str, ...]]]:
+    cached = _AUTHZ_IMPORT_INDEX_CACHE.get(helpers)
+    if cached is not None:
+        return cached
+    exact_or_suffix: set[str] = set()
+    by_pkg: dict[str, set[str]] = {}
+    for h in helpers:
+        parts = h.split(".")
+        n = len(parts)
+        for i in range(n):
+            exact_or_suffix.add(".".join(parts[i:]))
+        if n >= 2:
+            leaf = parts[-1]
+            for i in range(n - 1):
+                for j in range(i + 1, n):
+                    by_pkg.setdefault(".".join(parts[i:j]), set()).add(leaf)
+    res = (frozenset(exact_or_suffix), {k: tuple(sorted(v)) for k, v in by_pkg.items()})
+    if len(_AUTHZ_IMPORT_INDEX_CACHE) >= 16:
+        _AUTHZ_IMPORT_INDEX_CACHE.clear()
+    _AUTHZ_IMPORT_INDEX_CACHE[helpers] = res
+    return res
+
+
 def _scan_go_rust(
     text: str,
     rel: str,
@@ -113,15 +143,20 @@ def _scan_go_rust(
 
     ir_extra_authz: set[str] = set(same_pkg_authz)
     if repo_authz_helpers and go_rs_imports:
+        authz_key = (
+            repo_authz_helpers
+            if isinstance(repo_authz_helpers, frozenset)
+            else frozenset(repo_authz_helpers)
+        )
+        exact_or_suffix, by_pkg_segment = _build_authz_import_index(authz_key)
         for alias, imp_raw in go_rs_imports.items():
             imp_norm = imp_raw.replace("/", ".").strip(".")
-            if imp_norm in repo_authz_helpers or any(
-                h.endswith(f".{imp_norm}") for h in repo_authz_helpers
-            ):
+            if imp_norm in exact_or_suffix:
                 ir_extra_authz.add(alias)
-            for h in repo_authz_helpers:
-                if f".{imp_norm}." in f".{h}":
-                    ir_extra_authz.add(f"{alias}.{h.rsplit('.', 1)[-1]}")
+            leaves = by_pkg_segment.get(imp_norm)
+            if leaves:
+                for leaf in leaves:
+                    ir_extra_authz.add(f"{alias}.{leaf}")
     file_ir = code_ir.analyze_file_dataflow(
         text,
         lex_lang,

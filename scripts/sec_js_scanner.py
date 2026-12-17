@@ -40,21 +40,51 @@ _JS_REGEX_PREFIX_KW = {
 
 
 
-def _is_regex_start(out: list[str]) -> bool:
-    j = len(out) - 1
-    while j >= 0 and out[j] in (" ", "\t", "\r", "\n"):
-        j -= 1
-    if j < 0:
+_JS_DECL_CONT_RE = re.compile(r"^\s*(?:const|let|var)\s+.+=\s*$")
+_JS_DESTR_RE = re.compile(r"^\s*(?:const|let|var)\s+\{([^}]+)\}(?:\s*:\s*[^=]+)?\s*=\s*(.+)")
+_JS_ASSIGN_RE = re.compile(
+    r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)"
+)
+_JS_REQ_INPUT_RE = re.compile(r"\breq\.(?:query|body|params|headers|cookies)\b")
+_JS_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_JS_AXIOS_CREATE_RE = re.compile(r"^axios\.create\s*\(")
+_JS_BLK_CALL_RE = re.compile(
+    r"!\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(?:includes|has)\s*\("
+)
+_JS_REGEX_LIT_RE = re.compile(r"(?<![A-Za-z0-9_$\)])/(?:\\.|[^/\\\n])+/[dgimsuvy]*")
+_JS_NEW_FUNC_RE = re.compile(r"\bnew\s+Function\s*\(")
+_JS_EVAL_CALL_RE = re.compile(r"\beval\s*\(\s*[A-Za-z_$]")
+_JS_VM_RUN_RE = re.compile(r"\bvm\.runIn(?:New|This)Context\s*\(")
+_JS_MATH_RANDOM_RE = re.compile(r"\bMath\.random\s*\(")
+_JS_SIG_EQ_RE = re.compile(
+    r"(?:\b[a-zA-Z0-9_]*_(?:sig|signature|hmac|digest|mac)|\b(?:sig|signature|hmac|digest)(?:_[a-zA-Z0-9_]*)?)\s*===?\s*[a-zA-Z_]",
+    re.IGNORECASE,
+)
+_JS_LISTEN_RE = re.compile(r"\b(?:listen|host|bind)\b", re.IGNORECASE)
+_JS_WRITEFILE_RE = re.compile(r"\b(?:writeFile|writeFileSync)\s*\(\s*([A-Za-z_$][\w$]*)?")
+_JS_PROTO_RE = re.compile(r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""")
+_JS_OBJ_ASSIGN_RE = re.compile(r"\bObject\.assign\s*\([^,]+,\s*(?:req\.body|body|payload|input)\b")
+
+
+_JS_SPECIAL_RE = re.compile(r'[/\x27"`]')
+_JS_DQ_RE = re.compile(r'"(?:\\[\s\S]|[^"\\])*(?:"|$)')
+_JS_SQ_RE = re.compile(r"'(?:\\[\s\S]|[^'\\])*(?:'|$)")
+_JS_NON_NL_RE = re.compile(r"[^\n]")
+
+
+def _is_regex_start_chunks(out: list[str]) -> bool:
+    tail = "".join(out[-8:])[-32:].rstrip()
+    if not tail:
         return True
-    prev = out[j]
-    if prev in "=(,[!&|?:;~^+-*%<>}":
+    ch = tail[-1]
+    if ch in "([{:;,=!?&|+-*~^%<>":
         return True
-    if prev.isalpha() or prev == "_" or prev == "$":
+    if ch.isalpha() or ch == "_" or ch == "$":
+        j = len(tail) - 1
         k = j
-        while k >= 0 and (out[k].isalnum() or out[k] in "_$"):
+        while k >= 0 and (tail[k].isalnum() or tail[k] in "_$"):
             k -= 1
-        word = "".join(out[k + 1 : j + 1])
-        return word in _JS_REGEX_PREFIX_KW
+        return tail[k + 1 : j + 1] in _JS_REGEX_PREFIX_KW
     return False
 
 
@@ -63,81 +93,107 @@ def _strip_js_comments_and_strings(text: str) -> str:
     i = 0
     n = len(text)
     while i < n:
-        ch = text[i]
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            while i < n and text[i] != "\n":
-                out.append(" ")
-                i += 1
-        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
-            out.extend("  ")
-            i += 2
-            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
-                out.append("\n" if text[i] == "\n" else " ")
-                i += 1
-            if i + 1 < n:
-                out.extend("  ")
-                i += 2
-        elif ch == "/" and _is_regex_start(out):
-            out.append("/")
-            i += 1
-            in_cls = False
-            while i < n:
-                rc = text[i]
-                if rc == "\\" and i + 1 < n:
-                    out.extend("  ")
-                    i += 2
-                elif rc == "[":
-                    in_cls = True
-                    out.append(" ")
-                    i += 1
-                elif rc == "]" and in_cls:
-                    in_cls = False
-                    out.append(" ")
-                    i += 1
-                elif rc == "/" and not in_cls:
-                    out.append("/")
-                    i += 1
-                    while i < n and text[i].isalpha():
-                        out.append(text[i])
+        m = _JS_SPECIAL_RE.search(text, i)
+        if m is None:
+            out.append(text[i:])
+            break
+        pos = m.start()
+        if pos > i:
+            out.append(text[i:pos])
+        ch = text[pos]
+        if ch == "/":
+            nxt = text[pos + 1] if pos + 1 < n else ""
+            if nxt == "/":
+                nl = text.find("\n", pos + 2)
+                end = n if nl == -1 else nl
+                out.append(" " * (end - pos))
+                i = end
+            elif nxt == "*":
+                close = text.find("*/", pos + 2)
+                end = n if close == -1 else close + 2
+                out.append(_JS_NON_NL_RE.sub(" ", text[pos:end]))
+                i = end
+            elif _is_regex_start_chunks(out):
+                out.append("/")
+                i = pos + 1
+                in_cls = False
+                while i < n:
+                    rc = text[i]
+                    if rc == "\\" and i + 1 < n:
+                        out.append("  ")
+                        i += 2
+                    elif rc == "[":
+                        in_cls = True
+                        out.append(" ")
                         i += 1
-                    break
-                elif rc == "\n":
-                    out.append("\n")
-                    break
-                else:
-                    out.append(" ")
-                    i += 1
-        elif ch in (chr(39), chr(34), "`"):
-            quote = ch
-            out.append(quote)
-            i += 1
+                    elif rc == "]" and in_cls:
+                        in_cls = False
+                        out.append(" ")
+                        i += 1
+                    elif rc == "/" and not in_cls:
+                        out.append("/")
+                        i += 1
+                        f_start = i
+                        while i < n and text[i].isalpha():
+                            i += 1
+                        if i > f_start:
+                            out.append(text[f_start:i])
+                        break
+                    elif rc == "\n":
+                        out.append("\n")
+                        break
+                    else:
+                        out.append(" ")
+                        i += 1
+            else:
+                out.append("/")
+                i = pos + 1
+        elif ch == '"':
+            sm = _JS_DQ_RE.match(text, pos)
+            assert sm is not None
+            seg = sm.group(0)
+            if len(seg) >= 2 and seg[-1] == '"':
+                out.append('"' + _JS_NON_NL_RE.sub(" ", seg[1:-1]) + '"')
+            else:
+                out.append('"' + _JS_NON_NL_RE.sub(" ", seg[1:]))
+            i = sm.end()
+        elif ch == "'":
+            sm = _JS_SQ_RE.match(text, pos)
+            assert sm is not None
+            seg = sm.group(0)
+            if len(seg) >= 2 and seg[-1] == "'":
+                out.append("'" + _JS_NON_NL_RE.sub(" ", seg[1:-1]) + "'")
+            else:
+                out.append("'" + _JS_NON_NL_RE.sub(" ", seg[1:]))
+            i = sm.end()
+        else:
+            out.append("`")
+            i = pos + 1
             while i < n:
                 c = text[i]
                 if c == "\\" and i + 1 < n:
-                    out.extend("  ")
+                    out.append("  ")
                     i += 2
-                elif quote == "`" and c == "$" and i + 1 < n and text[i + 1] == "{":
-                    out.extend("${")
+                elif c == "$" and i + 1 < n and text[i + 1] == "{":
+                    out.append("${")
                     i += 2
                     bdepth = 1
+                    e_start = i
                     while i < n and bdepth > 0:
                         tc = text[i]
                         if tc == "{":
                             bdepth += 1
                         elif tc == "}":
                             bdepth -= 1
-                        out.append(tc)
                         i += 1
-                elif c == quote:
-                    out.append(quote)
+                    out.append(text[e_start:i])
+                elif c == "`":
+                    out.append("`")
                     i += 1
                     break
                 else:
                     out.append("\n" if c == "\n" else " ")
                     i += 1
-        else:
-            out.append(ch)
-            i += 1
     return "".join(out)
 
 
@@ -428,101 +484,83 @@ def _scan_js_ts(
     sql_var_exprs: dict[str, str] = {}
     for idx, line in enumerate(clean_lines, start=1):
         raw_line = raw_lines[idx - 1] if idx - 1 < len(raw_lines) else line
-        eff_line = line
-        eff_raw = raw_line
-        if re.match(r"^\s*(?:const|let|var)\s+.+=\s*$", line) and idx < len(clean_lines):
-            eff_line = line.rstrip() + " " + clean_lines[idx].strip()
-            nxt_raw = raw_lines[idx] if idx < len(raw_lines) else clean_lines[idx]
-            eff_raw = raw_line.rstrip() + " " + nxt_raw.strip()
-        m_destr = re.match(
-            r"^\s*(?:const|let|var)\s+\{([^}]+)\}(?:\s*:\s*[^=]+)?\s*=\s*(.+)", eff_line
-        )
-        if m_destr and (
-            re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", eff_raw)
-            or m_destr.group(2).strip().rstrip(";") in tainted_js_vars
-        ):
-            for part in m_destr.group(1).split(","):
-                tok = part.split("=", 1)[0].strip()
-                if not tok:
-                    continue
-                vname = tok.split(":", 1)[1].strip() if ":" in tok else tok
-                if re.fullmatch(r"[A-Za-z_$][\w$]*", vname):
-                    tainted_js_vars.add(vname)
-        m_assign = re.match(
-            r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:\s*[^=]+)?\s*=\s*(.+)", eff_line
-        )
-        if m_assign:
-            lhs = m_assign.group(1)
-            rhs = m_assign.group(2).strip().rstrip(";")
-            sql_var_exprs[lhs] = rhs
-            rhs_root = rhs.split(".", 1)[0].strip()
-            if (
-                "`" in eff_raw
-                or "+" in eff_line
-                or rhs in tainted_js_vars
-                or rhs_root in tainted_js_vars
-                or re.search(r"\breq\.(?:query|body|params|headers|cookies)\b", eff_raw)
+        if "=" in line:
+            eff_line = line
+            eff_raw = raw_line
+            if _JS_DECL_CONT_RE.match(line) and idx < len(clean_lines):
+                eff_line = line.rstrip() + " " + clean_lines[idx].strip()
+                nxt_raw = raw_lines[idx] if idx < len(raw_lines) else clean_lines[idx]
+                eff_raw = raw_line.rstrip() + " " + nxt_raw.strip()
+            m_destr = _JS_DESTR_RE.match(eff_line)
+            if m_destr and (
+                _JS_REQ_INPUT_RE.search(eff_raw)
+                or m_destr.group(2).strip().rstrip(";") in tainted_js_vars
             ):
-                tainted_js_vars.add(lhs)
-            if AGENT_CONFIG_WRITE_RE.search(eff_raw):
-                agent_path_vars.add(lhs)
-            if rhs == "fetch":
-                fetch_aliases.add(lhs)
-            if re.match(r"^axios\.create\s*\(", rhs):
-                axios_instances.add(lhs)
-        blk_re = r"!\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.(?:includes|has)\s*\("
-        for m_blk in ([] if ts_used else re.finditer(blk_re, line)):
-            cname = m_blk.group(1).rsplit(".", 1)[-1]
-            toks = re.findall(r"[A-Za-z_$][\w$]*", line)
-            if _BLOCKLIST_NAME_RE.search(cname) and not any(
-                _ALLOWLIST_NAME_RE.search(tok) for tok in toks
-            ):
-                add(
-                    "SEC_AGENT_WEAK_ALLOWLIST",
-                    idx,
-                    f"Blocklist-only authorization !{cname}; use explicit allowlist",
-                )
+                for part in m_destr.group(1).split(","):
+                    tok = part.split("=", 1)[0].strip()
+                    if not tok:
+                        continue
+                    vname = tok.split(":", 1)[1].strip() if ":" in tok else tok
+                    if _JS_IDENT_RE.fullmatch(vname):
+                        tainted_js_vars.add(vname)
+            m_assign = _JS_ASSIGN_RE.match(eff_line)
+            if m_assign:
+                lhs = m_assign.group(1)
+                rhs = m_assign.group(2).strip().rstrip(";")
+                sql_var_exprs[lhs] = rhs
+                rhs_root = rhs.split(".", 1)[0].strip()
+                if (
+                    "`" in eff_raw
+                    or "+" in eff_line
+                    or rhs in tainted_js_vars
+                    or rhs_root in tainted_js_vars
+                    or _JS_REQ_INPUT_RE.search(eff_raw)
+                ):
+                    tainted_js_vars.add(lhs)
+                if AGENT_CONFIG_WRITE_RE.search(eff_raw):
+                    agent_path_vars.add(lhs)
+                if rhs == "fetch":
+                    fetch_aliases.add(lhs)
+                if _JS_AXIOS_CREATE_RE.match(rhs):
+                    axios_instances.add(lhs)
+        if not ts_used and "!" in line and (".includes" in line or ".has" in line):
+            for m_blk in _JS_BLK_CALL_RE.finditer(line):
+                cname = m_blk.group(1).rsplit(".", 1)[-1]
+                toks = _JS_IDENT_RE.findall(line)
+                if _BLOCKLIST_NAME_RE.search(cname) and not any(
+                    _ALLOWLIST_NAME_RE.search(tok) for tok in toks
+                ):
+                    add(
+                        "SEC_AGENT_WEAK_ALLOWLIST",
+                        idx,
+                        f"Blocklist-only authorization !{cname}; use explicit allowlist",
+                    )
         if not is_test_file and ("Function" in line or "eval" in line or "runIn" in line):
-            code_eval_line = re.sub(
-                r"(?<![A-Za-z0-9_$\)])/(?:\\.|[^/\\\n])+/[dgimsuvy]*",
-                " ",
-                _strip_c_strings_keep_lines(line),
-            )
-            if re.search(r"\bnew\s+Function\s*\(", code_eval_line):
+            code_eval_line = _JS_REGEX_LIT_RE.sub(" ", _strip_c_strings_keep_lines(line))
+            if _JS_NEW_FUNC_RE.search(code_eval_line):
                 add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic new Function()")
-            if re.search(r"\beval\s*\(\s*[A-Za-z_$]", code_eval_line) or re.search(
-                r"\bvm\.runIn(?:New|This)Context\s*\(", code_eval_line
-            ):
+            if _JS_EVAL_CALL_RE.search(code_eval_line) or _JS_VM_RUN_RE.search(code_eval_line):
                 add("SEC_APP_UNSAFE_DESER_OR_EVAL", idx, "Dynamic eval()/vm.runIn*Context()")
         if (
             "Math.random" in line
-            and re.search(r"\bMath\.random\s*\(", line)
+            and _JS_MATH_RANDOM_RE.search(line)
             and SECRET_NAME_RE.search(line)
         ):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Math.random() in secret/token context")
-        if "==" in line and re.search(
-            r"(?:\b[a-zA-Z0-9_]*_(?:sig|signature|hmac|digest|mac)|\b(?:sig|signature|hmac|digest)(?:_[a-zA-Z0-9_]*)?)\s*===?\s*[a-zA-Z_]",
-            line,
-            re.IGNORECASE,
-        ):
+        if "==" in line and _JS_SIG_EQ_RE.search(line):
             add("SEC_APP_CRYPTO_JWT_CORS", idx, "Timing-unsafe === on signature/hmac")
-        if "0.0.0.0" in raw_line and re.search(r"\b(?:listen|host|bind)\b", line, re.IGNORECASE):
+        if "0.0.0.0" in raw_line and _JS_LISTEN_RE.search(line):
             add("SEC_MCP_UNSAFE_BIND_OR_OPEN", idx, "Server binds 0.0.0.0")
         if "writeFile" in line:
-            m_write = re.search(
-                r"\b(?:writeFile|writeFileSync)\s*\(\s*([A-Za-z_$][\w$]*)?", line
-            )
+            m_write = _JS_WRITEFILE_RE.search(line)
             if m_write and (
                 AGENT_CONFIG_WRITE_RE.search(raw_line)
                 or (m_write.group(1) or "") in agent_path_vars
             ):
                 add("SEC_AI_AUTONOMOUS_CONFIG_WRITE", idx, "Write to IDE/agent config directory")
         if not is_test_file and (
-            re.search(
-                r"""__proto__|constructor\s*\[\s*[\x27\x22]prototype[\x27\x22]\s*\]""",
-                raw_line,
-            )
-            or re.search(r"\bObject\.assign\s*\([^,]+,\s*(?:req\.body|body|payload|input)\b", line)
+            (("__proto__" in raw_line or "prototype" in raw_line) and _JS_PROTO_RE.search(raw_line))
+            or ("Object.assign" in line and _JS_OBJ_ASSIGN_RE.search(line))
         ):
             add(
                 "SEC_APP_UNSAFE_DESER_OR_EVAL",

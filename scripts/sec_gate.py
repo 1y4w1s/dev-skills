@@ -130,6 +130,13 @@ from sec_py_helpers import (  # noqa: F401
     _taint_expr_kind,
 )
 
+_NON_PATH_TEXT_RE = re.compile(
+    r"(?:prompt|content|message|msg|text|body|header|html|markdown|"
+    r"instruction|template|subject|title|label|banner|greeting|snippet|summary|payload)",
+    re.IGNORECASE,
+)
+_STRICT_PATH_TOKEN_RE = re.compile(r"(?:path|dir|file|root|folder|dest|target_dir)", re.IGNORECASE)
+
 
 def _index_py_worker(
     item: tuple[str, str],
@@ -1377,9 +1384,21 @@ def _scan_python(
                     arg0 = node.args[0]
                     arg0_name = _dotted_name(arg0)
                     recv_is_bare_base = recv.rsplit(".", 1)[-1].lower() == "base"
-                    if not _is_const_str_or_tuple(arg0) and (
-                        (PATH_NAME_RE.search(recv) and not recv_is_bare_base)
-                        or PATH_NAME_RE.search(arg0_name)
+                    recv_is_path = bool(PATH_NAME_RE.search(recv)) and not recv_is_bare_base
+                    arg0_is_path = bool(PATH_NAME_RE.search(arg0_name))
+                    if (
+                        not _is_const_str_or_tuple(arg0)
+                        and (recv_is_path or arg0_is_path)
+                        and not (
+                            not recv_is_path
+                            and _NON_PATH_TEXT_RE.search(recv)
+                            and not _STRICT_PATH_TOKEN_RE.search(arg0_name)
+                        )
+                        and not (
+                            _NON_PATH_TEXT_RE.search(arg0_name)
+                            and not _STRICT_PATH_TOKEN_RE.search(arg0_name)
+                            and not _STRICT_PATH_TOKEN_RE.search(recv)
+                        )
                     ):
                         if not _has_path_sep_suffix(arg0):
                             add(

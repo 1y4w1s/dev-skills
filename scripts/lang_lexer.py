@@ -91,15 +91,71 @@ def _skip_rust_char_or_lifetime(src: str, pos: int, line: int) -> tuple[int, int
     return i, line
 
 
+_TOK_COMMON_BODY = (
+    r"(?P<NL>\n)"
+    r"|[ \t\r\f\v]+"
+    r"|//[^\n]*"
+    r"|/\*[\s\S]*?(?:\*/|$)"
+    r'|"(?:\\[\s\S]|[^"\\])*(?:"|$)'
+    r"|'(?:\\[\s\S]|[^'\\])*(?:'|$)"
+)
+_TOK_TAIL_IDENT_STD = (
+    r"|(?P<IDENT>[^\W\d]\w*)"
+    r"|(?P<NUM>\d[\w.]*)"
+    r"|(?P<PUNCT2>::)"
+    r"|(?P<OP2>->|=>|:=|&&|\|\||==|!=|<=|>=)"
+    r"|(?P<PUNCT>[{}()\[\];,.:<>])"
+    r"|(?P<OP>.)"
+)
+_TOK_TAIL_IDENT_JS = (
+    r"|(?P<IDENT>(?:[^\W\d]|\$)(?:\w|\$)*)"
+    r"|(?P<NUM>\d[\w.]*)"
+    r"|(?P<PUNCT2>::)"
+    r"|(?P<OP2>->|=>|:=|&&|\|\||==|!=|<=|>=)"
+    r"|(?P<PUNCT>[{}()\[\];,.:<>])"
+    r"|(?P<OP>.)"
+)
+_TOKEN_RE_JS = re.compile(_TOK_COMMON_BODY + r"|`(?:\\[\s\S]|[^`\\])*(?:`|$)" + _TOK_TAIL_IDENT_JS)
+_TOKEN_RE_GO = re.compile(_TOK_COMMON_BODY + r"|`[^`]*(?:`|$)" + _TOK_TAIL_IDENT_STD)
+_TOKEN_RE_GENERIC = re.compile(_TOK_COMMON_BODY + _TOK_TAIL_IDENT_STD)
+
+
+def _tokenize_regex(source: str, pattern: re.Pattern[str]) -> list[Token]:
+    tokens: list[Token] = []
+    append = tokens.append
+    line = 1
+    for m in pattern.finditer(source):
+        kind = m.lastgroup
+        if kind is None:
+            s = m.group(0)
+            if "\n" in s:
+                line += s.count("\n")
+        elif kind == "NL":
+            line += 1
+        elif kind == "PUNCT2":
+            append(Token("PUNCT", "::", line, m.start(), m.end()))
+        elif kind == "OP2":
+            append(Token("OP", m.group(0), line, m.start(), m.end()))
+        else:
+            append(Token(kind, m.group(0), line, m.start(), m.end()))
+    return tokens
+
+
 def tokenize(source: str, lang: str = "generic") -> list[Token]:
     """Single-pass O(N) lexical tokenizer ignoring comments and string literals."""
+    if lang != "rust":
+        if lang in {"js", "ts", "javascript", "typescript"}:
+            return _tokenize_regex(source, _TOKEN_RE_JS)
+        if lang == "go":
+            return _tokenize_regex(source, _TOKEN_RE_GO)
+        return _tokenize_regex(source, _TOKEN_RE_GENERIC)
     tokens: list[Token] = []
     n = len(source)
     i = 0
     line = 1
-    is_rust = lang == "rust"
-    is_go = lang == "go"
-    is_js = lang in {"js", "ts", "javascript", "typescript"}
+    is_rust = True
+    is_go = False
+    is_js = False
 
     while i < n:
         ch = source[i]

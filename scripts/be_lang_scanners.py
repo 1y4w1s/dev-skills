@@ -842,6 +842,33 @@ def _collect_go_zero_consts(cleaned: str) -> set[str]:
     return zero_consts
 
 
+_GO_RETRY_HINT_RE = re.compile(
+    r"(?:retry|retries|attempt|failover|backoff|switchcount|maxretries|maxattempts)",
+    re.IGNORECASE,
+)
+
+
+def _is_go_retry_or_failover_loop(
+    hdr: list[lang_lexer.Token], body_tokens: list[lang_lexer.Token]
+) -> bool:
+    if any(t.kind == "IDENT" and t.value == "range" for t in hdr):
+        return False
+    if any(t.kind == "IDENT" and _GO_RETRY_HINT_RE.search(t.value) for t in hdr):
+        return True
+    has_return = False
+    has_retry_body = False
+    for t in body_tokens:
+        if t.kind != "IDENT":
+            continue
+        if t.value == "return":
+            has_return = True
+        elif _GO_RETRY_HINT_RE.search(t.value):
+            has_retry_body = True
+        if has_return and has_retry_body:
+            return True
+    return False
+
+
 def _scan_go_file(
     go_path: Path,
     rel_path: Path,
@@ -989,7 +1016,7 @@ def _scan_go_file(
                         "unbounded go func() spawned inside loop",
                     )
                 )
-        if repo_io_helpers:
+        if repo_io_helpers and not _is_go_retry_or_failover_loop(_hdr, body_tokens):
             for cname, call_line in lang_lexer.iter_calls_in_tokens(body_tokens, lang="go"):
                 if _match_repo_io_helper(cname, cur_module, repo_io_helpers, _GO_BUILTINS):
                     findings.append(

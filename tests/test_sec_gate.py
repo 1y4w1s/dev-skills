@@ -1985,6 +1985,29 @@ class TestSecGate(unittest.TestCase):
             rep = sec_gate.check_path_report(fp, lang="en")
             self.assertNotIn("SEC_SECRET_LITERAL", [f.rule_id for f in rep.findings])
 
+    def test_non_path_prompt_startswith_not_flagged_as_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_fp = Path(tmp) / "prompt_check.py"
+            ok_fp.write_text(
+                "def check_prompt(system_content: str, base_system_prompt: str) -> bool:\n"
+                "    return system_content.startswith(base_system_prompt)\n",
+                encoding="utf-8",
+            )
+            rep_ok = sec_gate.check_path_report(ok_fp, lang="en")
+            self.assertEqual(rep_ok.findings, [], rep_ok.findings)
+
+            bad_fp = Path(tmp) / "path_check.py"
+            bad_fp.write_text(
+                "def check_path(cand_path: str, base_dir: str) -> bool:\n"
+                "    return cand_path.startswith(base_dir)\n",
+                encoding="utf-8",
+            )
+            rep_bad = sec_gate.check_path_report(bad_fp, lang="en")
+            self.assertIn(
+                "SEC_APP_PATH_TRAVERSAL_OR_EXTRACT",
+                [f.rule_id for f in rep_bad.findings],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

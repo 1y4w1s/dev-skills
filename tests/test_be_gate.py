@@ -1275,6 +1275,35 @@ class TestBeGate(unittest.TestCase):
             n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
             self.assertEqual(n1, [], rep.findings)
 
+    def test_go_retry_and_failover_loop_not_flagged_as_n_plus_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "client.go").write_text(
+                "package main\nfunc forwardUpstream(req string) error { return http.Post(req) }\n",
+                encoding="utf-8",
+            )
+            (base / "handler.go").write_text(
+                "package main\n"
+                "func handleFailover(req string) error {\n"
+                "    for {\n"
+                "        err := forwardUpstream(req)\n"
+                "        if err == nil { return nil }\n"
+                "        if isFailoverExhausted(err) { return err }\n"
+                "    }\n"
+                "}\n"
+                "func handleBatch(reqs []string) {\n"
+                "    for _, r := range reqs {\n"
+                "        _ = forwardUpstream(r)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            n1_lines = [
+                (f.file, f.line) for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"
+            ]
+            self.assertEqual(n1_lines, [("handler.go", 11)], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()
