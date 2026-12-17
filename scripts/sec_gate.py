@@ -1912,8 +1912,11 @@ def _scan_python(
                 ):
                     recv = _dotted_name(node.func.value)
                     arg0 = node.args[0]
+                    arg0_name = _dotted_name(arg0)
+                    recv_is_bare_base = recv.rsplit(".", 1)[-1].lower() == "base"
                     if not _is_const_str_or_tuple(arg0) and (
-                        PATH_NAME_RE.search(recv) or PATH_NAME_RE.search(_dotted_name(arg0))
+                        (PATH_NAME_RE.search(recv) and not recv_is_bare_base)
+                        or PATH_NAME_RE.search(arg0_name)
                     ):
                         if not _has_path_sep_suffix(arg0):
                             add(
@@ -3938,7 +3941,9 @@ _SECRET_ASSIGN_RE = re.compile(
 )
 _BEARER_LITERAL_RE = re.compile(r"Bearer\s+([A-Za-z0-9._-]{12,})")
 _PLACEHOLDER_SECRET_RE = re.compile(
-    r"(?:changeme|placeholder|example|your[_-]|dummy|sample|xxxx+|\*{3,}|<[^>]+>|\$\{|\{\{[^}]+\}\})",
+    r"(?:changeme|placeholder|example|your[_-]|dummy|sample|xxxx+|\*{3,}|<[^>]+>|\$\{|\{\{[^}]+\}\}"
+    r"|test[_-]?(?:secret|key|token|pass(?:word)?)|(?:secret|key|token|pass(?:word)?)[_-]?test"
+    r"|fake[_-]|mock[_-]|0123456789abcdef)",
     re.IGNORECASE,
 )
 
@@ -3972,6 +3977,9 @@ def _scan_secret_literals(
             continue
         am = _SECRET_ASSIGN_RE.search(line)
         if am and not _PLACEHOLDER_SECRET_RE.search(am.group("val")):
+            val = am.group("val")
+            if val.lower().startswith("bearer ") and len(val.split(None, 1)[1]) < 12:
+                continue
             out.append(
                 Finding("SEC_SECRET_LITERAL", "error", rel, idx, msg, "hardcoded secret")
             )

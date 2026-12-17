@@ -1218,6 +1218,25 @@ class TestBeGate(unittest.TestCase):
             ]
             self.assertEqual(n1_lines, [("supervisor.rs", 6)], rep.findings)
 
+    def test_bounded_redirect_loop_not_flagged_as_n_plus_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "fetcher.py").write_text(
+                "import httpx\n"
+                "_MAX_REDIRECTS = 5\n"
+                "async def fetch(url: str) -> str:\n"
+                "    async with httpx.AsyncClient(timeout=10) as client:\n"
+                "        for _hop in range(_MAX_REDIRECTS + 1):\n"
+                "            resp = await client.get(url)\n"
+                "            if resp.status_code != 302:\n"
+                "                return resp.text\n"
+                "    return ''\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base / "fetcher.py", lang="en")
+            n1 = [f for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"]
+            self.assertEqual(n1, [], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

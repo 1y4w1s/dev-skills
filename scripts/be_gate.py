@@ -884,15 +884,21 @@ def _scan_python_file(
             if not isinstance(nd, (ast.For, ast.AsyncFor)):
                 return False
             td = ast.dump(nd.target) + " " + ast.dump(nd.iter)
-            if not re.search(r"(?:retry|retries|attempt|attempts|backoff)", td, re.I):
+            _bounded_re = r"(?:retry|retries|attempt|attempts|backoff|redirect|redirects|hop|hops)"
+            if not re.search(_bounded_re, td, re.I):
                 return False
             if (
                 isinstance(nd.iter, ast.Call)
                 and (_resolve_dotted(nd.iter.func, aliases) or "").rsplit(".", 1)[-1] == "range"
                 and len(nd.iter.args) == 1
-                and isinstance(nd.iter.args[0], ast.Constant)
-                and isinstance(nd.iter.args[0].value, int)
-                and 1 <= nd.iter.args[0].value <= 10
+                and (
+                    (
+                        isinstance(nd.iter.args[0], ast.Constant)
+                        and isinstance(nd.iter.args[0].value, int)
+                        and 1 <= nd.iter.args[0].value <= 10
+                    )
+                    or bool(re.search(_bounded_re, ast.dump(nd.iter.args[0]), re.I))
+                )
             ):
                 return True
             for sub in ast.walk(nd):
