@@ -171,6 +171,15 @@ class DataflowSummary:
     calls: tuple[tuple[str, int], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class FileIRSummary:
+    functions: tuple[FunctionUnit, ...]
+    dataflows: dict[str, DataflowSummary]
+    authz_helpers: frozenset[str]
+    sink_helpers: dict[str, tuple[int, str, str]]  # fn_name -> (param_idx, sink_kind, sink_call)
+    flows: tuple[TaintFlow, ...]
+
+
 def _match_balanced(tokens: Sequence[Token], start_idx: int, open_ch: str, close_ch: str) -> int:
     depth = 0
     for idx in range(start_idx, len(tokens)):
@@ -707,4 +716,168 @@ def analyze_function_dataflow(
         flows=tuple(flows),
         has_authz=has_authz,
         calls=tuple(all_calls),
+    )
+
+
+def _extract_call_arg_slices(
+    tokens: Sequence[Token], open_paren_idx: int
+) -> list[Sequence[Token]]:
+    """Split a call's argument tokens on top-level commas."""
+    close_p = _match_balanced(tokens, open_paren_idx, "(", ")")
+    if close_p == -1:
+        return []
+    args: list[Sequence[Token]] = []
+    cur_start = open_paren_idx + 1
+    depth = 0
+    for idx in range(open_paren_idx + 1, close_p):
+        v = tokens[idx].value
+        if v in ("(", "[", "{"):
+            depth += 1
+        elif v in (")", "]", "}"):
+            if depth > 0:
+                depth -= 1
+        elif v == "," and depth == 0:
+            args.append(tokens[cur_start:idx])
+            cur_start = idx + 1
+    if cur_start < close_p:
+        args.append(tokens[cur_start:close_p])
+    return args
+
+
+def analyze_file_dataflow(
+    source: str,
+    lang: str,
+    *,
+    extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
+) -> FileIRSummary:
+    """Intra-file call-graph summary: propagates authz helpers and sink helpers across functions."""
+    fns = tuple(extract_functions(source, lang))
+    base_df: dict[str, DataflowSummary] = {}
+    authz_helpers: set[str] = set(extra_authz_helpers)
+
+    for fn in fns:
+        df = analyze_function_dataflow(fn, extra_authz_helpers=authz_helpers)
+        key = f"{fn.name}@{fn.start_line}"
+        base_df[key] = df
+        if df.has_authz and not fn.name.startswith("<"):
+            authz_helpers.add(fn.name)
+
+    # Fixed-point authz propagation (up to 3 hops within the same file)
+    for _ in range(3):
+        changed = False
+        for fn in fns:
+            key = f"{fn.name}@{fn.start_line}"
+            df = base_df[key]
+            if df.has_authz:
+                continue
+            for cname, _ln in df.calls:
+                base = cname.split(".")[-1]
+                if cname in authz_helpers or base in authz_helpers:
+                    base_df[key] = DataflowSummary(
+                        bindings=df.bindings,
+                        tainted_vars=df.tainted_vars,
+                        flows=df.flows,
+                        has_authz=True,
+                        calls=df.calls,
+                    )
+                    if not fn.name.startswith("<"):
+                        authz_helpers.add(fn.name)
+                    changed = True
+                    break
+        if not changed:
+            break
+
+    # Identify intra-file sink helpers: fn(param_i) -> sink(param_i)
+    sink_helpers: dict[str, tuple[int, str, str]] = {}
+    for fn in fns:
+        if fn.name.startswith("<") or not fn.params or fn.is_route_handler:
+            continue
+        # Test each parameter as a synthetic taint source to see if it reaches a sink
+        for p_idx, pname in enumerate(fn.params):
+            if pname in ("self", "this", "w", "res", "response", "ctx", "c"):
+                continue
+            # Build synthetic FunctionUnit with param seeded via header_text marker
+            probe_fn = FunctionUnit(
+                name=fn.name,
+                lang=fn.lang,
+                start_line=fn.start_line,
+                end_line=fn.end_line,
+                body_start=fn.body_start,
+                body_end=fn.body_end,
+                header_text=fn.header_text,
+                body_text=fn.body_text,
+                body_tokens=fn.body_tokens,
+                params=(pname,),
+                decorators=("@RequestParam",),
+                is_route_handler=False,
+            )
+            probe_df = analyze_function_dataflow(probe_fn)
+            if probe_df.flows:
+                first = probe_df.flows[0]
+                sink_helpers[fn.name] = (p_idx, first.sink_kind, first.sink_call)
+                break
+
+    # Propagate tainted values into intra-file sink helpers
+    all_flows: list[TaintFlow] = []
+    for fn in fns:
+        key = f"{fn.name}@{fn.start_line}"
+        df = base_df[key]
+        fn_flows = list(df.flows)
+        if sink_helpers:
+            toks = fn.body_tokens
+            n_t = len(toks)
+            for idx in range(n_t - 1):
+                tok = toks[idx]
+                if tok.kind != "IDENT" or toks[idx + 1].value != "(":
+                    continue
+                if tok.value not in sink_helpers:
+                    continue
+                p_idx, sink_kind, sink_call = sink_helpers[tok.value]
+                arg_slices = _extract_call_arg_slices(toks, idx + 1)
+                if p_idx >= len(arg_slices):
+                    continue
+                target_arg = arg_slices[p_idx]
+                if _has_sanitizer_call(target_arg):
+                    continue
+                arg_compact = "".join(t.value for t in target_arg)
+                if _is_taint_source_expr(arg_compact):
+                    fn_flows.append(
+                        TaintFlow(
+                            sink_kind=sink_kind,
+                            sink_call=f"{tok.value}->{sink_call}",
+                            line=tok.line,
+                            source_var=arg_compact[:48],
+                            chain=(arg_compact[:48], tok.value, sink_call),
+                        )
+                    )
+                    continue
+                for at in target_arg:
+                    if at.kind == "IDENT" and at.value in df.tainted_vars:
+                        chain = df.tainted_vars[at.value]
+                        fn_flows.append(
+                            TaintFlow(
+                                sink_kind=sink_kind,
+                                sink_call=f"{tok.value}->{sink_call}",
+                                line=tok.line,
+                                source_var=at.value,
+                                chain=chain + (tok.value, sink_call),
+                            )
+                        )
+                        break
+        if len(fn_flows) != len(df.flows):
+            base_df[key] = DataflowSummary(
+                bindings=df.bindings,
+                tainted_vars=df.tainted_vars,
+                flows=tuple(fn_flows),
+                has_authz=df.has_authz,
+                calls=df.calls,
+            )
+        all_flows.extend(fn_flows)
+
+    return FileIRSummary(
+        functions=fns,
+        dataflows=base_df,
+        authz_helpers=frozenset(authz_helpers),
+        sink_helpers=sink_helpers,
+        flows=tuple(all_flows),
     )

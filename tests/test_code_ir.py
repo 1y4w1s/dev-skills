@@ -88,6 +88,47 @@ class TestCodeIR(unittest.TestCase):
         self.assertFalse(df.has_authz)
         self.assertTrue(any(f.sink_kind == "cmd" for f in df.flows))
 
+    def test_file_dataflow_propagates_same_file_authz_helpers(self) -> None:
+        js = (
+            "function ensureOwner(req, res) {\n"
+            "  if (req.user.id !== owner_id) return res.status(403).end();\n"
+            "}\n"
+            "function guardOrder(req, res) {\n"
+            "  ensureOwner(req, res);\n"
+            "}\n"
+            "router.delete('/orders/:id', async (req, res) => {\n"
+            "  guardOrder(req, res);\n"
+            "  await db.delete(req.params.id);\n"
+            "});\n"
+        )
+        summary = code_ir.analyze_file_dataflow(js, "js")
+        self.assertIn("ensureOwner", summary.authz_helpers)
+        self.assertIn("guardOrder", summary.authz_helpers)
+        route_fns = [f for f in summary.functions if f.is_route_handler]
+        self.assertEqual(len(route_fns), 1)
+        route_df = summary.dataflows[f"{route_fns[0].name}@{route_fns[0].start_line}"]
+        self.assertTrue(route_df.has_authz)
+
+    def test_file_dataflow_propagates_same_file_sink_helpers(self) -> None:
+        js = (
+            "function runShell(cmd) {\n"
+            "  return execSync(cmd);\n"
+            "}\n"
+            "router.post('/run', async (req, res) => {\n"
+            "  const userCmd = req.body.cmd;\n"
+            "  runShell(userCmd);\n"
+            "  const safe = parseInt(req.body.num, 10);\n"
+            "  runShell(safe);\n"
+            "});\n"
+        )
+        summary = code_ir.analyze_file_dataflow(js, "js")
+        self.assertIn("runShell", summary.sink_helpers)
+        inter_flows = [f for f in summary.flows if "runShell" in f.sink_call]
+        self.assertEqual(len(inter_flows), 1)
+        self.assertEqual(inter_flows[0].sink_kind, "cmd")
+        self.assertIn("runShell", inter_flows[0].chain)
+        self.assertIn("execSync", inter_flows[0].chain)
+
 
 if __name__ == "__main__":
     unittest.main()

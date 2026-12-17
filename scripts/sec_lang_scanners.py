@@ -23,31 +23,31 @@ def scan_ir_taint_flows(
     lang: str,
     messages: dict[str, str],
     existing: list[Any] | None = None,
+    file_ir: code_ir.FileIRSummary | None = None,
 ) -> list[Any]:
-    """Emit multi-hop variable taint findings discovered by code_ir without duplicating lines."""
+    """Emit multi-hop & intra-file inter-procedural taint findings discovered by code_ir."""
     seen = {(f.rule_id, f.line) for f in (existing or ())}
     out: list[Any] = []
-    for fn in code_ir.extract_functions(text, lang):
-        df = code_ir.analyze_function_dataflow(fn)
-        for flow in df.flows:
-            # Multi-hop alias propagation (source -> local var(s) -> sink)
-            if len(flow.chain) < 3:
-                continue
-            rule_id = _IR_SINK_RULE_MAP.get(flow.sink_kind)
-            if not rule_id or (rule_id, flow.line) in seen:
-                continue
-            seen.add((rule_id, flow.line))
-            chain_str = " -> ".join(flow.chain[:4])
-            out.append(
-                Finding(
-                    rule_id,
-                    "error",
-                    rel,
-                    flow.line,
-                    messages.get(rule_id, rule_id),
-                    f"multi-hop taint flow ({chain_str})",
-                )
+    summary = file_ir if file_ir is not None else code_ir.analyze_file_dataflow(text, lang)
+    for flow in summary.flows:
+        # Multi-hop alias propagation or intra-file sink helper (chain len >= 3)
+        if len(flow.chain) < 3:
+            continue
+        rule_id = _IR_SINK_RULE_MAP.get(flow.sink_kind)
+        if not rule_id or (rule_id, flow.line) in seen:
+            continue
+        seen.add((rule_id, flow.line))
+        chain_str = " -> ".join(flow.chain[:4])
+        out.append(
+            Finding(
+                rule_id,
+                "error",
+                rel,
+                flow.line,
+                messages.get(rule_id, rule_id),
+                f"multi-hop taint flow ({chain_str})",
             )
+        )
     return out
 
 
@@ -106,15 +106,37 @@ def _scan_go_rust(
         )
         go_rs_imports = repo_index.resolve_rust_imports(text) if repo_authz_helpers else {}
 
+    file_ir = code_ir.analyze_file_dataflow(
+        text, lex_lang, extra_authz_helpers=same_pkg_authz
+    )
+
     def add(rule_id: str, line: int, detail: str) -> None:
         findings.append(
             Finding(rule_id, "error", rel, line, messages.get(rule_id, rule_id), detail)
         )
 
-    def _has_authz_call(snip: str) -> bool:
+    def _ir_has_authz_at(line: int) -> bool:
+        for fn in file_ir.functions:
+            if 0 <= fn.start_line - line <= 4:
+                df = file_ir.dataflows.get(f"{fn.name}@{fn.start_line}")
+                if df and df.has_authz:
+                    return True
+        return False
+
+    def _has_authz_call(snip: str, line: int = 0) -> bool:
+        if line and _ir_has_authz_at(line):
+            return True
         code_snip = _strip_c_strings_keep_lines(snip, lang=lex_lang)
         if _AUTHZ_SEMANTIC_RE.search(code_snip):
             return True
+        if file_ir.authz_helpers:
+            for cm in re.finditer(
+                r"(?<![.\w:])([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", code_snip
+            ):
+                cn = cm.group(1).replace("::", ".")
+                short = cn.rsplit(".", 1)[-1]
+                if cn in file_ir.authz_helpers or short in file_ir.authz_helpers:
+                    return True
         if not repo_authz_helpers:
             return False
         for cm in re.finditer(
@@ -201,7 +223,7 @@ def _scan_go_rust(
                         break
                 b_end += 1
             snip = text[m.start() : b_end + 1]
-            if not _has_authz_call(snip):
+            if not _has_authz_call(snip, ln):
                 add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Go ID route missing authz/ownership check")
     else:
         for m in re.finditer(
@@ -235,9 +257,9 @@ def _scan_go_rust(
                 snip = text[m.start() : b_end + 1]
             else:
                 snip = text[m.start() : m.end() + 400]
-            if not _has_authz_call(snip):
+            if not _has_authz_call(snip, ln):
                 add("SEC_APP_BOLA_MISSING_AUTHZ", ln, "Rust ID route missing authz/ownership check")
-    findings.extend(scan_ir_taint_flows(text, rel, lex_lang, messages, findings))
+    findings.extend(scan_ir_taint_flows(text, rel, lex_lang, messages, findings, file_ir=file_ir))
     return findings
 
 
@@ -252,6 +274,7 @@ def _scan_java(
     if _is_test_rel(rel) or "/src/test/" in norm or norm.endswith("test.java"):
         return []
     text = _strip_c_comments_keep_lines(text, lang="java")
+    file_ir = code_ir.analyze_file_dataflow(text, "java")
     findings: list[Any] = []
 
     def add(rule_id: str, line: int, detail: str) -> None:
@@ -389,6 +412,19 @@ def _scan_java(
             win = text[ann_start : b_end + 1]
         code_win = _strip_c_strings_keep_lines(win)
         has_authz = bool(_AUTHZ_SEMANTIC_RE.search(code_win))
+        if not has_authz:
+            for fn in file_ir.functions:
+                if 0 <= fn.start_line - ln <= 4:
+                    df = file_ir.dataflows.get(f"{fn.name}@{fn.start_line}")
+                    if df and df.has_authz:
+                        has_authz = True
+                        break
+        if not has_authz and file_ir.authz_helpers:
+            for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", code_win):
+                cn = cm.group(1)
+                if cn in file_ir.authz_helpers or cn.rsplit(".", 1)[-1] in file_ir.authz_helpers:
+                    has_authz = True
+                    break
         if not has_authz and repo_authz_helpers:
             for cm in re.finditer(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(", code_win):
                 cn = cm.group(1)
@@ -417,4 +453,5 @@ def _scan_java(
         if not has_authz:
             kind = "JAX-RS" if m.group(0).lstrip().lower().startswith("@path") else "Spring"
             add("SEC_APP_BOLA_MISSING_AUTHZ", ln, f"{kind} ID route missing authz/ownership check")
+    findings.extend(scan_ir_taint_flows(text, rel, "java", messages, findings, file_ir=file_ir))
     return findings

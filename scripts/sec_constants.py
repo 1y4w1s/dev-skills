@@ -207,3 +207,25 @@ def _extract_balanced_call(text: str, open_idx: int) -> int:
             if depth == 0:
                 return idx + 1
     return -1
+
+
+BOLA_AUTHZ_RE = re.compile(
+    r"(?:current_user|tenant(?:_id)?|org_id|org_role|owner(?:_id)?|user_id|"
+    r"auth(?:z|enticat|oriz)?|principal|actor|login_required|permission|authorize|403|forbidden)",
+    re.IGNORECASE,
+)
+
+_ALLOWLIST_NAME_RE = re.compile(
+    r"(allow(?:ed)?|white|permit(?:ted)?|safe|trusted|approved)"
+    r"(?:_?list|_?set|_?tools|_?cmds|_?commands|_?paths|_?dirs|_?roots"
+    r"|_?domains|_?hosts|_?origins|_?urls|_?actions)?$",
+    re.I,
+)
+_BLOCKLIST_NAME_RE = re.compile(
+    r"(deny|block(?:ed)?|black|forbid|banned|disallowed|excluded)"
+    r"(?:_?list|_?set|_?tools|_?cmds|_?commands|_?paths|_?dirs|_?roots"
+    r"|_?domains|_?hosts|_?origins|_?urls|_?actions)?$",
+    re.I,
+)
+_HOST_BOUNDARY_RE = re.compile(r"(host|domain|origin|hostname|netloc|endpoint|url)", re.I)
+_PATH_BOUNDARY_RE = re.compile(r"(path|dir|root|file|cwd|workspace)", re.I)
