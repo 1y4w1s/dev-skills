@@ -2670,12 +2670,61 @@ class TestDeliverGate(unittest.TestCase):
         }
         rendered = deliver_gate._to_agent_summary(rep)
         self.assertIn(
-            '[FAIL] deliver_gate: 7 finding(s), 2 gate failure(s) — showing top 5', rendered
+            '[FAIL] deliver_gate: 7 finding(s), 2 gate failure(s) -- showing top 5', rendered
         )
         self.assertIn('1. src/auth.py:10 [SEC_SECRET_LITERAL] (CRITICAL)', rendered)
         self.assertIn('Fix: Move key to environment variable.', rendered)
         self.assertIn('[REMAINING] +2 finding(s): UI_TRANSITION_ALL (2)', rendered)
         self.assertIn('[WARNINGS] 1 non-blocking warning(s) hidden in agent mode', rendered)
+
+    def test_agent_format_uses_detail_label_when_fix_prompt_absent(self) -> None:
+        rep = {
+            'passed': False,
+            'checked': ['sec_gate'],
+            'failures': ['sec_gate: 1 finding(s)'],
+            'findings': [
+                {
+                    'rule_id': 'SEC_APP_INJECTION_SQL_OR_CMD',
+                    'severity': 'high',
+                    'file': 'src/db.py',
+                    'line': 42,
+                    'message': 'SQL execute() with f-string',
+                    'detail': 'cursor.execute(f"SELECT {col}")',
+                }
+            ],
+            'warnings': [],
+        }
+        rendered = deliver_gate._to_agent_summary(rep)
+        self.assertIn('-- showing top 1', rendered)
+        self.assertIn('Detail: cursor.execute(f"SELECT {col}")', rendered)
+        self.assertNotIn('Fix: cursor.execute', rendered)
+
+    def test_single_tsx_file_skips_be_gate_and_records_repo_index_timing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fp = root / 'BillingPage.tsx'
+            fp.write_text(
+                'export function BillingPage() { return <div>ok</div>; }\n',
+                encoding='utf-8',
+            )
+            rep = deliver_gate.run_deliver_gate(fp, lang='en')
+            self.assertNotIn('be_gate', rep['checked'])
+            self.assertIn('ui_gate', rep['checked'])
+            self.assertIn('repo_index', rep['gate_timings_ms'])
+
+    def test_single_file_runs_vibecheck_when_explicitly_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fp = root / 'app.py'
+            fp.write_text('def ok():\n    return 1\n', encoding='utf-8')
+            fake_vc = {'passed': True, 'scanned_files': 1, 'findings': []}
+            with patch.object(
+                deliver_gate, '_run_vibecheck_preflight', return_value=fake_vc
+            ) as mock_vc:
+                rep = deliver_gate.run_deliver_gate(fp, lang='en', with_vibecheck=True)
+            mock_vc.assert_called_once()
+            self.assertIn('vibecheck', rep['checked'])
+            self.assertIn('vibecheck', rep['gate_timings_ms'])
 
     def test_hook_block_uses_agent_summary_with_fix_prompt_and_remaining(self) -> None:
         fake_rep = {
@@ -2728,7 +2777,7 @@ class TestDeliverGate(unittest.TestCase):
         self.assertEqual(payload['decision'], 'block')
         reason = payload['reason']
         self.assertIn(
-            '[FAIL] deliver_gate: 6 finding(s), 2 gate failure(s) — showing top 5', reason
+            '[FAIL] deliver_gate: 6 finding(s), 2 gate failure(s) -- showing top 5', reason
         )
         self.assertIn('1. src/auth.py:10 [SEC_SECRET_LITERAL] (CRITICAL)', reason)
         self.assertIn('Fix: Move key to environment variable.', reason)

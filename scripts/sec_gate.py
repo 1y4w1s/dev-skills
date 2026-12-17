@@ -1391,11 +1391,14 @@ def _scan_python(
         fn_has_path_chk: bool,
         sc_int_vars: set[str] | None = None,
         sc_taint_trace: dict[str, tuple[gate_common.TraceStep, ...]] | None = None,
+        sc_const_str_lists: set[str] | None = None,
     ) -> None:
         sc_int_vars = set(sc_int_vars or ())
+        sc_const_str_lists = set(sc_const_str_lists or ())
         taint_traces: dict[str, tuple[gate_common.TraceStep, ...]] = (
             dict(sc_taint_trace) if sc_taint_trace is not None else {}
         )
+        const_list_disqualified: set[str] = set()
         for st in stmts:
             if not isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 for nd in _walk_non_scope(st):
@@ -1408,6 +1411,68 @@ def _scan_python(
                         for t in nd.targets:
                             if isinstance(t, ast.Name):
                                 sc_int_vars.add(t.id)
+                    if isinstance(nd, ast.Assign):
+                        is_const_list = isinstance(nd.value, ast.List) and all(
+                            _is_const_str(elt) for elt in nd.value.elts
+                        )
+                        for t in nd.targets:
+                            if isinstance(t, ast.Name):
+                                if is_const_list and t.id not in const_list_disqualified:
+                                    sc_const_str_lists.add(t.id)
+                                else:
+                                    sc_const_str_lists.discard(t.id)
+                                    const_list_disqualified.add(t.id)
+                    elif (
+                        isinstance(nd, ast.AnnAssign)
+                        and isinstance(nd.target, ast.Name)
+                        and nd.value is not None
+                    ):
+                        is_const_list = isinstance(nd.value, ast.List) and all(
+                            _is_const_str(elt) for elt in nd.value.elts
+                        )
+                        if is_const_list and nd.target.id not in const_list_disqualified:
+                            sc_const_str_lists.add(nd.target.id)
+                        else:
+                            sc_const_str_lists.discard(nd.target.id)
+                            const_list_disqualified.add(nd.target.id)
+                    elif isinstance(nd, ast.AugAssign) and isinstance(nd.target, ast.Name):
+                        is_const_add = (
+                            isinstance(nd.op, ast.Add)
+                            and isinstance(nd.value, ast.List)
+                            and all(_is_const_str(elt) for elt in nd.value.elts)
+                        )
+                        if not is_const_add:
+                            sc_const_str_lists.discard(nd.target.id)
+                            const_list_disqualified.add(nd.target.id)
+                    elif (
+                        isinstance(nd, ast.Call)
+                        and isinstance(nd.func, ast.Attribute)
+                        and isinstance(nd.func.value, ast.Name)
+                    ):
+                        recv = nd.func.value.id
+                        meth = nd.func.attr
+                        if meth == "append":
+                            ok_app = (
+                                len(nd.args) == 1
+                                and not nd.keywords
+                                and _is_const_str(nd.args[0])
+                            )
+                            if not ok_app:
+                                sc_const_str_lists.discard(recv)
+                                const_list_disqualified.add(recv)
+                        elif meth == "extend":
+                            ok_ext = (
+                                len(nd.args) == 1
+                                and not nd.keywords
+                                and isinstance(nd.args[0], (ast.List, ast.Tuple))
+                                and all(_is_const_str(elt) for elt in nd.args[0].elts)
+                            )
+                            if not ok_ext:
+                                sc_const_str_lists.discard(recv)
+                                const_list_disqualified.add(recv)
+                        elif meth in {"insert", "__setitem__"}:
+                            sc_const_str_lists.discard(recv)
+                            const_list_disqualified.add(recv)
             if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 _check_py_bola_route(
                     st, aliases, add, middleware_prefixes, repo_authz_helpers, cur_module
@@ -1682,6 +1747,17 @@ def _scan_python(
                                 isinstance(fv, ast.Name)
                                 and bool(re.fullmatch(r"[A-Z][A-Z0-9_]{1,}", fv.id))
                                 and fv.id not in sc_taint
+                            )
+                            or (
+                                isinstance(fv, ast.Call)
+                                and isinstance(fv.func, ast.Attribute)
+                                and fv.func.attr == "join"
+                                and _is_const_str(fv.func.value)
+                                and len(fv.args) == 1
+                                and not fv.keywords
+                                and isinstance(fv.args[0], ast.Name)
+                                and fv.args[0].id in sc_const_str_lists
+                                and fv.args[0].id not in sc_taint
                             )
                             for fv in fvs
                         ):

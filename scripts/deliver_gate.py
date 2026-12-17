@@ -838,12 +838,15 @@ def _run_vibecheck_preflight(
         cmd.extend(["--base", base_spec])
     elif changed_only:
         cmd.append("--changed")
+    run_cwd = root.parent if root.is_file() else root
     try:
         proc = subprocess.run(
             cmd,
-            cwd=str(root),
+            cwd=str(run_cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=20,
             check=False,
         )
@@ -1279,30 +1282,43 @@ def _run_deliver_gate_inner(
             failures.append(f"diff_anti_cheat: {len(anti_cheat_findings)} finding(s)")
 
     pre_idx = None
+    _switch_phase("repo_index")
     if diff_active and any(Path(r).suffix.lower() in _CODE_EXTS for r in changed_rel_files):
         import repo_index
 
-        pre_idx = repo_index.build_repo_index(root)
+        diff_idx_files: list[Path] = []
+        seen_idx: set[Path] = set()
+        for rel in changed_rel_files:
+            fp = root / rel
+            if fp.suffix.lower() not in _CODE_EXTS or not fp.is_file():
+                continue
+            parent = fp.parent
+            if parent.is_dir():
+                for sib in parent.iterdir():
+                    if sib.is_file() and sib.suffix.lower() in _CODE_EXTS and sib not in seen_idx:
+                        seen_idx.add(sib)
+                        diff_idx_files.append(sib)
+        pre_idx = repo_index.build_repo_index(
+            root, only_files=diff_idx_files if diff_idx_files else None
+        )
+    elif is_single and single_ext in {".jsx", ".tsx", ".vue"}:
+        import repo_index
+
+        pre_idx = repo_index.build_repo_index(
+            root.parent, only_files=[root], cache_only=cache_only_index
+        )
     elif is_single and single_ext in {
         ".py",
         ".js",
         ".ts",
-        ".jsx",
-        ".tsx",
         ".mjs",
         ".cjs",
         ".mts",
         ".cts",
-        ".vue",
     }:
         import repo_index
 
-        idx_root = root.parent
-        for par in list(root.parents)[:5]:
-            if (par / ".git").exists():
-                idx_root = par
-                break
-        pre_idx = repo_index.build_repo_index(idx_root, cache_only=cache_only_index)
+        pre_idx = repo_index.build_repo_index(root.parent, cache_only=cache_only_index)
 
     def _scan_diff_gate(
         gate_mod: Any,
@@ -1487,8 +1503,6 @@ def _run_deliver_gate_inner(
         ".py",
         ".js",
         ".ts",
-        ".jsx",
-        ".tsx",
         ".mjs",
         ".cjs",
         ".mts",
@@ -1507,8 +1521,6 @@ def _run_deliver_gate_inner(
                 ".py",
                 ".js",
                 ".ts",
-                ".jsx",
-                ".tsx",
                 ".mjs",
                 ".cjs",
                 ".mts",
@@ -2130,9 +2142,14 @@ def _run_deliver_gate_inner(
             if spart not in l3b_partial:
                 l3b_partial.append(spart)
     vibecheck_summary: dict[str, Any] | None = None
-    if not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))):
+    run_vibecheck = (
+        (not is_single and (with_vibecheck or bool(repo_cfg.get("vibecheck", False))))
+        or (is_single and with_vibecheck)
+    )
+    if run_vibecheck:
+        _switch_phase("vibecheck")
         vc_kwargs: dict[str, Any] = {"profile": eff_profile}
-        if diff_active:
+        if diff_active and not is_single:
             base_spec = diff_base.strip() if diff_base is not None else ""
             if base_spec and base_spec.upper() != "HEAD":
                 vc_kwargs["diff_base"] = base_spec
@@ -2245,6 +2262,7 @@ def _run_deliver_gate_inner(
                             f"ci_lint: {cr['name']} failed (exit {cr['exit_code']})"
                         )
                         passed = False
+    _switch_phase("finalize")
     all_findings = gate_common_mod.dedupe_finding_dicts(all_findings)
     out_status = "PARTIAL_PASS" if (passed and l3b_partial) else ("PASS" if passed else "FAIL")
     out: dict[str, Any] = {
@@ -2481,7 +2499,7 @@ def _to_agent_summary(rep: dict[str, Any], *, max_items: int = 5) -> str:
     shown = ordered[:max_items]
     lines = [
         f"[FAIL] deliver_gate: {len(findings)} finding(s), {len(rep.get('failures') or [])} "
-        f"gate failure(s) — showing top {len(shown)}"
+        f"gate failure(s) -- showing top {len(shown)}"
     ]
     if not shown:
         for fail in rep.get("failures") or []:
@@ -2492,11 +2510,16 @@ def _to_agent_summary(rep: dict[str, Any], *, max_items: int = 5) -> str:
         sev = str(item.get("severity", "high")).upper()
         msg = " ".join(str(item.get("message", "")).split())
         lines.append(f"  {idx}. {loc} [{rid}] ({sev}) {msg}")
-        fix = " ".join(str(item.get("fix_prompt") or item.get("detail") or "").split())
+        fix = " ".join(str(item.get("fix_prompt") or "").split())
+        detail = " ".join(str(item.get("detail") or "").split())
         if fix:
             if len(fix) > 240:
                 fix = fix[:237] + "..."
             lines.append(f"     Fix: {fix}")
+        elif detail:
+            if len(detail) > 240:
+                detail = detail[:237] + "..."
+            lines.append(f"     Detail: {detail}")
     if len(ordered) > max_items:
         rem_counts: dict[str, int] = {}
         for item in ordered[max_items:]:
@@ -2506,7 +2529,7 @@ def _to_agent_summary(rep: dict[str, Any], *, max_items: int = 5) -> str:
         summary = ", ".join(f"{rid} ({cnt})" for rid, cnt in sorted_rem)
         lines.append(
             f"[REMAINING] +{len(ordered) - max_items} finding(s): {summary} "
-            "— re-run with --format text or --format json for full list."
+            "-- re-run with --format text or --format json for full list."
         )
     if warnings:
         lines.append(

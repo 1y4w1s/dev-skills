@@ -930,38 +930,51 @@ def build_repo_index(
             continue
         try:
             st = fp.stat()
-            raw = fp.read_bytes()
         except OSError:
             continue
         rel = fp.name if root.is_file() else fp.relative_to(root).as_posix()
         indexed += 1
-        digest = hashlib.sha256(raw).hexdigest()
         cached = cache_data.get(rel)
         if (
             use_cache
             and isinstance(cached, dict)
             and cached.get("schema") == CACHE_SCHEMA
-            and cached.get("sha256") == digest
+            and cached.get("mtime_ns") == st.st_mtime_ns
+            and cached.get("size") == st.st_size
         ):
             entry = cached
             hits += 1
         else:
-            text = raw.decode("utf-8", errors="replace")
-            cur_mod = rel_to_module(rel)
-            if ext in PY_EXTS:
-                parsed = _index_python(text, cur_mod)
-            elif ext in JS_TS_EXTS:
-                parsed = _index_js_ts(text, rel)
-            elif ext in GO_EXTS:
-                parsed = _index_go(text, rel)
-            elif ext in RS_EXTS:
-                parsed = _index_rust(text, rel)
+            try:
+                raw = fp.read_bytes()
+            except OSError:
+                continue
+            digest = hashlib.sha256(raw).hexdigest()
+            if (
+                use_cache
+                and isinstance(cached, dict)
+                and cached.get("schema") == CACHE_SCHEMA
+                and cached.get("sha256") == digest
+            ):
+                entry = {**cached, "mtime_ns": st.st_mtime_ns, "size": st.st_size}
+                hits += 1
             else:
-                parsed = _index_java(text, rel)
-            entry = {
-                "schema": CACHE_SCHEMA, "sha256": digest,
-                "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,
-            }
+                text = raw.decode("utf-8", errors="replace")
+                cur_mod = rel_to_module(rel)
+                if ext in PY_EXTS:
+                    parsed = _index_python(text, cur_mod)
+                elif ext in JS_TS_EXTS:
+                    parsed = _index_js_ts(text, rel)
+                elif ext in GO_EXTS:
+                    parsed = _index_go(text, rel)
+                elif ext in RS_EXTS:
+                    parsed = _index_rust(text, rel)
+                else:
+                    parsed = _index_java(text, rel)
+                entry = {
+                    "schema": CACHE_SCHEMA, "sha256": digest,
+                    "mtime_ns": st.st_mtime_ns, "size": st.st_size, **parsed,
+                }
         new_cache[rel] = entry
         syms = list(entry.get("symbols", []))
         defined_symbols[rel] = syms

@@ -1902,6 +1902,38 @@ class TestSecGate(unittest.TestCase):
             rep = sec_gate.check_path_report(fp, lang="en")
             self.assertEqual([f.rule_id for f in rep.findings], [])
 
+    def test_py_sql_allows_static_literal_set_list_join_and_flags_dynamic_append(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            safe_fp = Path(tmp) / "safe_update.py"
+            safe_fp.write_text(
+                "def update_plan(db, plan_id, name=None, price=None):\n"
+                "    updates: list[str] = []\n"
+                "    params = []\n"
+                "    if name is not None:\n"
+                "        updates.append('name=?')\n"
+                "        params.append(name)\n"
+                "    if price is not None:\n"
+                "        updates.append('price=?')\n"
+                "        params.append(price)\n"
+                "    params.append(plan_id)\n"
+                "    db.execute(f\"UPDATE plans SET {', '.join(updates)} WHERE id=?\", params)\n",
+                encoding="utf-8",
+            )
+            rep_safe = sec_gate.check_path_report(safe_fp, lang="en")
+            self.assertEqual([f.rule_id for f in rep_safe.findings], [])
+
+            unsafe_fp = Path(tmp) / "unsafe_update.py"
+            unsafe_fp.write_text(
+                "def update_plan(db, plan_id, col_expr):\n"
+                "    updates: list[str] = []\n"
+                "    updates.append(col_expr)\n"
+                '    db.execute(f"UPDATE plans SET {\', \'.join(updates)} WHERE id=?", '
+                "[plan_id])\n",
+                encoding="utf-8",
+            )
+            rep_unsafe = sec_gate.check_path_report(unsafe_fp, lang="en")
+            self.assertIn("SEC_APP_INJECTION_SQL_OR_CMD", [f.rule_id for f in rep_unsafe.findings])
+
 
 if __name__ == "__main__":
     unittest.main()
