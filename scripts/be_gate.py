@@ -2770,9 +2770,15 @@ def _scan_rust_file(
         )
     if repo_io_helpers:
         for m_lp in re.finditer(r"\b(?:for|while)\b[^{;\n]*\{", cleaned):
+            hdr = m_lp.group(0)
+            if hdr.startswith("for"):
+                line_start = cleaned.rfind("\n", 0, m_lp.start()) + 1
+                line_prefix = cleaned[line_start : m_lp.start()]
+                if re.search(r"\bimpl\b", line_prefix) or not re.search(r"\bin\b", hdr):
+                    continue
             if re.search(
                 r"\bwhile\s+let\b.*\.\s*(?:try_recv|recv|recv_timeout|recv_async|next_event|poll)\s*\(",
-                m_lp.group(0),
+                hdr,
             ):
                 continue
             b_start = m_lp.end() - 1
@@ -2789,6 +2795,8 @@ def _scan_rust_file(
                 b_end += 1
             body = cleaned[b_start : b_end + 1]
             for cm in re.finditer(r"\b([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)?)\s*\(", body):
+                if re.search(r"\bfn\s+$", body[max(0, cm.start() - 16) : cm.start()]):
+                    continue
                 cname = cm.group(1).replace("::", ".")
                 if _match_repo_io_helper(cname, cur_module, repo_io_helpers):
                     findings.append(

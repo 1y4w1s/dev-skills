@@ -1040,6 +1040,17 @@ class TestBeGate(unittest.TestCase):
             (base / "repo.rs").write_text(
                 "pub async fn load_item(pool: &Pool) {\n"
                 '    sqlx::query("SELECT 1").fetch_one(pool).await;\n'
+                "}\n"
+                "pub async fn start(client: &reqwest::Client) {\n"
+                '    let _ = client.get("https://example.test").send().await;\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "tunnel.rs").write_text(
+                "pub trait TunnelProvider { fn start(&mut self); }\n"
+                "pub struct DisabledTunnel;\n"
+                "impl TunnelProvider for DisabledTunnel {\n"
+                "    fn start(&mut self) {}\n"
                 "}\n",
                 encoding="utf-8",
             )
