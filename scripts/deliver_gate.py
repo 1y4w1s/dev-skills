@@ -4272,7 +4272,9 @@ def main(argv: list[str] | None = None) -> int:
             cfg_data["daemon_port"] = int(args.daemon_port)
         sealed = 0
         if not args.no_baseline:
-            rep_init = run_deliver_gate(root, profile=str(cfg_data["profile"]), full_repo=True)
+            rep_init = run_deliver_gate(
+                root, profile=str(cfg_data["profile"]), full_repo=True, no_baseline=True
+            )
             raw_findings = rep_init.get("findings", [])
             if raw_findings:
                 bl_path = root / ".dev-skills-baseline.json"
@@ -4712,7 +4714,7 @@ def main(argv: list[str] | None = None) -> int:
                             try:
                                 import deliver_daemon  # noqa: E402
 
-                                gate_box["rep"] = deliver_daemon.query_daemon(
+                                d_rep = deliver_daemon.query_daemon(
                                     hk_port,
                                     {
                                         "root": str(target),
@@ -4732,7 +4734,13 @@ def main(argv: list[str] | None = None) -> int:
                                         "baseline": str(args.baseline) if args.baseline else None,
                                     },
                                 )
-                                return
+                                if (
+                                    isinstance(d_rep, dict)
+                                    and "status" in d_rep
+                                    and "error" not in d_rep
+                                ):
+                                    gate_box["rep"] = d_rep
+                                    return
                             except OSError:
                                 pass
                     gate_box["rep"] = run_deliver_gate(
@@ -4973,7 +4981,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             import deliver_daemon  # noqa: E402
 
-            rep = deliver_daemon.query_daemon(
+            d_rep = deliver_daemon.query_daemon(
                 d_port,
                 {
                     "root": str(target),
@@ -4993,6 +5001,8 @@ def main(argv: list[str] | None = None) -> int:
                     "baseline": str(args.baseline) if args.baseline else None,
                 },
             )
+            if isinstance(d_rep, dict) and "status" in d_rep and "error" not in d_rep:
+                rep = d_rep
         except OSError:
             rep = None
     if rep is None:
