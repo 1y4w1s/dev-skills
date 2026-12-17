@@ -354,6 +354,7 @@ def _scan_js_ts(
     repo_authz_helpers: set[str] | frozenset[str] = frozenset(),
     cur_module: str = "",
     repo_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
+    repo_sanitizers: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[UnknownItem]]:
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -696,7 +697,10 @@ def _scan_js_ts(
             )
     if not is_test_file:
         file_ir = code_ir.analyze_file_dataflow(
-            text, "js", extra_sink_helpers=repo_sink_helpers
+            text,
+            "js",
+            extra_sink_helpers=repo_sink_helpers,
+            extra_sanitizers=repo_sanitizers,
         )
 
         def _ir_js_has_authz(line: int, code_snip: str) -> bool:

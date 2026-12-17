@@ -155,6 +155,38 @@ class TestCodeIR(unittest.TestCase):
                 rep.findings,
             )
 
+    def test_cross_file_sanitizer_helper_kills_taint_via_repo_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "clean.js").write_text(
+                "export function cleanArg(raw) {\n"
+                "  return encodeURIComponent(raw);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "shell_helper.js").write_text(
+                "export function runHelperCmd(cmd) {\n"
+                "  return execSync(cmd);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "routes.js").write_text(
+                "import { cleanArg } from './clean.js';\n"
+                "import { runHelperCmd } from './shell_helper.js';\n"
+                "router.post('/exec', async (req, res) => {\n"
+                "  const safe = cleanArg(req.body.cmd);\n"
+                "  runHelperCmd(safe);\n"
+                "});\n",
+                encoding="utf-8",
+            )
+            rep = sec_gate.check_path_report(root, lang="en")
+            cmds = [
+                f
+                for f in rep.findings
+                if f.rule_id == "SEC_APP_INJECTION_SQL_OR_CMD" and f.file == "routes.js"
+            ]
+            self.assertEqual(cmds, [], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

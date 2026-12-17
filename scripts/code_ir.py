@@ -178,6 +178,7 @@ class FileIRSummary:
     authz_helpers: frozenset[str]
     sink_helpers: dict[str, tuple[int, str, str]]  # fn_name -> (param_idx, sink_kind, sink_call)
     flows: tuple[TaintFlow, ...]
+    sanitizer_helpers: frozenset[str] = frozenset()
 
 
 def _match_balanced(tokens: Sequence[Token], start_idx: int, open_ch: str, close_ch: str) -> int:
@@ -534,15 +535,25 @@ def _is_taint_source_expr(expr_text: str) -> bool:
     return any(p.search(expr_text) for p in _TAINT_SOURCE_PATTERNS)
 
 
-def _has_sanitizer_call(rhs_tokens: Sequence[Token]) -> bool:
+def _has_sanitizer_call(
+    rhs_tokens: Sequence[Token],
+    extra_sanitizers: set[str] | frozenset[str] = frozenset(),
+) -> bool:
     for idx, tok in enumerate(rhs_tokens):
         if (
             tok.kind == "IDENT"
-            and tok.value in _SANITIZER_CALLS
             and idx + 1 < len(rhs_tokens)
             and rhs_tokens[idx + 1].value == "("
         ):
-            return True
+            if tok.value in _SANITIZER_CALLS or tok.value in extra_sanitizers:
+                return True
+            if (
+                idx >= 2
+                and rhs_tokens[idx - 1].value in (".", "::")
+                and rhs_tokens[idx - 2].kind == "IDENT"
+                and f"{rhs_tokens[idx - 2].value}.{tok.value}" in extra_sanitizers
+            ):
+                return True
     return False
 
 
@@ -550,6 +561,7 @@ def analyze_function_dataflow(
     fn: FunctionUnit,
     *,
     extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
+    extra_sanitizers: set[str] | frozenset[str] = frozenset(),
 ) -> DataflowSummary:
     """Analyze local bindings, taint flows, and authz presence inside a FunctionUnit."""
     tokens = fn.body_tokens
@@ -631,7 +643,7 @@ def analyze_function_dataflow(
             rhs_slice = tokens[rhs_start:end_idx]
             rhs_compact = "".join(t.value for t in rhs_slice)
             bindings[lhs] = (rhs_compact, tok.line)
-            if _has_sanitizer_call(rhs_slice):
+            if _has_sanitizer_call(rhs_slice, extra_sanitizers):
                 tainted.pop(lhs, None)
             elif _is_taint_source_expr(rhs_compact):
                 tainted[lhs] = (rhs_compact[:48], lhs)
@@ -668,7 +680,7 @@ def analyze_function_dataflow(
         if close_p == -1:
             continue
         arg_tokens = tokens[idx + 2 : close_p]
-        if _has_sanitizer_call(arg_tokens):
+        if _has_sanitizer_call(arg_tokens, extra_sanitizers):
             continue
         arg_compact = "".join(t.value for t in arg_tokens)
         if _is_taint_source_expr(arg_compact):
@@ -750,14 +762,38 @@ def analyze_file_dataflow(
     *,
     extra_authz_helpers: set[str] | frozenset[str] = frozenset(),
     extra_sink_helpers: dict[str, tuple[int, str, str]] | None = None,
+    extra_sanitizers: set[str] | frozenset[str] = frozenset(),
 ) -> FileIRSummary:
-    """Intra-file (+ optional cross-file) call-graph summary: propagates authz & sink helpers."""
+    """Intra-file (+ optional cross-file) call-graph summary: authz, sanitizer & sink helpers."""
     fns = tuple(extract_functions(source, lang))
+    sanitizer_helpers: set[str] = set(extra_sanitizers)
+
+    # Pass 0: Discover intra-file sanitizer helpers (non-route functions calling known sanitizers
+    # without calling any security sink, propagated up to 2 hops within the same file).
+    for _ in range(2):
+        s_changed = False
+        for fn in fns:
+            if fn.name.startswith("<") or fn.is_route_handler or not fn.params:
+                continue
+            if fn.name in sanitizer_helpers:
+                continue
+            if _has_sanitizer_call(fn.body_tokens, sanitizer_helpers):
+                fn_calls = list(lang_lexer.iter_calls_in_tokens(fn.body_tokens, lang=fn.lang))
+                if not any(c in _SINK_MAP for c, _ln in fn_calls):
+                    sanitizer_helpers.add(fn.name)
+                    s_changed = True
+        if not s_changed:
+            break
+
     base_df: dict[str, DataflowSummary] = {}
     authz_helpers: set[str] = set(extra_authz_helpers)
 
     for fn in fns:
-        df = analyze_function_dataflow(fn, extra_authz_helpers=authz_helpers)
+        df = analyze_function_dataflow(
+            fn,
+            extra_authz_helpers=authz_helpers,
+            extra_sanitizers=sanitizer_helpers,
+        )
         key = f"{fn.name}@{fn.start_line}"
         base_df[key] = df
         if df.has_authz and not fn.name.startswith("<"):
@@ -849,7 +885,7 @@ def analyze_file_dataflow(
                 if p_idx >= len(arg_slices):
                     continue
                 target_arg = arg_slices[p_idx]
-                if _has_sanitizer_call(target_arg):
+                if _has_sanitizer_call(target_arg, sanitizer_helpers):
                     continue
                 arg_compact = "".join(t.value for t in target_arg)
                 if _is_taint_source_expr(arg_compact):
@@ -892,4 +928,5 @@ def analyze_file_dataflow(
         authz_helpers=frozenset(authz_helpers),
         sink_helpers=sink_helpers,
         flows=tuple(all_flows),
+        sanitizer_helpers=frozenset(sanitizer_helpers),
     )
