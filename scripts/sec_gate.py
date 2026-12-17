@@ -3849,14 +3849,14 @@ def _is_scannable_file(path: Path, rel: Path, single_file: bool) -> bool:
     return True
 
 
-_SEMGREP_BIN_CACHE: dict[str, str | None] = {}
+_SEMGREP_BIN_CACHE: dict[tuple[str, int], str | None] = {}
 
 
 def _resolve_semgrep_bin() -> str | None:
-    path_env = os.environ.get("PATH", "")
-    if path_env not in _SEMGREP_BIN_CACHE:
-        _SEMGREP_BIN_CACHE[path_env] = shutil.which("semgrep")
-    return _SEMGREP_BIN_CACHE[path_env]
+    key = (os.environ.get("PATH", ""), id(shutil.which))
+    if key not in _SEMGREP_BIN_CACHE:
+        _SEMGREP_BIN_CACHE[key] = shutil.which("semgrep")
+    return _SEMGREP_BIN_CACHE[key]
 
 
 def _run_semgrep_scan(
