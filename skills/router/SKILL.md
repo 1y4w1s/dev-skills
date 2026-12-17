@@ -13,7 +13,6 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 1. Classify **domain**+**act**; load 1-2 `skills/<name>/SKILL.md` (`references/` on demand). **Skip**: lookups, Q&A, decided micro-edits.
 2. **Fast Path**: single-file/`Light` overrides sub-skill rituals—**1** skill, skip Alignment Cards/indexes/re-interviews, inherit decisions.
 3. **Planned-Domain Guard**: emit `PLANNED_DOMAIN_GAP: #<id> <slug>` + `| OQ-xx | <gap> | pending | Owner |`.
-4. **Precedence**: UI `A11y→Surface→Freq→Polish`; `prd+arch` `Sec→Scope→Arch`; BE `Fail-Closed→Reliability→Sub`; QA `Inv→Fidelity→Det→Speed`; Docs `prd/arch, INDEX, L3c`.
 
 ## Intake
 - **Project-First**: read `AGENTS.md`/`CLAUDE.md`; keep `Reality Ledger`+`Live Topology` in `ss` (`references/reality-and-host-interop.md`).
@@ -42,8 +41,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 |10|Rel (`release`)|`active`|CI/CD, SemVer, CHANGELOG, SLSA, canary, `rel_gate.py`|`skills/release/SKILL.md`|
 |11|Docs (`docs`)|`active`|`docs/**`, `README`, `SKILL.md`, drift, `doc_gate.py`|`docs-*` below|
 
-## `docs-*` & Guardrails
+## `docs-*` & Closeout Guardrails
 - `docs-*`: `docs-init`, `docs-orchestrator` (`INDEX.md`), `docs-worker` (leaf), `docs-reviewer` (L3c), `docs-audit` (drift).
 - ≥3 domains: `references/cross-domain-clusters.md`. `User+Project ≥ Skill`; `[UNKNOWN]`; reuse host gates once; skip `doc_gate` without `docs/INDEX.md`.
-- Claims: mock/build PASS = `NOT_VERIFIED: bridge/runtime` without real-route check; unrendered UI = `Static Inference`; fixes list covered/uncovered entries; metrics cite report+time. Run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`.
-- Floor: keep tokens/layout, a11y/IME, fail-closed auth/money/data, zero-fabrication; swarm uses disjoint paths+literal contracts.
+- Closeout: zero-fabrication; mock/build PASS = `NOT_VERIFIED: bridge/runtime` without real-route check; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm uses disjoint paths+literal contracts.

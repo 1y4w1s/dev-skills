@@ -2569,6 +2569,114 @@ class TestDeliverGate(unittest.TestCase):
                 self.assertIn(required, by_name)
                 self.assertTrue(by_name[required]['passed'], by_name[required])
 
+    def test_vibecheck_semantic_alias_dedups_and_enriches_fix_prompt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / 'api.ts').write_text(
+                'export function h(res: any, err: any) {\n'
+                '  return res.status(500).json({ error: err.stack });\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            fake_rep = {
+                'schema_version': 1,
+                'passed': False,
+                'profile': 'fast',
+                'scanned_files': 1,
+                'findings': [
+                    {
+                        'rule_id': 'VC_ERROR_LEAK',
+                        'severity': 'high',
+                        'file': 'api.ts',
+                        'line': 2,
+                        'summary': 'Raw error stack returned to client',
+                        'fix_prompt': (
+                            'Return a generic error message and log err.stack server-side.'
+                        ),
+                    },
+                    {
+                        'rule_id': 'VC_ENV_NOT_IGNORED',
+                        'severity': 'high',
+                        'file': '.env',
+                        'line': 1,
+                        'summary': '.env not ignored',
+                        'fix_prompt': 'Add .env to .gitignore.',
+                    },
+                ],
+                'project_guards': [],
+            }
+            with patch.object(deliver_gate, '_run_vibecheck_preflight', return_value=fake_rep):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = deliver_gate.main(
+                        ['check', str(repo), '--with-vibecheck', '--format', 'json']
+                    )
+            self.assertEqual(rc, 1, buf.getvalue())
+            rep = json.loads(buf.getvalue())
+            self.assertEqual(rep['vibecheck']['schema_version'], 1)
+            self.assertEqual(rep['vibecheck']['deduped_findings'], 1)
+            self.assertEqual(rep['vibecheck']['added_findings'], 1)
+            rule_ids = [f['rule_id'] for f in rep['findings']]
+            self.assertIn('BE_RAW_ERROR_LEAK', rule_ids)
+            self.assertNotIn('VC_ERROR_LEAK', rule_ids)
+            self.assertIn('VC_ENV_NOT_IGNORED', rule_ids)
+            be_item = next(f for f in rep['findings'] if f['rule_id'] == 'BE_RAW_ERROR_LEAK')
+            self.assertEqual(
+                be_item.get('fix_prompt'),
+                'Return a generic error message and log err.stack server-side.',
+            )
+
+    def test_agent_format_shows_top_five_with_fix_prompt_and_remaining_summary(self) -> None:
+        rep = {
+            'passed': False,
+            'checked': ['sec_gate', 'be_gate', 'vibecheck'],
+            'failures': ['sec_gate: 3 finding(s)', 'be_gate: 4 finding(s)'],
+            'findings': [
+                {
+                    'rule_id': 'BE_RAW_ERROR_LEAK',
+                    'severity': 'high',
+                    'file': f'src/f{i}.py',
+                    'line': i,
+                    'message': f'leak {i}',
+                    'fix_prompt': f'Sanitize response {i}',
+                }
+                for i in range(1, 5)
+            ]
+            + [
+                {
+                    'rule_id': 'SEC_SECRET_LITERAL',
+                    'severity': 'critical',
+                    'file': 'src/auth.py',
+                    'line': 10,
+                    'message': 'hardcoded key',
+                    'fix_prompt': 'Move key to environment variable.',
+                },
+                {
+                    'rule_id': 'UI_TRANSITION_ALL',
+                    'severity': 'medium',
+                    'file': 'src/a.css',
+                    'line': 3,
+                    'message': 'avoid transition all',
+                },
+                {
+                    'rule_id': 'UI_TRANSITION_ALL',
+                    'severity': 'medium',
+                    'file': 'src/b.css',
+                    'line': 8,
+                    'message': 'avoid transition all',
+                },
+            ],
+            'warnings': ['vibecheck skipped: optional'],
+        }
+        rendered = deliver_gate._to_agent_summary(rep)
+        self.assertIn(
+            '[FAIL] deliver_gate: 7 finding(s), 2 gate failure(s) — showing top 5', rendered
+        )
+        self.assertIn('1. src/auth.py:10 [SEC_SECRET_LITERAL] (CRITICAL)', rendered)
+        self.assertIn('Fix: Move key to environment variable.', rendered)
+        self.assertIn('[REMAINING] +2 finding(s): UI_TRANSITION_ALL (2)', rendered)
+        self.assertIn('[WARNINGS] 1 non-blocking warning(s) hidden in agent mode', rendered)
+
     def test_ci_lint_runs_safe_workflow_checks_and_warns_when_tool_missing(self) -> None:
         import shutil
 

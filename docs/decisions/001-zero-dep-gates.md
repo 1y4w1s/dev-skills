@@ -31,7 +31,7 @@ source_files:
 
 当标准库词法/正则解析在目标语言（如复杂 TypeScript/Vue 语法）上出现无法通过小幅状态机修复的高误报率，且接入方普遍已具备统一 Node/Rust 运行时时，重新评估引入可选外部解析器。
 
-> 注（2026-12-04）：核心门禁与 Hook（Tier 0/1）继续保持零第三方依赖与无依赖回退；仅在 `[project.optional-dependencies] ast` 提供可选 Tree-sitter 多语言解析加速。
+> 注（2026-12-17）：核心门禁、Hook、`--format agent` 窄漏斗输出及 `vibecheck` 语义别名联动均继续保持零第三方依赖与无依赖回退；仅在 `[project.optional-dependencies] ast` 提供可选 Tree-sitter 多语言解析加速。
 
 - P0 Hardening: synced SSoT counts, Hook/dir parity, FQN repo_index, copytree mutation sandbox, and AST fixer.
 - Diff/Sandbox Hardening: `deliver_gate` decodes non-ASCII/POSIX raw-byte/dot-dir `--diff-base` paths (`os.fsdecode`), fails closed on `l3b_runner` under `--fail-on critical`, and surfaces `PARTIAL_PASS` / `skipped_engines` in SARIF (`executionSuccessful: true`)/summary/`action.yml`; `l3b_runner` adds install hints; `heavy_sandbox` ignores SQL keywords inside quoted/dollar-quoted/`E'...'` literals (`v0.5.0`).

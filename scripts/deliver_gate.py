@@ -773,6 +773,33 @@ def _run_auto_target_regressions(
             failures.append(f"auto_ui_runtime_probe({rel_lbl}): {status}")
 
 
+_VIBECHECK_RULE_ALIASES: dict[str, frozenset[str]] = {
+    "VC_ENV_NOT_IGNORED": frozenset({"SEC_AGENT_CONFIG_LEAK"}),
+    "VC_CLIENT_SECRET_EXPOSURE": frozenset({"SEC_CLIENT_BUNDLE_SECRET", "SEC_SECRET_LITERAL"}),
+    "VC_UNSAFE_RLS": frozenset({"DB_UNSAFE_RLS_OR_DROP_ALL"}),
+    "VC_DB_PROD_TRAP": frozenset({"DB_GLOBAL_IDEMPOTENCY_KEY", "DB_NULLABLE_UNIQUE"}),
+    "VC_ERROR_LEAK": frozenset({"BE_RAW_ERROR_LEAK"}),
+    "VC_DEPLOY_BLINDSPOT": frozenset(
+        {"SEC_DOCKER_COPY_NO_IGNORE", "BE_PROD_LOCALHOST_OR_LOOPBACK"}
+    ),
+}
+
+
+def _norm_rel_finding_path(raw_path: str, root: Path) -> str:
+    norm = str(raw_path or "").replace("\\", "/").strip()
+    if norm.startswith("./"):
+        norm = norm[2:]
+    if not norm:
+        return ""
+    try:
+        p = Path(norm)
+        if p.is_absolute():
+            return p.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        pass
+    return norm
+
+
 def _resolve_vibecheck_cmd() -> list[str] | None:
     import shutil
 
@@ -2118,35 +2145,54 @@ def _run_deliver_gate_inner(
             vibecheck_summary = {"passed": False, "error": err_msg}
         else:
             checked.append("vibecheck")
-            existing_locs = {
-                (
-                    str(item.get("file", "")).replace("\\", "/"),
-                    int(item.get("line", 0) or 0),
-                    str(item.get("rule_id", "")),
-                )
-                for item in all_findings
-            }
+            existing_exact: set[tuple[str, int, str]] = set()
+            existing_by_loc: dict[tuple[str, int], list[dict[str, Any]]] = {}
+            for item in all_findings:
+                i_file = _norm_rel_finding_path(str(item.get("file", "")), root)
+                i_line = int(item.get("line", 0) or 0)
+                i_rule = str(item.get("rule_id", ""))
+                existing_exact.add((i_file, i_line, i_rule))
+                existing_by_loc.setdefault((i_file, i_line), []).append(item)
             vc_added = 0
             vc_blocking_added = 0
+            vc_deduped = 0
             for vcf in vc_rep.get("findings") or []:
-                v_file = str(vcf.get("file", "")).replace("\\", "/")
+                v_file = _norm_rel_finding_path(str(vcf.get("file", "")), root)
                 v_line = int(vcf.get("line", 0) or 0)
                 v_rule_id = str(vcf.get("rule_id", "VC_UNKNOWN"))
-                if (v_file, v_line, v_rule_id) in existing_locs:
+                v_prompt = str(vcf.get("fix_prompt", "")).strip()
+                if (v_file, v_line, v_rule_id) in existing_exact:
+                    vc_deduped += 1
                     continue
-                existing_locs.add((v_file, v_line, v_rule_id))
+                aliases = _VIBECHECK_RULE_ALIASES.get(v_rule_id, frozenset())
+                matched_existing = [
+                    item
+                    for item in existing_by_loc.get((v_file, v_line), [])
+                    if str(item.get("rule_id", "")) in aliases
+                ]
+                if matched_existing:
+                    for item in matched_existing:
+                        if v_prompt and not item.get("fix_prompt"):
+                            item["fix_prompt"] = v_prompt
+                        if v_prompt and not item.get("detail"):
+                            item["detail"] = v_prompt
+                    vc_deduped += 1
+                    continue
+                existing_exact.add((v_file, v_line, v_rule_id))
                 v_sev = str(vcf.get("severity", "high"))
-                all_findings.append(
-                    {
-                        "gate": "vibecheck",
-                        "rule_id": v_rule_id,
-                        "severity": v_sev,
-                        "file": v_file,
-                        "line": v_line,
-                        "message": str(vcf.get("summary", "")),
-                        "detail": str(vcf.get("fix_prompt", "")),
-                    }
-                )
+                new_item: dict[str, Any] = {
+                    "gate": "vibecheck",
+                    "rule_id": v_rule_id,
+                    "severity": v_sev,
+                    "file": v_file,
+                    "line": v_line,
+                    "message": str(vcf.get("summary", "")),
+                    "detail": v_prompt,
+                }
+                if v_prompt:
+                    new_item["fix_prompt"] = v_prompt
+                all_findings.append(new_item)
+                existing_by_loc.setdefault((v_file, v_line), []).append(new_item)
                 vc_added += 1
                 if eff_fail_on != "critical" or v_sev.lower() in {"critical", "high"}:
                     vc_blocking_added += 1
@@ -2163,9 +2209,11 @@ def _run_deliver_gate_inner(
                     if eff_fail_on == "critical"
                     else (bool(vc_rep.get("passed", True)) and vc_blocking_added == 0)
                 ),
+                "schema_version": vc_rep.get("schema_version"),
                 "profile": vc_rep.get("profile", "fast"),
                 "scanned_files": vc_rep.get("scanned_files", 0),
                 "added_findings": vc_added,
+                "deduped_findings": vc_deduped,
                 "project_guards": vc_rep.get("project_guards", []),
             }
     guard_results: list[dict[str, Any]] = []
@@ -2297,7 +2345,11 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name)
         p.add_argument("target", type=Path, nargs="?", default=Path("."))
         p.add_argument("--lang", choices=["zh-CN", "en"], default="en")
-        p.add_argument("--format", choices=["text", "json", "sarif", "markdown"], default="text")
+        p.add_argument(
+            "--format",
+            choices=["text", "json", "sarif", "markdown", "agent"],
+            default="text",
+        )
         p.add_argument("--sarif-out", type=Path, default=None)
         p.add_argument("--summary-out", type=Path, default=None)
         p.add_argument(
@@ -2377,6 +2429,91 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Apply deterministic safe fixes (doc_gate, sec_gate) before checking.",
             )
     return parser
+
+
+def _to_agent_summary(rep: dict[str, Any], *, max_items: int = 5) -> str:
+    warnings = rep.get("warnings") or []
+    if rep.get("passed"):
+        skipped_eng = rep.get("skipped_engines") or []
+        if skipped_eng:
+            head = (
+                f"[PARTIAL_PASS] deliver_gate partial ({', '.join(rep.get('checked') or [])}); "
+                f"l3b_runner: PARTIAL_PASS (skipped: {', '.join(skipped_eng)})"
+            )
+        else:
+            head = f"[PASS] deliver_gate clean ({', '.join(rep.get('checked') or [])})"
+        lines = [head]
+        if warnings:
+            lines.append(
+                f"[WARNINGS] {len(warnings)} non-blocking warning(s) "
+                "hidden in agent mode (--format text to view)."
+            )
+        return "\n".join(lines) + "\n"
+
+    findings = list(rep.get("findings") or [])
+    sev_order = {
+        "critical": 0,
+        "high": 1,
+        "error": 1,
+        "medium": 2,
+        "warning": 2,
+        "low": 3,
+        "info": 3,
+    }
+
+    def _rank(item: dict[str, Any]) -> tuple[int, int, str, int, str]:
+        sev = str(item.get("severity", "high")).lower()
+        rid = str(item.get("rule_id", "UNKNOWN"))
+        fam = (
+            0
+            if rid.startswith(("SEC_", "DB_", "BE_AUTH_", "VC_", "DIFF_ANTI_CHEAT"))
+            else (1 if rid.startswith(("BE_", "AI_", "REL_", "CONTRACT_")) else 2)
+        )
+        return (
+            sev_order.get(sev, 4),
+            fam,
+            str(item.get("file", "")).replace("\\", "/"),
+            int(item.get("line", 0) or 0),
+            rid,
+        )
+
+    ordered = sorted(findings, key=_rank)
+    shown = ordered[:max_items]
+    lines = [
+        f"[FAIL] deliver_gate: {len(findings)} finding(s), {len(rep.get('failures') or [])} "
+        f"gate failure(s) — showing top {len(shown)}"
+    ]
+    if not shown:
+        for fail in rep.get("failures") or []:
+            lines.append(f"  - {fail}")
+    for idx, item in enumerate(shown, start=1):
+        loc = f"{item.get('file', '')}:{int(item.get('line', 0) or 0)}"
+        rid = str(item.get("rule_id", "UNKNOWN"))
+        sev = str(item.get("severity", "high")).upper()
+        msg = " ".join(str(item.get("message", "")).split())
+        lines.append(f"  {idx}. {loc} [{rid}] ({sev}) {msg}")
+        fix = " ".join(str(item.get("fix_prompt") or item.get("detail") or "").split())
+        if fix:
+            if len(fix) > 240:
+                fix = fix[:237] + "..."
+            lines.append(f"     Fix: {fix}")
+    if len(ordered) > max_items:
+        rem_counts: dict[str, int] = {}
+        for item in ordered[max_items:]:
+            rid = str(item.get("rule_id", "UNKNOWN"))
+            rem_counts[rid] = rem_counts.get(rid, 0) + 1
+        sorted_rem = sorted(rem_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        summary = ", ".join(f"{rid} ({cnt})" for rid, cnt in sorted_rem)
+        lines.append(
+            f"[REMAINING] +{len(ordered) - max_items} finding(s): {summary} "
+            "— re-run with --format text or --format json for full list."
+        )
+    if warnings:
+        lines.append(
+            f"[WARNINGS] {len(warnings)} non-blocking warning(s) "
+            "hidden in agent mode (--format text to view)."
+        )
+    return "\n".join(lines) + "\n"
 
 
 def _format_warning_text(item: Any) -> str:
@@ -4873,6 +5010,8 @@ def main(argv: list[str] | None = None) -> int:
         rendered = _to_markdown_summary(rep)
     elif args.format == "sarif":
         rendered = json.dumps(_to_sarif(rep), ensure_ascii=False, indent=2) + "\n"
+    elif args.format == "agent":
+        rendered = _to_agent_summary(rep)
     elif rep["passed"]:
         skipped_eng = rep.get("skipped_engines") or []
         if skipped_eng:
