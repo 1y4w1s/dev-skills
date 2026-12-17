@@ -77,6 +77,7 @@
 - Never apply `700+` heavy bold display weights or loose positive tracking on hero headlines.
 - Never fill large card surfaces with saturated `#7170ff` / `#5e6ad2` backgrounds; keep accents confined to `1px` border shines, focus rings, active chips, and `6px` status dots.
 - Never leave Bento cards as static marketing copy without an embedded interactive or structural UI vignette.
+- Never omit axis labels, units, or illustrative disclosures on trace canvases; allow `.slider-row` controls to wrap cleanly on `<=640px` viewports and avoid absolute claims like "zero crosstalk" or "live" over illustrative data.
 
 ## Blind-Test Prompt Skeleton
 

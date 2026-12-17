@@ -58,6 +58,8 @@
 - **Never use flat 2D rectangles for keycaps** — keycaps must have top `radial-gradient` sheen, `1px` top highlight, and bottom `8px` physical skirt shadow.
 - **Never scatter ember glow across every card** — concentrate `#ff4939` lighting on the top ambient halo, active scanner line, and focal keycap.
 - **Never render a static non-interactive screenshot of a command palette** — the palette must filter and dispatch live.
+- **Enforce semantic listbox structure and keyboard parity** — render `#cmdList` as `role="listbox"` with direct `button[role="option"]` children synced to a `role="combobox"` input via `aria-activedescendant`, and label shortcuts cross-platform (`Ctrl+K / ⌘K`).
+- **Bind global keycap dispatch and scrollable logs** — map `F1–F8` keycaps globally (`preventDefault`, skipped when modals are open), stack palette rows cleanly at `<=600px`, and give overflow dispatch logs `tabindex="0"` + `role="log"` + `aria-label`.
 
 ## 6. Blind-Test Prompt Skeleton
 

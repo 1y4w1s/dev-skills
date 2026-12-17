@@ -61,6 +61,7 @@
 - **No Uncorrelated RGB Noise in Buffer A**: Always use coherent grayscale noise (`R = G = B`) so the trail forms silky wisps instead of static splatter.
 - **No Stationary Fluid Puddle**: Reset `iMouse.z` to `0` when pointer stops so the trail fades cleanly.
 - **No Bold Serif Display**: Keep display headlines `300` / `200` ultralight.
+- **No Duplicate Accessible Names or Truncated Narrow Rows**: Mark duplicated vertical `split-mask` hover spans and `<br>` with `aria-hidden="true"`, unwrap `.split-mask` cleanly on narrow (`<=760px`) viewports so full row titles stay visible, use `font-variant-numeric: tabular-nums` on numeric readouts, and replace pointer-trail prompts with static copy under `prefers-reduced-motion: reduce` or coarse pointers.
 
 ## 5. Blind-Test Prompt Skeleton
 

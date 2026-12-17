@@ -55,6 +55,7 @@
 - **Never place the volumetric beam behind centered text where it washes out typography** — anchor copy left and pour the beam onto the product stage right-of-center.
 - **Never use opaque gray box shadows on the product frame** — its elevation must come from upward `#4da6ff` / `#bf6afb` impact glow (`0 -24px 90px`).
 - **Never expose the entire background grid at 100% opacity** — keep it masked behind the cursor-tracked `--hero-mask-size` radial spotlight.
+- **Keep reduced-motion pulses instant and narrow-screen copy legible** — under `prefers-reduced-motion: reduce`, render beam pulses as immediate static updates with zero decay `rAF` loops; on narrow viewports (`<640px`), shift the beam clear of hero copy behind a subtle dark scrim, update a visible status readout on pulse, and pair gradient `<h1>` text with a `forced-colors` `CanvasText` fallback.
 
 ## 6. Blind-Test Prompt Skeleton
 
