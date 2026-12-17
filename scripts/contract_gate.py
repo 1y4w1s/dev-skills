@@ -75,6 +75,12 @@ JS_ROUTE_RE = re.compile(
 FE_API_RE = re.compile(
     r"""\b(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(\s*['"`](/api/[^'"`?]+)"""
 )
+_API_ROUTER_PREFIX_RE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*APIRouter\s*\([^)]*\bprefix\s*=\s*['\"](/api[^'\"]*)['\"]"
+)
+_ROUTER_DECORATOR_RE = re.compile(
+    r"@([A-Za-z_][A-Za-z0-9_]*)\.(?:get|post|put|patch|delete)\s*\(\s*['\"](/[^'\"]*)['\"]"
+)
 
 
 @dataclass(frozen=True)
@@ -288,17 +294,28 @@ def _load_declared_envs(root: Path) -> tuple[bool, set[str]]:
     if not env_files:
         return False, set()
     declared: set[str] = set()
+    read_any = False
     for ef in env_files:
-        for ln in ef.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        try:
+            lines = ef.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        except OSError:
+            continue
+        read_any = True
+        for ln in lines:
             s = ln.strip()
             if not s or s.startswith("#") or "=" not in s:
                 continue
             key = s.split("=", 1)[0].strip()
             if key:
                 declared.add(key)
+    if not read_any:
+        return False, set()
     wrangler = root / "wrangler.toml"
     if wrangler.is_file():
-        wtxt = wrangler.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            wtxt = wrangler.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            wtxt = ""
         for m in re.finditer(r"^\s*([A-Z][A-Z0-9_]+)\s*=", wtxt, re.M):
             declared.add(m.group(1))
     return True, declared
@@ -333,17 +350,17 @@ def check_path_report(
             unknowns=[UnknownItem("CONTRACT_TARGET_NOT_FOUND", target.as_posix(), 0, "missing")],
         )
 
-    files = (
-        [(target, Path(target.name))]
-        if target.is_file()
-        else [
-            (p, p.relative_to(target))
-            for p in gate_common.walk_files_pruned(target, SKIP_DIRS, exclude_paths=exclude_paths)
-            if p.is_file()
-            and p.suffix.lower() in CODE_EXTS
-            and (include_tests or not _is_test_or_fixture(p.relative_to(target)))
-        ]
-    )
+    if target.is_file():
+        files = [(target, Path(target.name))]
+    else:
+        files = []
+        for p in gate_common.walk_files_pruned(target, SKIP_DIRS, exclude_paths=exclude_paths):
+            if p.suffix.lower() not in CODE_EXTS:
+                continue
+            rel = p.relative_to(target)
+            if not include_tests and _is_test_or_fixture(rel):
+                continue
+            files.append((p, rel))
     if not files:
         return GateReport(status="PASS", passed=True, scanned_files=0, findings=[], unknowns=[])
 
@@ -374,7 +391,11 @@ def check_path_report(
             continue
 
         ext = fp.suffix.lower()
-        if has_env_manifest:
+        if has_env_manifest and (
+            ("os.getenv" in raw or "os.environ" in raw)
+            if ext == ".py"
+            else ("process.env" in raw or "import.meta.env" in raw)
+        ):
             pat = PY_ENV_RE if ext == ".py" else JS_ENV_RE
             for m in pat.finditer(raw):
                 key = next((g for g in m.groups() if g), "")
@@ -399,18 +420,14 @@ def check_path_report(
 
         if ext == ".py":
             router_prefixes: dict[str, str] = {}
-            for pm in re.finditer(
-                r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*APIRouter\s*\([^)]*\bprefix\s*=\s*['\"](/api[^'\"]*)['\"]",
-                raw,
-            ):
-                router_prefixes[pm.group(1)] = pm.group(2).rstrip("/")
-            for m in PY_ROUTE_RE.finditer(raw):
-                backend_routes.add(_norm_api_path(m.group(1)))
+            if "APIRouter" in raw:
+                for pm in _API_ROUTER_PREFIX_RE.finditer(raw):
+                    router_prefixes[pm.group(1)] = pm.group(2).rstrip("/")
+            if "/api/" in raw and "@" in raw:
+                for m in PY_ROUTE_RE.finditer(raw):
+                    backend_routes.add(_norm_api_path(m.group(1)))
             if router_prefixes:
-                for rm in re.finditer(
-                    r"@([A-Za-z_][A-Za-z0-9_]*)\.(?:get|post|put|patch|delete)\s*\(\s*['\"](/[^'\"]*)['\"]",
-                    raw,
-                ):
+                for rm in _ROUTER_DECORATOR_RE.finditer(raw):
                     pref = router_prefixes.get(rm.group(1))
                     if pref:
                         sub_p = "" if rm.group(2) == "/" else rm.group(2)

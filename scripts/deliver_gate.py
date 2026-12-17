@@ -1808,7 +1808,21 @@ def _run_deliver_gate_inner(
     if run_rel and diff_active:
         rel_scanned, rel_findings, rel_unknowns, rel_err = _scan_diff_gate(
             rel_gate_mod,
-            exts={".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""},
+            exts={
+                ".yml",
+                ".yaml",
+                ".json",
+                ".toml",
+                ".sh",
+                ".ps1",
+                "",
+                ".py",
+                ".ts",
+                ".tsx",
+                ".js",
+                ".jsx",
+                ".md",
+            },
         )
         total_scanned += rel_scanned
         all_findings.extend(_finding_to_dict("rel_gate", f, root) for f in rel_findings)

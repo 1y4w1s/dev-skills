@@ -147,22 +147,34 @@ def _is_empty_filter(val: ast.AST | None) -> bool:
     return False
 
 
+_AI_PY_FAST_TOKENS = (
+    "completions.create",
+    "messages.create",
+    "PromptTemplate.from_template",
+    "ChatPromptTemplate.from_messages",
+    "while True",
+    "json.loads",
+    ".similarity_search",
+    ".query_points",
+    "collection.query",
+    "index.query",
+)
+
+
 def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
     raw = path.read_text(encoding="utf-8-sig")
+    has_llm_sdk = bool(LLM_HINT_RE.search(raw))
+    has_ai_token = any(tok in raw for tok in _AI_PY_FAST_TOKENS)
+    has_prompt_var = bool(_USER_PROMPT_VAR_RE.search(raw))
+    if not has_ai_token and not has_prompt_var:
+        return []
     py_lines = raw.splitlines()
     tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
-    has_llm_sdk = bool(LLM_HINT_RE.search(raw))
+    need_clients = "OpenAI" in raw or "Anthropic" in raw
+    need_try_lines = has_llm_sdk and "json.loads" in raw and "try:" in raw
     timeout_clients: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            cname = _call_name(node.value.func).split(".")[-1]
-            if cname in {"OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"} and _has_kw(
-                node.value, {"timeout"}
-            ):
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Name):
-                        timeout_clients.add(tgt.id)
+    try_lines: set[int] = set()
 
     def _handles_json_err(h: ast.ExceptHandler) -> bool:
         if h.type is None:
@@ -173,13 +185,25 @@ def _scan_py(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
             for k in ("Exception", "BaseException", "ValueError", "JSONDecodeError", "TypeError")
         )
 
-    try_lines: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Try) and any(_handles_json_err(h) for h in node.handlers):
-            for b in node.body:
-                for sub in ast.walk(b):
-                    if hasattr(sub, "lineno"):
-                        try_lines.add(sub.lineno)
+    if need_clients or need_try_lines:
+        for node in ast.walk(tree):
+            if need_clients and isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                cname = _call_name(node.value.func).split(".")[-1]
+                if cname in {"OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"} and _has_kw(
+                    node.value, {"timeout"}
+                ):
+                    for tgt in node.targets:
+                        if isinstance(tgt, ast.Name):
+                            timeout_clients.add(tgt.id)
+            elif (
+                need_try_lines
+                and isinstance(node, ast.Try)
+                and any(_handles_json_err(h) for h in node.handlers)
+            ):
+                for b in node.body:
+                    for sub in ast.walk(b):
+                        if hasattr(sub, "lineno"):
+                            try_lines.add(sub.lineno)
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.While)
@@ -458,7 +482,7 @@ def _collect_files(
         return [(target, Path(target.name))] if _is_scannable(target) else []
     files: list[tuple[Path, Path]] = []
     for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
-        if not p.is_file() or not _is_scannable(p):
+        if not _is_scannable(p):
             continue
         rel = p.relative_to(target)
         if _is_test_or_example(rel):

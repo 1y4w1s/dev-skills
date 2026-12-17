@@ -155,6 +155,25 @@ class TestContractGate(unittest.TestCase):
             )
             self.assertEqual(len(rep.findings), 2)
 
+    def test_unreadable_env_example_degrades_gracefully(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / ".env.example").write_text("API_KEY=\n", encoding="utf-8")
+            (base / "app.py").write_text("import os\nx = os.getenv('OTHER')\n", encoding="utf-8")
+            orig_read = Path.read_text
+
+            def _deny_env(self: Path, *args: object, **kwargs: object) -> str:
+                if self.name == ".env.example":
+                    raise PermissionError("denied")
+                return orig_read(self, *args, **kwargs)
+
+            with patch.object(Path, "read_text", _deny_env):
+                rep = contract_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep.status, "PASS")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

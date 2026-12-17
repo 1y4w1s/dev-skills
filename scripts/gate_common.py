@@ -433,6 +433,9 @@ def _walk_files_pruned_uncached(
                 timeout=5,
             )
             if ls.returncode == 0:
+                root_str = str(root)
+                isfile = os.path.isfile
+                join = os.path.join
                 for raw in ls.stdout.split(b"\x00"):
                     if not raw:
                         continue
@@ -446,9 +449,8 @@ def _walk_files_pruned_uncached(
                         rel == ex or rel.startswith(ex + "/") for ex in norm_excludes
                     ):
                         continue
-                    fp = root / rel
-                    if fp.is_file():
-                        out.append(fp)
+                    if isfile(join(root_str, rel)):
+                        out.append(root / rel)
                 return sorted(out)
     except (OSError, subprocess.SubprocessError):
         pass

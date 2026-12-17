@@ -217,7 +217,10 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
     raw = path.read_text(encoding="utf-8-sig")
     tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
+    has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
+    check_try_else = "try:" in raw and "else:" in raw
     aliases: dict[str, str] = {}
+    safe_except_ids: set[int] = set()
     for top in ast.walk(tree):
         if isinstance(top, ast.Import):
             for al in top.names:
@@ -225,20 +228,17 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
         elif isinstance(top, ast.ImportFrom) and top.module:
             for al in top.names:
                 aliases[al.asname or al.name] = f"{top.module}.{al.name}"
-    has_mock = bool(re.search(r"\b(?:monkeypatch|mock|patch|responses|httpretty)\b", raw))
-    assert_helpers = _collect_assert_helpers(tree)
-    safe_except_ids: set[int] = set()
-    for t_node in ast.walk(tree):
-        if isinstance(t_node, ast.Try) and t_node.orelse:
+        elif check_try_else and isinstance(top, ast.Try) and top.orelse:
             has_fail_or_assert = any(
                 isinstance(s, (ast.Raise, ast.Assert))
                 or (isinstance(s, ast.Call) and _call_name(s.func) in {"pytest.fail", "self.fail"})
-                for st in t_node.orelse
+                for st in top.orelse
                 for s in ast.walk(st)
             )
             if has_fail_or_assert:
-                for h in t_node.handlers:
+                for h in top.handlers:
                     safe_except_ids.add(id(h))
+    assert_helpers = _collect_assert_helpers(tree)
     for node in _iter_module_and_class_fns(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             mock_targets: set[str] = set()
@@ -278,10 +278,6 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
             has_assert = False
             for stmt in node.body:
                 for sub in ast.walk(stmt):
-                    if isinstance(sub, ast.Call):
-                        m_tgt = _internal_mock_target(sub, aliases)
-                        if m_tgt:
-                            mock_targets.add(m_tgt)
                     if isinstance(sub, ast.Assert):
                         has_assert = True
                         if (isinstance(sub.test, ast.Constant) and bool(sub.test.value)) or (
@@ -335,6 +331,10 @@ def _scan_py_test(path: Path, rel_str: str, msgs: dict[str, str]) -> list[Findin
                                     )
                                 )
                     elif isinstance(sub, ast.Call):
+                        if has_mock:
+                            m_tgt = _internal_mock_target(sub, aliases)
+                            if m_tgt:
+                                mock_targets.add(m_tgt)
                         raw_cname = _call_name(sub.func)
                         head_part, *rest_parts = raw_cname.split(".", 1)
                         cname = aliases.get(
@@ -795,7 +795,7 @@ def _collect_test_files(
         return [(target, Path(target.name))] if _is_test_file(target) else []
     files: list[tuple[Path, Path]] = []
     for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
-        if not p.is_file() or not _is_test_file(p):
+        if not _is_test_file(p):
             continue
         rel = p.relative_to(target)
         norm = _norm_rel_prefix(rel.as_posix())

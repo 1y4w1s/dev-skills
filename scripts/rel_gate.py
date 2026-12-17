@@ -546,6 +546,8 @@ def _is_ready_decorator(dec: ast.AST) -> bool:
 
 
 def _scan_py(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    if "/ready" not in raw:
+        return []
     tree = gate_common.parse_python_ast(raw, filename=rel_str)
     findings: list[Finding] = []
     for node in ast.walk(tree):
@@ -567,6 +569,8 @@ def _scan_py(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
 
 
 def _scan_js(raw: str, rel_str: str, msgs: dict[str, str]) -> list[Finding]:
+    if "/ready" not in raw:
+        return []
     findings: list[Finding] = []
     pat = re.compile(
         r"\.(?:get|all|use)\s*\(\s*['\x22`]/readyz?['\x22`]\s*,\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{([^}]{1,300})\}"
@@ -602,8 +606,6 @@ def _collect_files(
         return [(target, Path(target.name))] if _is_scannable(target, target.name) else []
     files: list[tuple[Path, Path]] = []
     for p in gate_common.walk_files_pruned(target, SKIP_DIRS):
-        if not p.is_file():
-            continue
         rel = p.relative_to(target)
         rel_str = rel.as_posix()
         if not _is_scannable(p, rel_str):

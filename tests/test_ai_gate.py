@@ -192,6 +192,20 @@ class TestAiGate(unittest.TestCase):
             )
             self.assertTrue(len(rep_bad.blind_spots) >= 1)
 
+    def test_skips_ast_parse_for_non_ai_python_files(self) -> None:
+        from unittest.mock import patch
+        import gate_common
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain.py"
+            plain.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+            with patch.object(
+                gate_common, "parse_python_ast", side_effect=AssertionError("should not parse")
+            ):
+                rep = ai_gate.check_path_report(plain, lang="en")
+            self.assertEqual(rep.status, "PASS")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

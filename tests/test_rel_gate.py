@@ -305,6 +305,20 @@ class TestRelGate(unittest.TestCase):
             self.assertEqual(len(lock_hits), 1)
             self.assertEqual(lock_hits[0].line, 16)
 
+    def test_skips_ast_parse_when_no_ready_route(self) -> None:
+        from unittest.mock import patch
+        import gate_common
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain.py"
+            plain.write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+            with patch.object(
+                gate_common, "parse_python_ast", side_effect=AssertionError("should not parse")
+            ):
+                rep = rel_gate.check_path_report(plain, lang="en")
+            self.assertEqual(rep.status, "PASS")
+            self.assertEqual(rep.findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

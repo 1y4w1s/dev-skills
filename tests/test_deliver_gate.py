@@ -1458,6 +1458,36 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(rep_excl["unknowns"], [])
             self.assertIn("diff_base", rep_excl)
 
+    def test_standard_diff_mode_scans_rel_gate_code_and_changelog(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "config", "user.email", "t@e.st"], cwd=root, check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True
+            )
+            (root / "probe.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "CHANGELOG.md").write_text(
+                "# Changelog\n\n## [1.0.0]\n\n### Added\n- init\n", encoding="utf-8"
+            )
+            subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True
+            )
+            (root / "probe.py").write_text(
+                "@app.get('/readyz')\ndef readyz():\n    return {'ok': True}\n",
+                encoding="utf-8",
+            )
+            (root / "CHANGELOG.md").write_text("# Broken changelog\n", encoding="utf-8")
+            rep = deliver_gate.run_deliver_gate(root, diff_base="HEAD", profile="standard")
+            rules = {f["rule_id"] for f in rep["findings"]}
+            self.assertIn("REL_HARDCODED_READY_OK", rules)
+            self.assertIn("REL_CHANGELOG_INVALID_FORMAT", rules)
+
     def test_full_tier_partial_pass_surfaces_skipped_engines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
