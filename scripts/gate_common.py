@@ -319,14 +319,13 @@ def _norm_exclude_prefix(raw: str) -> str:
 
 _COMMON_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", "node_modules"})
 _ALWAYS_SKIP_DIR_NAMES = frozenset({"site-packages", "vendor"})
-_ALWAYS_SKIP_DIR_PREFIXES = ("dist-", ".venv-", ".venv_", "venv-", "venv_")
 
 
-def _is_skipped_dir_part(name: str, skip_dirs: set[str] | frozenset[str]) -> bool:
+def _is_skipped_dir_part(part: str, skip_dirs: set[str] | frozenset[str]) -> bool:
     return (
-        name in skip_dirs
-        or name in _ALWAYS_SKIP_DIR_NAMES
-        or name.startswith(_ALWAYS_SKIP_DIR_PREFIXES)
+        part in skip_dirs
+        or part in _ALWAYS_SKIP_DIR_NAMES
+        or part.startswith(("dist-", ".venv-", ".venv_", "venv-", "venv_"))
     )
 
 
