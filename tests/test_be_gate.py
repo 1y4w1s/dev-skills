@@ -1192,6 +1192,32 @@ class TestBeGate(unittest.TestCase):
             rep_bad = be_gate.check_path_report(base / "bad.js", lang="en")
             self.assertEqual([f.rule_id for f in rep_bad.findings], ["BE_HTTP_MISSING_TIMEOUT"])
 
+    def test_rust_channel_drain_while_let_not_flagged_as_n_plus_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "helper.rs").write_text(
+                "pub async fn restart_core(pool: &Pool) {\n"
+                '    sqlx::query("SELECT 1").fetch_one(pool).await;\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (base / "supervisor.rs").write_text(
+                "pub async fn run(rx: &std::sync::mpsc::Receiver<String>, ids: Vec<&str>, pool: &Pool) {\n"
+                "    while let Ok(_msg) = rx.try_recv() {\n"
+                "        restart_core(pool).await;\n"
+                "    }\n"
+                "    for _url in ids {\n"
+                "        restart_core(pool).await;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            rep = be_gate.check_path_report(base, lang="en")
+            n1_lines = [
+                (f.file, f.line) for f in rep.findings if f.rule_id == "BE_N_PLUS_ONE_LOOP_IO"
+            ]
+            self.assertEqual(n1_lines, [("supervisor.rs", 6)], rep.findings)
+
 
 if __name__ == "__main__":
     unittest.main()

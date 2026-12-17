@@ -163,6 +163,7 @@ _CODE_EXTS = {
     ".vue",
     ".go",
     ".rs",
+    ".java",
 }
 _CONTRACT_HINT_PARTS = {
     "api",
@@ -1315,6 +1316,9 @@ def _run_deliver_gate_inner(
         ".cjs",
         ".mts",
         ".cts",
+        ".go",
+        ".rs",
+        ".java",
     }:
         import repo_index
 

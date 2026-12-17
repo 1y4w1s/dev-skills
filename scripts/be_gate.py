@@ -2697,6 +2697,11 @@ def _scan_rust_file(
         )
     if repo_io_helpers:
         for m_lp in re.finditer(r"\b(?:for|while)\b[^{;\n]*\{", cleaned):
+            if re.search(
+                r"\bwhile\s+let\b.*\.\s*(?:try_recv|recv|recv_timeout|recv_async|next_event|poll)\s*\(",
+                m_lp.group(0),
+            ):
+                continue
             b_start = m_lp.end() - 1
             depth = 0
             b_end = b_start

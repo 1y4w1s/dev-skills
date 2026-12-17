@@ -2843,5 +2843,30 @@ class TestDeliverGate(unittest.TestCase):
             self.assertEqual(rc_skip, 0, buf_skip.getvalue())
             self.assertNotIn('ci_lint', json.loads(buf_skip.getvalue())['checked'])
 
+    def test_single_file_rust_scopes_repo_index_to_parent_dir(self) -> None:
+        import repo_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / ".git").mkdir()
+            src_dir = repo / "desktop" / "src-tauri" / "src"
+            src_dir.mkdir(parents=True)
+            rs_file = src_dir / "lib.rs"
+            rs_file.write_text("pub fn add(a: i32, b: i32) -> i32 { a + b }\n", encoding="utf-8")
+
+            seen_roots: list[Path] = []
+            orig_build = repo_index.build_repo_index
+
+            def _spy_build(root: Path, *args: object, **kwargs: object):
+                seen_roots.append(Path(root).resolve())
+                return orig_build(root, *args, **kwargs)
+
+            with patch.object(repo_index, "build_repo_index", side_effect=_spy_build):
+                rep = deliver_gate.run_deliver_gate(rs_file, profile="lite")
+            self.assertTrue(rep["passed"], rep)
+            self.assertEqual(seen_roots, [src_dir.resolve()])
+            self.assertIn("repo_index", rep.get("gate_timings_ms", {}))
+
+
 if __name__ == "__main__":
     unittest.main()
