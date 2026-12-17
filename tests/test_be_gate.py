@@ -1202,7 +1202,7 @@ class TestBeGate(unittest.TestCase):
                 encoding="utf-8",
             )
             (base / "supervisor.rs").write_text(
-                "pub async fn run(rx: &std::sync::mpsc::Receiver<String>, ids: Vec<&str>, pool: &Pool) {\n"
+                "pub async fn run(rx: &Receiver<String>, ids: Vec<&str>, pool: &Pool) {\n"
                 "    while let Ok(_msg) = rx.try_recv() {\n"
                 "        restart_core(pool).await;\n"
                 "    }\n"
