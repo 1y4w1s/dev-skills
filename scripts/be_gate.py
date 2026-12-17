@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins as _py_builtins
 import concurrent.futures
 import json
 import os
@@ -835,6 +836,59 @@ def _read_be_source(
     )
 
 
+_PY_BUILTIN_NAMES: frozenset[str] = frozenset(dir(_py_builtins))
+_PY_STDLIB_CONTAINER_METHODS: frozenset[str] = frozenset(
+    {
+        "get",
+        "post",
+        "put",
+        "delete",
+        "patch",
+        "request",
+        "items",
+        "keys",
+        "values",
+        "add",
+        "discard",
+        "update",
+        "pop",
+        "popitem",
+        "setdefault",
+        "append",
+        "extend",
+        "insert",
+        "remove",
+        "clear",
+        "copy",
+        "sort",
+        "reverse",
+        "index",
+        "count",
+        "split",
+        "rsplit",
+        "splitlines",
+        "strip",
+        "lstrip",
+        "rstrip",
+        "join",
+        "replace",
+        "format",
+        "encode",
+        "decode",
+        "lower",
+        "upper",
+        "startswith",
+        "endswith",
+        "find",
+        "rfind",
+        "isdigit",
+        "isalpha",
+        "isalnum",
+        "isspace",
+    }
+)
+
+
 def _scan_python_file(
     path: Path,
     rel_path: Path,
@@ -857,6 +911,9 @@ def _scan_python_file(
 
     is_test = _is_test_file(rel_path, root_is_test_dir)
     aliases = _build_import_map(tree, cur_module)
+    local_defs = {
+        n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
     mod_binds = _collect_bindings(tree.body, aliases)
     if not is_test:
         _scan_py_resource_leaks(tree.body, aliases, rel_str, messages, findings)
@@ -1149,18 +1206,28 @@ def _scan_python_file(
                                 )
                             )
                         )
-                        if (
-                            (cands & repo_io_helpers)
-                            or (
-                                isinstance(node.func, ast.Attribute) and io_short in repo_io_helpers
-                            )
-                        ) and (
+                        is_builtin_call = (
                             isinstance(node.func, ast.Name)
-                            or is_dao_get
-                            or (
-                                isinstance(node.func, ast.Attribute)
-                                and io_short
-                                not in {"get", "post", "put", "delete", "patch", "request"}
+                            and node.func.id in _PY_BUILTIN_NAMES
+                            and node.func.id not in aliases
+                            and node.func.id not in local_defs
+                        )
+                        if (
+                            not is_builtin_call
+                            and (
+                                (cands & repo_io_helpers)
+                                or (
+                                    isinstance(node.func, ast.Attribute)
+                                    and io_short in repo_io_helpers
+                                )
+                            )
+                            and (
+                                isinstance(node.func, ast.Name)
+                                or is_dao_get
+                                or (
+                                    isinstance(node.func, ast.Attribute)
+                                    and io_short not in _PY_STDLIB_CONTAINER_METHODS
+                                )
                             )
                         ):
                             findings.append(
