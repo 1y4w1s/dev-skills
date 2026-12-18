@@ -162,6 +162,10 @@ class TestGateResultCacheAndBoundary(unittest.TestCase):
             self.assertEqual(len(hit[0]), 1)
             self.assertEqual(hit[0][0].trace, (step,))
 
+    def test_stable_context_digest_handles_posix_surrogate_paths(self) -> None:
+        dig = gate_common.stable_context_digest(["en", "caf\udce9"])
+        self.assertEqual(len(dig), 16)
+
     def test_vibecheck_rule_aliases_cover_all_overlapping_rules(self) -> None:
         expected_keys = {
             "VC_ENV_NOT_IGNORED",

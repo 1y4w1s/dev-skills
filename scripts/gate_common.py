@@ -866,11 +866,11 @@ def gate_code_fingerprint(module_paths: Sequence[Path]) -> str:
         except OSError:
             parts.append(f"{p.name}:missing")
     raw = "|".join(parts)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(raw.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
 def stable_context_digest(parts: Sequence[Any]) -> str:
-    raw = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    raw = json.dumps(parts, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -944,7 +944,9 @@ class GateResultCache:
         self.path: Path | None = None
         if not self.enabled:
             return
-        root_key = hashlib.sha256(self.root_str.encode("utf-8")).hexdigest()[:12]
+        root_key = hashlib.sha256(
+            self.root_str.encode("utf-8", errors="surrogateescape")
+        ).hexdigest()[:12]
         self.path = (
             Path(tempfile.gettempdir())
             / "dev_skills_cache"
@@ -1070,7 +1072,7 @@ class GateResultCache:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            encoded = json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
             tmp.write_text(encoded, encoding="utf-8")
             os.replace(tmp, self.path)
             self.dirty = False
