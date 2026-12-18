@@ -15,6 +15,8 @@ import be_gate  # noqa: E402
 import deliver_guards  # noqa: E402
 import gate_common  # noqa: E402
 import sec_gate  # noqa: E402
+import test_gate  # noqa: E402
+import ui_gate  # noqa: E402
 
 
 class TestGateResultCacheAndBoundary(unittest.TestCase):
@@ -165,6 +167,37 @@ class TestGateResultCacheAndBoundary(unittest.TestCase):
     def test_stable_context_digest_handles_posix_surrogate_paths(self) -> None:
         dig = gate_common.stable_context_digest(["en", "caf\udce9"])
         self.assertEqual(len(dig), 16)
+
+    def test_ui_gate_and_test_gate_cache_hit_and_invalidation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            css = base / "app.css"
+            css.write_text(".box { transition: all 0.2s; }\n", encoding="utf-8")
+            rep1 = ui_gate.check_path_report(base, lang="en")
+            self.assertEqual(rep1.status, "FAIL", rep1.findings)
+            with mock.patch.object(
+                ui_gate, "_check_file_full", wraps=ui_gate._check_file_full
+            ) as spy:
+                rep2 = ui_gate.check_path_report(base, lang="en")
+                self.assertEqual(rep2.findings, rep1.findings)
+                self.assertEqual(spy.call_count, 0)
+
+            test_py = base / "test_demo.py"
+            test_py.write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+            trep1 = test_gate.check_path_report(base, lang="en")
+            self.assertEqual(trep1.status, "PASS", trep1.findings)
+            with mock.patch.object(
+                test_gate, "_scan_py_test", wraps=test_gate._scan_py_test
+            ) as tspy:
+                trep2 = test_gate.check_path_report(base, lang="en")
+                self.assertEqual(trep2.status, "PASS")
+                self.assertEqual(tspy.call_count, 0)
+
+            test_py.write_text("def test_bad():\n    assert True\n", encoding="utf-8")
+            st = test_py.stat()
+            os.utime(test_py, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+            trep3 = test_gate.check_path_report(base, lang="en")
+            self.assertEqual(trep3.status, "FAIL", trep3.findings)
 
     def test_vibecheck_rule_aliases_cover_all_overlapping_rules(self) -> None:
         expected_keys = {

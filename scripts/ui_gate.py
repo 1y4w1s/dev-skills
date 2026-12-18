@@ -569,24 +569,51 @@ def check_path_report(
             )
         scroll_wrappers, wrapped_classes = _collect_dir_context(ui_files)
         defined_css_vars = _collect_css_vars(ui_files)
+        code_fp = gate_common.gate_code_fingerprint(
+            (Path(__file__).resolve(), Path(gate_common.__file__).resolve())
+        )
+        result_cache = gate_common.GateResultCache("ui_gate", target, code_fp, enabled=True)
+        ctx_digest = gate_common.stable_context_digest(
+            [
+                lang,
+                str(locales_dir) if locales_dir is not None else "",
+                doctrine,
+                sorted(scroll_wrappers),
+                sorted(wrapped_classes),
+                sorted(defined_css_vars),
+            ]
+        )
         findings = []
         unknowns = []
         warnings_list: list[UiFinding] = []
+        active_rels: set[str] = set()
         for path in ui_files:
             rel_str = path.relative_to(target).as_posix()
-            f_file, u_file = _check_file_full(
-                path,
-                rel_str,
-                messages,
-                wrapped_classes=wrapped_classes,
-                extra_scroll_wrappers=scroll_wrappers,
-                defined_css_vars=defined_css_vars,
-            )
-            findings.extend(f for f in f_file if f.severity != "warning")
-            warnings_list.extend(f for f in f_file if f.severity == "warning")
-            unknowns.extend(u_file)
-            if doctrine:
-                warnings_list.extend(_check_doctrine_file(path, rel_str))
+            active_rels.add(rel_str)
+            hit = result_cache.get(rel_str, path, ctx_digest, UiFinding, UiFinding)
+            if hit is not None:
+                all_items = hit[0]
+            else:
+                f_file, u_file = _check_file_full(
+                    path,
+                    rel_str,
+                    messages,
+                    wrapped_classes=wrapped_classes,
+                    extra_scroll_wrappers=scroll_wrappers,
+                    defined_css_vars=defined_css_vars,
+                )
+                doc_warns = list(_check_doctrine_file(path, rel_str)) if doctrine else []
+                all_items = [*f_file, *doc_warns, *u_file]
+                result_cache.put(rel_str, path, ctx_digest, all_items, [])
+            for item in all_items:
+                if item.severity == "unknown":
+                    unknowns.append(item)
+                elif item.severity == "warning":
+                    warnings_list.append(item)
+                else:
+                    findings.append(item)
+        result_cache.prune(active_rels)
+        result_cache.save()
         warnings = tuple(warnings_list)
 
     is_single = target.is_file()

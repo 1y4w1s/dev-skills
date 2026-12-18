@@ -832,19 +832,38 @@ def check_path_report(
         )
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
+    is_dir_target = not target.is_file()
+    code_fp = gate_common.gate_code_fingerprint(
+        (Path(__file__).resolve(), Path(gate_common.__file__).resolve())
+    )
+    result_cache = gate_common.GateResultCache(
+        "test_gate", target, code_fp, enabled=is_dir_target
+    )
+    ctx_digest = gate_common.stable_context_digest(
+        [lang, str(locales_dir) if locales_dir is not None else ""]
+    )
+    active_rels: set[str] = set()
     for tp, rel in test_files:
         rel_str = rel.as_posix()
+        active_rels.add(rel_str)
+        hit = result_cache.get(rel_str, tp, ctx_digest, Finding, UnknownItem)
+        if hit is not None:
+            all_findings.extend(hit[0])
+            all_unknowns.extend(hit[1])
+            continue
+        file_findings: list[Finding] = []
+        file_unknowns: list[UnknownItem] = []
         try:
             if tp.suffix.lower() == ".py":
-                all_findings.extend(_scan_py_test(tp, rel_str, messages))
+                file_findings.extend(_scan_py_test(tp, rel_str, messages))
             elif tp.suffix.lower() in {".go", ".rs"}:
-                all_findings.extend(_scan_go_rs_test(tp, rel_str, messages))
+                file_findings.extend(_scan_go_rs_test(tp, rel_str, messages))
             elif tp.suffix.lower() == ".java":
-                all_findings.extend(_scan_java_test(tp, rel_str, messages))
+                file_findings.extend(_scan_java_test(tp, rel_str, messages))
             else:
-                all_findings.extend(_scan_js_test(tp, rel_str, messages))
+                file_findings.extend(_scan_js_test(tp, rel_str, messages))
         except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-            all_unknowns.append(
+            file_unknowns.append(
                 UnknownItem(
                     "TEST_DECODE_ERROR",
                     rel_str,
@@ -852,6 +871,13 @@ def check_path_report(
                     messages.get("TEST_DECODE_ERROR", str(exc)[:120]),
                 )
             )
+        all_findings.extend(file_findings)
+        all_unknowns.extend(file_unknowns)
+        if is_dir_target:
+            result_cache.put(rel_str, tp, ctx_digest, file_findings, file_unknowns)
+    if is_dir_target:
+        result_cache.prune(active_rels)
+        result_cache.save()
     all_findings, _ = gate_common.filter_suppressed_findings(
         all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress
     )
