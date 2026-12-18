@@ -44,4 +44,4 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## `docs-*` & Closeout Guardrails
 - `docs-*`: `docs-init`, `docs-orchestrator` (`INDEX.md`), `docs-worker` (leaf), `docs-reviewer` (L3c), `docs-audit` (drift).
 - ≥3 domains: `references/cross-domain-clusters.md`. `User+Project ≥ Skill`; `[UNKNOWN]`; reuse host gates once; skip `doc_gate` without `docs/INDEX.md`.
-- Closeout: zero-fabrication; mock/build PASS = `NOT_VERIFIED: bridge/runtime` without real-route check; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm uses disjoint paths+literal contracts.
+- Closeout: zero-fabrication; distinguish pre-exec denial (`NOT_RUN`), process error (`FAILED`), and timeout (`UNKNOWN` — read back target/job before retry); mock/build PASS = `NOT_VERIFIED: bridge/runtime` without real-route check; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm uses disjoint paths+literal contracts.
