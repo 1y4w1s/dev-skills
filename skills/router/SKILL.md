@@ -16,7 +16,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 
 ## Intake
 - **Project-First**: read `AGENTS.md`/`CLAUDE.md`; keep `Reality Ledger`+`Live Topology` in `ss` (`references/reality-and-host-interop.md`).
-- **Guide**: set **Scope** (`Surgical|Tidy|Overhaul`)+**Rigor** (`Light|Production`), inherit decisions, flag branch/deploy cost, 1 confirm.
+- **Guide**: set **Scope** (`Surgical|Tidy|Overhaul`)+**Rigor** (`Light|Production`), inherit decisions, flag branch/deploy/paid-external cost, 1 confirm; test highest-risk unknown via authorized minimal E2E probe with stop criteria before batch work.
 
 ## Upper Funnel
 |Workflow|Signals|Entry|
