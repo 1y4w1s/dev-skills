@@ -31,3 +31,15 @@ Before adding any new core dependency (runtime, framework, datastore, queue, cac
 When >= 2 realistic candidates survive §1–§3, evaluate them across `Fit to NFR`, `3-Yr TCO & Ops`, `Team Familiarity`, and `Ecosystem & Security`:
 - **Evidence rule**: Every `0–100` score or `High/Med/Low` rating MUST cite a verifiable fact (benchmark, CVE/release cadence, team skill match, or measured latency). Any claim lacking evidence is `UNSUPPORTED` and cannot justify a winner.
 - **Close-Call Tie-Breaker (`TOO_CLOSE`)**: When candidates are within `< 5` points (or qualitatively tied), do **not** force a pseudo-precise winner. Break the tie strictly on (1) existing team fluency and (2) 1-way-door migration/exit cost.
+
+## 5. V0 / V1 / V2 Staged Evolution & Rollback Gate
+For every major architectural or tech-stack proposal, structure the recommendation into three explicit stages instead of pitching the endgame upfront:
+- **V0 (Minimal Viable under Current Resources)**: Zero new servers and zero non-essential infra; reuse existing stack/DB to validate the core workflow.
+- **V1 (Near-Term Growth Optimization)**: Reuse existing stack with targeted indexing, caching, or modular seams; optimize for team maintenance cost.
+- **V2 (Scale-Triggered Evolution)**: Distributed or dedicated infra **only** when explicit quantitative upgrade triggers (QPS, P95 latency, storage volume, or team isolation boundary) are met.
+- **Mandatory Guard Questions (Answer Before Locking)**:
+  1. Under what conditions is **keeping the status quo** better than building V0?
+  2. Which real workload metrics does the recommendation depend on (mark missing ones `[UNKNOWN]`)?
+  3. What complexity can be safely deferred, and what is the concrete cost of adding it later?
+  4. If this choice proves wrong, what is the exact rollback path?
+  5. **Hard Floor**: Never cut data correctness, security, or financial/state reliability to save cost.

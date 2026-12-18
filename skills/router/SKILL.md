@@ -25,6 +25,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 |`change-impact`|brownfield refactor, shared helper, API/schema callers|`skills/change-impact/SKILL.md`|
 |`legacy-refactor`|spaghetti, god module, high coupling, strangler|`skills/legacy-refactor/SKILL.md`|
 |`rigor-audit`|100x perf, delete half, property test, counterexample|`skills/rigor-audit/SKILL.md`|
+|`decision-forge`|blind decision, critique choice, stop rule, mentor, V0/V1/V2|`skills/decision-forge/SKILL.md`|
 
 ## Domains (11)
 |#|Domain|Status|Signals|Entry|
@@ -44,4 +45,5 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 ## `docs-*` & Closeout Guardrails
 - `docs-*`: `docs-init`, `docs-orchestrator` (`INDEX.md`), `docs-worker` (leaf), `docs-reviewer` (L3c), `docs-audit` (drift).
 - ≥3 domains: `references/cross-domain-clusters.md`. `User+Project ≥ Skill`; `[UNKNOWN]`; reuse host gates once; skip `doc_gate` without `docs/INDEX.md`.
-- Closeout: zero-fabrication; distinguish pre-exec denial (`NOT_RUN`), process error (`FAILED`), and timeout (`UNKNOWN` — read back target/job before retry); mock/build PASS = `NOT_VERIFIED: bridge/runtime` without real-route check; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm uses disjoint paths+literal contracts.
+- **Stop & Evidence**: stop after 2 rounds with no decision-changing evidence; prior claims, prose, or static code != runtime proof.
+- Closeout: zero-fabrication; `NOT_RUN`/`FAILED`/`UNKNOWN` (read back before retry); mock/build PASS = `NOT_VERIFIED: bridge/runtime`; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm: disjoint paths+literal contracts.

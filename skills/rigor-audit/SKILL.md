@@ -25,7 +25,7 @@ description: 'Upper-funnel workflow for extreme engineering stress-tests: 100x p
 ### 4. Implicit Invariants & Counterexamples (Prove or Disprove)
 - Verify unspoken contracts: **Status-Exit Conservation** (`passed == True ⇔ failures == []`), **SSoT Bijection**, **Canary Fail-Red** (`*-before` fails by default), **Batch Isolation / Lock Order / Tenant Keys**, and **Cross-Wave Integration & Real Screenshots**.
 - **Adversarial Ratchet & Independent 2nd-Order Attack**: after non-trivial writes, run an independent read-only pass (blocking merge until passed) specifically attacking *newly introduced* locks, state machines, idempotency tickets, async side-paths, and tail `RESET`s; promote confirmed bugs into deterministic rules or property tests.
-- Report every item as `PROVED` (with command) or `COUNTEREXAMPLE` (`file:line` + minimal reproducer).
+- Report every item as `PROVED` (with command) or `COUNTEREXAMPLE` (`file:line` + minimal reproducer); for non-happy-path falsification, load `skills/rigor-audit/references/counterexample-checklist.md`.
 
 ### 5. ROI Subtraction & Reality Triage
 - **3-Class Reality Triage**: classify findings into (1) **Live-Observed**, (2) **Code-Deterministic** (with trigger threshold), or (3) **Empirical / Scale-Assumed**. Require a concrete real-world business or runtime metric (row counts, media/scene volume, live errors) for every defensive/preemptive fix; cut speculative items lacking empirical backing.
