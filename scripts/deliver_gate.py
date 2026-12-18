@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import dataclasses
 import json
 import os
@@ -139,6 +140,72 @@ def _ensure_gate(name: str) -> Any:
         raise ValueError(f"Unknown gate: {name}")
     _GATE_CACHE[name] = mod
     return mod
+
+
+_PARALLEL_GATE_MIN_FILES = 200
+_BE_GATE_EXTS = {".py", ".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs", ".java"}
+_SEC_DIFF_EXTS = {
+    ".py",
+    ".js",
+    ".ts",
+    ".jsx",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".mts",
+    ".cts",
+    ".vue",
+    ".go",
+    ".rs",
+    ".java",
+    ".yml",
+    ".yaml",
+    ".md",
+}
+_SEC_SINGLE_EXTS = _SEC_DIFF_EXTS | {".sh", ".bash", ".json", ".pth", ".txt", ".toml", ".lock"}
+_TEST_GATE_EXTS = {".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".rs", ".java"}
+
+
+def _can_spawn_parallel_gates(is_single: bool, diff_active: bool, pre_idx: Any) -> bool:
+    if is_single or diff_active or os.environ.get("DEV_SKILLS_NO_PARALLEL") == "1":
+        return False
+    force_parallel = os.environ.get("DEV_SKILLS_PARALLEL") == "1"
+    if not force_parallel and not sys.platform.startswith("linux"):
+        return False
+    if pre_idx is None or len(getattr(pre_idx, "files", ())) < _PARALLEL_GATE_MIN_FILES:
+        return False
+    if os.name == "nt":
+        main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+        if not main_file or not os.path.isfile(main_file):
+            return False
+    return True
+
+
+def _run_gate_batch_worker(
+    gate_names: tuple[str, ...],
+    root_str: str,
+    lang: str,
+    merged_excludes: list[str],
+    baseline_str: str | None,
+    no_suppress: bool,
+) -> list[tuple[str, Any, float]]:
+    root = Path(root_str)
+    baseline_path = Path(baseline_str) if baseline_str else None
+    gate_common_mod = _ensure_gate("gate_common")
+    results: list[tuple[str, Any, float]] = []
+    with gate_common_mod.scan_context(root, merged_excludes):
+        for gate_name in gate_names:
+            t0 = time.perf_counter()
+            mod = _ensure_gate(gate_name)
+            rep = mod.check_path_report(
+                root,
+                lang=lang,
+                exclude_paths=merged_excludes,
+                baseline_path=baseline_path,
+                no_suppress=no_suppress,
+            )
+            results.append((gate_name, rep, round((time.perf_counter() - t0) * 1000.0, 2)))
+    return results
 
 
 def _load_gates() -> None:
@@ -685,6 +752,106 @@ def _run_deliver_gate_inner(
         ".mts",
         ".cjs",
     }
+    run_be = (not is_single) or single_ext in _BE_GATE_EXTS
+    run_sec = (not is_single) or single_ext in _SEC_SINGLE_EXTS
+    has_db_artifacts = is_lite and (
+        is_single
+        or (root / "migrations").is_dir()
+        or any(
+            p.suffix.lower() in {".sql", ".prisma"}
+            for p in gate_common_mod.walk_files_pruned(root, sec_gate_mod.SKIP_DIRS)
+        )
+    )
+    run_db = (not is_single and (not is_lite or has_db_artifacts)) or single_ext in {
+        ".py",
+        ".sql",
+        ".prisma",
+        ".ts",
+        ".js",
+    }
+    run_test = ((not is_single) and not is_lite) or (
+        single_ext in _TEST_GATE_EXTS
+        and ("test" in root.name.lower() or "spec" in root.name.lower())
+    )
+    run_ai = ((not is_single) and not is_lite) or single_ext in {
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+    }
+    run_rel = ((not is_single) and not is_lite) or (
+        is_single
+        and (
+            single_ext in {".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""}
+            or root.name == "Dockerfile"
+        )
+    )
+    run_contract = not is_lite and (
+        (not is_single and not diff_active)
+        or (diff_active and any(_is_contract_relevant_rel(r) for r in changed_rel_files))
+    )
+
+    prefetched_reports: dict[str, Any] = {}
+    prefetched_ms: dict[str, float] = {}
+    if _can_spawn_parallel_gates(is_single, diff_active, pre_idx):
+        non_idx_gates = tuple(
+            g
+            for g, enabled in (
+                ("ui_gate", run_ui),
+                ("test_gate", run_test),
+                ("db_gate", run_db),
+                ("ai_gate", run_ai),
+                ("rel_gate", run_rel),
+                ("contract_gate", run_contract),
+            )
+            if enabled
+        )
+        if non_idx_gates:
+            baseline_str = str(baseline_path) if baseline_path is not None else None
+            _switch_phase("parallel_gates")
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=1) as pool:
+                    fut = pool.submit(
+                        _run_gate_batch_worker,
+                        non_idx_gates,
+                        str(root),
+                        lang,
+                        merged_excludes,
+                        baseline_str,
+                        no_suppress,
+                    )
+                    if run_be:
+                        be_t0 = time.perf_counter()
+                        prefetched_reports["be_gate"] = _ensure_gate("be_gate").check_path_report(
+                            root,
+                            lang=lang,
+                            exclude_paths=merged_excludes,
+                            baseline_path=baseline_path,
+                            no_suppress=no_suppress,
+                            pre_index=pre_idx,
+                        )
+                        prefetched_ms["be_gate"] = round((time.perf_counter() - be_t0) * 1000.0, 2)
+                    if run_sec:
+                        sec_t0 = time.perf_counter()
+                        prefetched_reports["sec_gate"] = sec_gate_mod.check_path_report(
+                            root,
+                            lang=lang,
+                            exclude_paths=merged_excludes,
+                            profile=sec_profile,
+                            no_suppress=no_suppress,
+                            baseline_path=baseline_path,
+                            pre_index=pre_idx,
+                        )
+                        prefetched_ms["sec_gate"] = round(
+                            (time.perf_counter() - sec_t0) * 1000.0, 2
+                        )
+                    for gname, rep, elapsed_ms in fut.result():
+                        prefetched_reports[gname] = rep
+                        prefetched_ms[gname] = elapsed_ms
+            except (OSError, RuntimeError, concurrent.futures.process.BrokenProcessPool):
+                pass
+
     _switch_phase("ui_gate")
     if run_ui:
         ui_gate_mod = _ensure_gate("ui_gate")
@@ -707,7 +874,7 @@ def _run_deliver_gate_inner(
         elif ui_unknowns:
             _add_unknowns("ui_gate", ui_unknowns)
     elif run_ui:
-        ui_rep = ui_gate_mod.check_path_report(
+        ui_rep = prefetched_reports.get("ui_gate") or ui_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -732,17 +899,6 @@ def _run_deliver_gate_inner(
         elif not no_ui and ui_rep.unknowns:
             _add_unknowns("ui_gate", ui_rep.unknowns)
 
-    run_be = (not is_single) or single_ext in {
-        ".py",
-        ".js",
-        ".ts",
-        ".mjs",
-        ".cjs",
-        ".mts",
-        ".cts",
-        ".go",
-        ".rs",
-    }
     _switch_phase("be_gate")
     if run_be:
         be_gate_mod = _ensure_gate("be_gate")
@@ -750,17 +906,7 @@ def _run_deliver_gate_inner(
     if run_be and diff_active:
         be_scanned, be_findings, be_unknowns, be_err = _scan_diff_gate(
             be_gate_mod,
-            exts={
-                ".py",
-                ".js",
-                ".ts",
-                ".mjs",
-                ".cjs",
-                ".mts",
-                ".cts",
-                ".go",
-                ".rs",
-            },
+            exts=_BE_GATE_EXTS,
             extra_kwargs={"pre_index": pre_idx},
         )
         total_scanned += be_scanned
@@ -776,7 +922,7 @@ def _run_deliver_gate_inner(
         elif be_unknowns:
             _add_unknowns("be_gate", be_unknowns)
     elif run_be:
-        be_rep = be_gate_mod.check_path_report(
+        be_rep = prefetched_reports.get("be_gate") or be_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -798,49 +944,13 @@ def _run_deliver_gate_inner(
         elif be_rep.scanned_files > 0 and be_rep.unknowns:
             _add_unknowns("be_gate", be_rep.unknowns)
 
-    run_sec = (not is_single) or single_ext in {
-        ".py",
-        ".js",
-        ".ts",
-        ".jsx",
-        ".tsx",
-        ".mjs",
-        ".cjs",
-        ".mts",
-        ".cts",
-        ".vue",
-        ".yml",
-        ".yaml",
-        ".sh",
-        ".bash",
-        ".json",
-        ".pth",
-        ".txt",
-        ".toml",
-        ".lock",
-        ".md",
-    }
     _switch_phase("sec_gate")
     if run_sec:
         checked.append("sec_gate")
     if run_sec and diff_active:
         sec_scanned, sec_findings, sec_unknowns, sec_err = _scan_diff_gate(
             sec_gate_mod,
-            exts={
-                ".py",
-                ".js",
-                ".ts",
-                ".jsx",
-                ".tsx",
-                ".mjs",
-                ".cjs",
-                ".mts",
-                ".cts",
-                ".vue",
-                ".yml",
-                ".yaml",
-                ".md",
-            },
+            exts=_SEC_DIFF_EXTS,
             extra_kwargs={"profile": sec_profile, "pre_index": pre_idx},
         )
         total_scanned += sec_scanned
@@ -856,7 +966,7 @@ def _run_deliver_gate_inner(
         elif sec_unknowns:
             _add_unknowns("sec_gate", sec_unknowns)
     elif run_sec:
-        sec_rep = sec_gate_mod.check_path_report(
+        sec_rep = prefetched_reports.get("sec_gate") or sec_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -880,21 +990,6 @@ def _run_deliver_gate_inner(
         elif not no_sec and sec_rep.unknowns:
             _add_unknowns("sec_gate", sec_rep.unknowns)
 
-    has_db_artifacts = is_lite and (
-        is_single
-        or (root / "migrations").is_dir()
-        or any(
-            p.suffix.lower() in {".sql", ".prisma"}
-            for p in gate_common_mod.walk_files_pruned(root, sec_gate_mod.SKIP_DIRS)
-        )
-    )
-    run_db = (not is_single and (not is_lite or has_db_artifacts)) or single_ext in {
-        ".py",
-        ".sql",
-        ".prisma",
-        ".ts",
-        ".js",
-    }
     _switch_phase("db_gate")
     if run_db:
         db_gate_mod = _ensure_gate("db_gate")
@@ -913,7 +1008,7 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(db_findings)}"
             )
     elif run_db:
-        db_rep = db_gate_mod.check_path_report(
+        db_rep = prefetched_reports.get("db_gate") or db_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -932,17 +1027,13 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(db_findings)}",
             )
 
-    run_test = ((not is_single) and not is_lite) or (
-        single_ext in {".py", ".js", ".ts", ".jsx", ".tsx"}
-        and ("test" in root.name.lower() or "spec" in root.name.lower())
-    )
     _switch_phase("test_gate")
     if run_test:
         test_gate_mod = _ensure_gate("test_gate")
         checked.append("test_gate")
     if run_test and diff_active:
         test_scanned, test_findings, test_unknowns, test_err = _scan_diff_gate(
-            test_gate_mod, exts={".py", ".js", ".ts", ".jsx", ".tsx"}
+            test_gate_mod, exts=_TEST_GATE_EXTS
         )
         total_scanned += test_scanned
         all_findings.extend(_finding_to_dict("test_gate", f, root) for f in test_findings)
@@ -954,7 +1045,7 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(test_findings)}"
             )
     elif run_test:
-        test_rep = test_gate_mod.check_path_report(
+        test_rep = prefetched_reports.get("test_gate") or test_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -975,13 +1066,6 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(test_findings)}"
             )
 
-    run_ai = ((not is_single) and not is_lite) or single_ext in {
-        ".py",
-        ".ts",
-        ".tsx",
-        ".js",
-        ".jsx",
-    }
     _switch_phase("ai_gate")
     if run_ai:
         ai_gate_mod = _ensure_gate("ai_gate")
@@ -1000,7 +1084,7 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(ai_findings)}"
             )
     elif run_ai:
-        ai_rep = ai_gate_mod.check_path_report(
+        ai_rep = prefetched_reports.get("ai_gate") or ai_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -1019,13 +1103,6 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(ai_findings)}"
             )
 
-    run_rel = ((not is_single) and not is_lite) or (
-        is_single
-        and (
-            single_ext in {".yml", ".yaml", ".json", ".toml", ".sh", ".ps1", ""}
-            or root.name == "Dockerfile"
-        )
-    )
     _switch_phase("rel_gate")
     if run_rel:
         rel_gate_mod = _ensure_gate("rel_gate")
@@ -1059,7 +1136,7 @@ def _run_deliver_gate_inner(
                 f"{_fmt_sample(rel_findings)}"
             )
     elif run_rel:
-        rel_rep = rel_gate_mod.check_path_report(
+        rel_rep = prefetched_reports.get("rel_gate") or rel_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -1079,13 +1156,12 @@ def _run_deliver_gate_inner(
             )
 
     _switch_phase("contract_gate")
-    if not is_lite and (
-        (not is_single and not diff_active)
-        or (diff_active and any(_is_contract_relevant_rel(r) for r in changed_rel_files))
-    ):
+    if run_contract:
         contract_gate_mod = _ensure_gate("contract_gate")
         checked.append("contract_gate")
-        contract_rep = contract_gate_mod.check_path_report(
+        contract_rep = prefetched_reports.get(
+            "contract_gate"
+        ) or contract_gate_mod.check_path_report(
             root,
             lang=lang,
             exclude_paths=merged_excludes,
@@ -1107,6 +1183,8 @@ def _run_deliver_gate_inner(
             )
 
     _switch_phase("handoff_gate")
+    if prefetched_ms:
+        gate_timings_ms.update(prefetched_ms)
     if prd is None and arch is None:
         auto_prd, auto_arch, auto_manifest, auto_err = _auto_discover_handoff(root)
         if auto_err:

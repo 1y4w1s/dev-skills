@@ -1798,6 +1798,68 @@ class TestDeliverGate(unittest.TestCase):
             ]
             self.assertTrue(any(r["rule_id"] == "SEC_APP_UNSAFE_DESER_OR_EVAL" for r in lines))
 
+    def test_diff_mode_scans_polyglot_go_files_in_sec_and_test_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "init"],
+                ["git", "config", "user.email", "t@example.com"],
+                ["git", "config", "user.name", "T"],
+            ):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+            (repo / "handler.go").write_text(
+                "package main\nfunc ok() int { return 1 }\n", encoding="utf-8"
+            )
+            (repo / "handler_test.go").write_text(
+                'package main\nimport "testing"\n'
+                "func TestOk(t *testing.T) { if ok() != 1 { t.Fatal() } }\n",
+                encoding="utf-8",
+            )
+            for cmd in (["git", "add", "."], ["git", "commit", "-m", "init"]):
+                subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
+
+            (repo / "handler.go").write_text(
+                "package main\nimport (\n\t\"net/http\"\n\t\"os/exec\"\n)\n"
+                "func run(r *http.Request) {\n\tcmd := r.URL.Query().Get(\"cmd\")\n"
+                "\texec.Command(\"sh\", \"-c\", cmd).Run()\n}\n",
+                encoding="utf-8",
+            )
+            (repo / "handler_test.go").write_text(
+                "package main\nimport \"testing\"\nfunc TestOk(t *testing.T) {}\n",
+                encoding="utf-8",
+            )
+            rep = deliver_gate.run_deliver_gate(repo, diff_base="HEAD", profile="standard")
+            self.assertFalse(rep["passed"], rep)
+            gates_hit = {f["gate"] for f in rep["findings"]}
+            self.assertIn("sec_gate", gates_hit, rep["findings"])
+            self.assertGreaterEqual(rep["scanned_files"], 2)
+
+    def test_parallel_full_repo_gates_match_serial_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "bad.py").write_text(
+                'from pickle import loads\nloads(b"x")\n', encoding="utf-8"
+            )
+            (repo / "ok.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n")
+            (repo / "index.html").write_text("<img src='a.png'>\n", encoding="utf-8")
+            (repo / "bad.sql").write_text("DROP TABLE users;\n", encoding="utf-8")
+
+            with (
+                patch.object(deliver_gate, "_PARALLEL_GATE_MIN_FILES", 1),
+                patch.dict(os.environ, {"DEV_SKILLS_PARALLEL": "1"}),
+            ):
+                rep_par = deliver_gate.run_deliver_gate(repo, profile="standard")
+            with patch.dict(os.environ, {"DEV_SKILLS_NO_PARALLEL": "1"}):
+                rep_ser = deliver_gate.run_deliver_gate(repo, profile="standard")
+
+            self.assertEqual(rep_par["passed"], rep_ser["passed"])
+            self.assertEqual(rep_par["checked"], rep_ser["checked"])
+            self.assertEqual(rep_par["scanned_files"], rep_ser["scanned_files"])
+            self.assertEqual(rep_par["findings"], rep_ser["findings"])
+            self.assertEqual(rep_par["failures"], rep_ser["failures"])
+            self.assertEqual(rep_par["unknowns"], rep_ser["unknowns"])
+
+
     def test_auto_target_regressions_skip_unrelated_and_trigger_on_gate_or_html(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
