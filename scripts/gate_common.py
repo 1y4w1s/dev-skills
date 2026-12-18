@@ -9,6 +9,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -849,3 +851,232 @@ def check_baseline_ratchet(old_path: Path, new_path: Path) -> tuple[bool, list[s
     if increased:
         violations.append(f"baseline fingerprint quotas increased: {len(increased)}")
     return len(violations) == 0, violations
+
+
+GATE_RESULT_CACHE_SCHEMA = 1
+GATE_RESULT_CACHE_TTL_SECONDS = 7 * 24 * 3600
+
+
+def gate_code_fingerprint(module_paths: Sequence[Path]) -> str:
+    parts: list[str] = []
+    for p in module_paths:
+        try:
+            st = p.stat()
+            parts.append(f"{p.name}:{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append(f"{p.name}:missing")
+    raw = "|".join(parts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def stable_context_digest(parts: Sequence[Any]) -> str:
+    raw = json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _serialize_gate_finding(item: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "rule_id": item.rule_id,
+        "severity": item.severity,
+        "file": item.file,
+        "line": item.line,
+        "message": item.message,
+        "detail": item.detail,
+    }
+    trace = getattr(item, "trace", ())
+    if trace:
+        out["trace"] = [
+            {
+                "role": t.role,
+                "file": t.file,
+                "line": t.line,
+                "symbol": t.symbol,
+                "detail": t.detail,
+            }
+            for t in trace
+        ]
+    return out
+
+
+def _deserialize_gate_finding(raw: dict[str, Any], finding_cls: Any) -> Any:
+    fields = getattr(finding_cls, "__dataclass_fields__", {})
+    if "trace" in fields:
+        raw_trace = raw.get("trace") or []
+        trace = tuple(
+            TraceStep(
+                role=str(t["role"]),
+                file=str(t["file"]),
+                line=int(t["line"]),
+                symbol=str(t["symbol"]),
+                detail=str(t.get("detail", "")),
+            )
+            for t in raw_trace
+        )
+        return finding_cls(
+            str(raw["rule_id"]),
+            str(raw["severity"]),
+            str(raw["file"]),
+            int(raw["line"]),
+            str(raw["message"]),
+            str(raw["detail"]),
+            trace,
+        )
+    return finding_cls(
+        str(raw["rule_id"]),
+        str(raw["severity"]),
+        str(raw["file"]),
+        int(raw["line"]),
+        str(raw["message"]),
+        str(raw["detail"]),
+    )
+
+
+class GateResultCache:
+    def __init__(
+        self, gate_name: str, root: Path, code_fp: str, *, enabled: bool = True
+    ) -> None:
+        self.enabled = bool(enabled) and os.environ.get("DEV_SKILLS_NO_CACHE") != "1"
+        self.gate_name = gate_name
+        self.root_str = str(root.resolve())
+        self.code_fp = code_fp
+        self.entries: dict[str, dict[str, Any]] = {}
+        self.dirty = False
+        self.path: Path | None = None
+        if not self.enabled:
+            return
+        root_key = hashlib.sha256(self.root_str.encode("utf-8")).hexdigest()[:12]
+        self.path = (
+            Path(tempfile.gettempdir())
+            / "dev_skills_cache"
+            / f"dev_skills_gate_{gate_name}_{root_key}.json"
+        )
+        self._load()
+
+    def _load(self) -> None:
+        if self.path is None or not self.path.is_file():
+            return
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return
+        if not isinstance(data, dict):
+            return
+        if data.get("schema") != GATE_RESULT_CACHE_SCHEMA:
+            return
+        if data.get("code_fp") != self.code_fp or data.get("root") != self.root_str:
+            return
+        saved_at = data.get("saved_at")
+        if not isinstance(saved_at, (int, float)):
+            return
+        if time.time() - float(saved_at) > GATE_RESULT_CACHE_TTL_SECONDS:
+            return
+        raw_entries = data.get("entries")
+        if isinstance(raw_entries, dict):
+            self.entries = raw_entries
+
+    def get(
+        self,
+        rel: str,
+        file_path: Path,
+        ctx_digest: str,
+        finding_cls: Any,
+        unknown_cls: Any,
+    ) -> tuple[list[Any], list[Any]] | None:
+        if not self.enabled:
+            return None
+        entry = self.entries.get(rel)
+        if not isinstance(entry, dict):
+            return None
+        try:
+            st = file_path.stat()
+        except OSError:
+            return None
+        if (
+            entry.get("mtime_ns") != st.st_mtime_ns
+            or entry.get("size") != st.st_size
+            or entry.get("ctx") != ctx_digest
+        ):
+            return None
+        try:
+            findings = [
+                _deserialize_gate_finding(item, finding_cls)
+                for item in entry.get("findings", ())
+            ]
+            unknowns = [
+                unknown_cls(
+                    str(u["code"]),
+                    str(u["file"]),
+                    int(u["line"]),
+                    str(u["detail"]),
+                )
+                for u in entry.get("unknowns", ())
+            ]
+        except (KeyError, TypeError, ValueError):
+            return None
+        return findings, unknowns
+
+    def put(
+        self,
+        rel: str,
+        file_path: Path,
+        ctx_digest: str,
+        findings: Sequence[Any],
+        unknowns: Sequence[Any],
+    ) -> None:
+        if not self.enabled:
+            return
+        try:
+            st = file_path.stat()
+        except OSError:
+            return
+        self.entries[rel] = {
+            "mtime_ns": st.st_mtime_ns,
+            "size": st.st_size,
+            "ctx": ctx_digest,
+            "findings": [_serialize_gate_finding(f) for f in findings],
+            "unknowns": [
+                {
+                    "code": u.code,
+                    "file": u.file,
+                    "line": u.line,
+                    "detail": u.detail,
+                }
+                for u in unknowns
+            ],
+        }
+        self.dirty = True
+
+    def prune(self, active_rels: set[str]) -> None:
+        if not self.enabled or not self.entries:
+            return
+        stale = [k for k in self.entries if k not in active_rels]
+        if stale:
+            for k in stale:
+                self.entries.pop(k, None)
+            self.dirty = True
+
+    def save(self) -> None:
+        if not self.enabled or not self.dirty or self.path is None:
+            return
+        payload = {
+            "schema": GATE_RESULT_CACHE_SCHEMA,
+            "gate": self.gate_name,
+            "root": self.root_str,
+            "code_fp": self.code_fp,
+            "saved_at": time.time(),
+            "entries": self.entries,
+        }
+        tmp: Path | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+            encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            tmp.write_text(encoded, encoding="utf-8")
+            os.replace(tmp, self.path)
+            self.dirty = False
+        except OSError:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass

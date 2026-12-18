@@ -1696,60 +1696,100 @@ def check_path_report(
     all_findings: list[Finding] = []
     all_unknowns: list[UnknownItem] = []
     root_is_test_dir = target.is_dir() and target.name.lower() in {"tests", "test", "__tests__"}
+    is_dir_target = not target.is_file()
+    be_dir = Path(__file__).resolve().parent
+    code_fp = gate_common.gate_code_fingerprint(
+        (
+            Path(__file__).resolve(),
+            be_dir / "be_constants.py",
+            be_dir / "be_lang_scanners.py",
+            Path(gate_common.__file__).resolve(),
+        )
+    )
+    result_cache = gate_common.GateResultCache(
+        "be_gate", target, code_fp, enabled=is_dir_target
+    )
+    locale_digest = gate_common.stable_context_digest(
+        [lang, str(locales_dir) if locales_dir is not None else ""]
+    )
+    io_digest_by_lang = {
+        lg: gate_common.stable_context_digest(sorted(vals))
+        for lg, vals in io_by_lang.items()
+    }
+    results_by_rel: dict[str, tuple[list[Finding], list[UnknownItem]]] = {}
+    missed: list[tuple[Path, str, str, tuple[Any, ...]]] = []
+    active_rels: set[str] = set()
+    for py_path, rel_path in py_files:
+        rel_key = rel_path.as_posix() if isinstance(rel_path, Path) else str(rel_path)
+        active_rels.add(rel_key)
+        is_gen = is_dir_target and gate_common.is_generated_file(py_path)
+        file_lang = repo_index.lang_for_path(py_path)
+        cur_mod = repo_index.rel_to_module(
+            py_path.relative_to(idx_root).as_posix()
+            if py_path.is_relative_to(idx_root)
+            else rel_key
+        )
+        ctx_digest = gate_common.stable_context_digest(
+            [
+                locale_digest,
+                root_is_test_dir,
+                is_gen,
+                file_lang,
+                cur_mod,
+                io_digest_by_lang.get(file_lang, ""),
+            ]
+        )
+        hit = result_cache.get(rel_key, py_path, ctx_digest, Finding, UnknownItem)
+        if hit is not None:
+            results_by_rel[rel_key] = hit
+            continue
+        task = (
+            str(py_path),
+            rel_path,
+            messages,
+            root_is_test_dir,
+            is_gen,
+            io_by_lang.get(file_lang, frozenset()),
+            cur_mod,
+        )
+        missed.append((py_path, rel_key, ctx_digest, task))
+
     mp_min = 1200 if os.name == "nt" else 200
     use_mp = (
-        not target.is_file()
-        and len(py_files) >= mp_min
+        is_dir_target
+        and len(missed) >= mp_min
         and os.environ.get("DEV_SKILLS_NO_MP") != "1"
     )
     mp_done = False
     if use_mp:
         try:
             max_workers = min(8, max(2, os.cpu_count() or 2))
-            tasks = [
-                (
-                    str(py_path),
-                    rel_path,
-                    messages,
-                    root_is_test_dir,
-                    gate_common.is_generated_file(py_path),
-                    io_by_lang.get(repo_index.lang_for_path(py_path), frozenset()),
-                    repo_index.rel_to_module(
-                        py_path.relative_to(idx_root).as_posix()
-                        if py_path.is_relative_to(idx_root)
-                        else str(rel_path)
-                    ),
-                )
-                for py_path, rel_path in py_files
-            ]
+            tasks = [item[3] for item in missed]
             with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as pool:
-                for f_list, u_list in pool.map(_scan_backend_worker, tasks, chunksize=32):
-                    all_findings.extend(f_list)
-                    all_unknowns.extend(u_list)
+                for (py_path, rel_key, ctx_digest, _), (f_list, u_list) in zip(
+                    missed, pool.map(_scan_backend_worker, tasks, chunksize=32), strict=True
+                ):
+                    results_by_rel[rel_key] = (f_list, u_list)
+                    result_cache.put(rel_key, py_path, ctx_digest, f_list, u_list)
             mp_done = True
         except (OSError, RuntimeError):
-            all_findings.clear()
-            all_unknowns.clear()
+            for _, rel_key, _, _ in missed:
+                results_by_rel.pop(rel_key, None)
     if not mp_done:
-        is_dir_target = not target.is_file()
-        for py_path, rel_path in py_files:
-            f_list, u_list = _scan_backend_worker(
-                (
-                    str(py_path),
-                    rel_path,
-                    messages,
-                    root_is_test_dir,
-                    is_dir_target and gate_common.is_generated_file(py_path),
-                    io_by_lang.get(repo_index.lang_for_path(py_path), frozenset()),
-                    repo_index.rel_to_module(
-                        py_path.relative_to(idx_root).as_posix()
-                        if py_path.is_relative_to(idx_root)
-                        else str(rel_path)
-                    ),
-                )
-            )
-            all_findings.extend(f_list)
-            all_unknowns.extend(u_list)
+        for py_path, rel_key, ctx_digest, task in missed:
+            f_list, u_list = _scan_backend_worker(task)
+            results_by_rel[rel_key] = (f_list, u_list)
+            result_cache.put(rel_key, py_path, ctx_digest, f_list, u_list)
+
+    for _, rel_path in py_files:
+        rel_key = rel_path.as_posix() if isinstance(rel_path, Path) else str(rel_path)
+        f_list, u_list = results_by_rel.get(rel_key, ([], []))
+        all_findings.extend(f_list)
+        all_unknowns.extend(u_list)
+
+    if is_dir_target:
+        result_cache.prune(active_rels)
+        result_cache.save()
 
     all_findings, _ = gate_common.filter_suppressed_findings(
         all_findings, target, is_single_file=target.is_file(), no_suppress=no_suppress

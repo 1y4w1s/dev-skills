@@ -1799,6 +1799,42 @@ def check_path_report(
         sinks_by_lang = {}
         sanitizers_by_lang = {}
     repo_authz_helpers: frozenset[str] = authz_by_lang.get("python", frozenset())
+    sec_dir = Path(__file__).resolve().parent
+    code_fp = gate_common.gate_code_fingerprint(
+        (
+            Path(__file__).resolve(),
+            sec_dir / "sec_constants.py",
+            sec_dir / "sec_js_scanner.py",
+            sec_dir / "sec_lang_scanners.py",
+            sec_dir / "sec_supply_chain.py",
+            Path(gate_common.__file__).resolve(),
+        )
+    )
+    result_cache = gate_common.GateResultCache(
+        "sec_gate", target, code_fp, enabled=not is_single
+    )
+    locale_digest = gate_common.stable_context_digest(
+        [lang, profile, str(locales_dir) if locales_dir is not None else ""]
+    )
+
+    def _sinks_sig(raw_sinks: Any) -> Any:
+        if isinstance(raw_sinks, dict):
+            return [[str(k), sorted(str(x) for x in v)] for k, v in sorted(raw_sinks.items())]
+        if raw_sinks:
+            return sorted(str(x) for x in raw_sinks)
+        return []
+
+    lang_ctx_digest: dict[str, str] = {}
+    for lg in ("js_ts", "go", "rust", "java"):
+        lang_ctx_digest[lg] = gate_common.stable_context_digest(
+            [
+                locale_digest,
+                sorted(authz_by_lang.get(lg, ())),
+                sorted(sanitizers_by_lang.get(lg, ())),
+                _sinks_sig(sinks_by_lang.get(lg)),
+            ]
+        )
+
     parsed_cache: dict[Path, tuple[str, ast.Module, dict[str, str]]] = {}
     findings: list[Finding] = []
     unknowns: list[UnknownItem] = []
@@ -1809,6 +1845,7 @@ def check_path_report(
         and os.environ.get("DEV_SKILLS_NO_MP") != "1"
     )
     mp_done = False
+    py_results_by_rel: dict[str, tuple[list[Finding], list[UnknownItem]]] = {}
     if use_mp:
         try:
             max_workers = min(8, max(2, os.cpu_count() or 2))
@@ -1839,31 +1876,73 @@ def check_path_report(
                     if name not in ambiguous
                     for fqn in fqns
                 )
-                scan_inputs = [
-                    (
-                        str(p),
-                        p.relative_to(target).as_posix(),
-                        messages,
-                        repo_factories,
-                        repo_sanitizers,
-                        gate_common.is_generated_file(p),
-                        repo_authz_helpers,
-                        repo_index.rel_to_module(p.relative_to(idx_root).as_posix()),
+                py_base_digest = gate_common.stable_context_digest(
+                    [
+                        locale_digest,
+                        sorted(repo_factories),
+                        sorted(repo_sanitizers),
+                        sorted(repo_authz_helpers),
+                    ]
+                )
+                missed_py: list[tuple[Path, str, str, tuple[Any, ...]]] = []
+                for p in py_candidates:
+                    rel_p = p.relative_to(target).as_posix()
+                    is_gen_p = gate_common.is_generated_file(p)
+                    cur_mod_p = repo_index.rel_to_module(p.relative_to(idx_root).as_posix())
+                    ctx_p = gate_common.stable_context_digest(
+                        [py_base_digest, is_gen_p, cur_mod_p]
                     )
-                    for p in py_candidates
-                ]
-                for f_py, u_py in pool.map(_scan_py_worker, scan_inputs, chunksize=32):
-                    findings.extend(f_py)
-                    unknowns.extend(u_py)
+                    hit = result_cache.get(rel_p, p, ctx_p, Finding, UnknownItem)
+                    if hit is not None:
+                        py_results_by_rel[rel_p] = hit
+                    else:
+                        missed_py.append(
+                            (
+                                p,
+                                rel_p,
+                                ctx_p,
+                                (
+                                    str(p),
+                                    rel_p,
+                                    messages,
+                                    repo_factories,
+                                    repo_sanitizers,
+                                    is_gen_p,
+                                    repo_authz_helpers,
+                                    cur_mod_p,
+                                ),
+                            )
+                        )
+                if missed_py:
+                    scan_inputs = [item[3] for item in missed_py]
+                    for (p, rel_p, ctx_p, _), (f_py, u_py) in zip(
+                        missed_py, pool.map(_scan_py_worker, scan_inputs, chunksize=32), strict=True
+                    ):
+                        py_results_by_rel[rel_p] = (f_py, u_py)
+                        result_cache.put(rel_p, p, ctx_p, f_py, u_py)
+            for p in py_candidates:
+                rel_p = p.relative_to(target).as_posix()
+                f_py, u_py = py_results_by_rel.get(rel_p, ([], []))
+                findings.extend(f_py)
+                unknowns.extend(u_py)
             mp_done = True
         except (OSError, PermissionError, RuntimeError):
             mp_done = False
+            py_results_by_rel.clear()
     if not mp_done:
         repo_factories_set, repo_sanitizers_set = _build_python_repo_index(
             py_candidates, target, parsed_cache=parsed_cache
         )
         repo_factories = frozenset(repo_factories_set)
         repo_sanitizers = frozenset(repo_sanitizers_set)
+    py_base_digest = gate_common.stable_context_digest(
+        [
+            locale_digest,
+            sorted(repo_factories),
+            sorted(repo_sanitizers),
+            sorted(repo_authz_helpers),
+        ]
+    )
     defs_by_dir_ext: dict[tuple[str, str], set[str]] = {}
     authz_by_dir_lang: dict[tuple[str, str], set[str]] = {}
     if idx_obj is not None and go_rs_candidates:
@@ -1877,10 +1956,58 @@ def check_path_report(
                 amod, ashort = afqn.rsplit(".", 1)
                 amod_dir = "/".join(amod.split(".")[:-1]) or "."
                 authz_by_dir_lang.setdefault((amod_dir, gr_lg), set()).add(ashort)
+    gr_dir_digest_cache: dict[tuple[str, str, str], str] = {}
+    active_rels: set[str] = set()
     for p in candidates:
+        rel = p.name if is_single else p.relative_to(target).as_posix()
+        active_rels.add(rel)
         if mp_done and p.suffix.lower() in PY_EXTS:
             continue
-        rel = p.name if is_single else p.relative_to(target).as_posix()
+        ext = p.suffix.lower()
+        is_gen = not is_single and gate_common.is_generated_file(p)
+        low_name = p.name.lower()
+        cacheable = not is_single and "dockerfile" not in low_name and low_name != "containerfile"
+        file_ctx = ""
+        if cacheable:
+            rel_idx = p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
+            if ext in PY_EXTS:
+                file_ctx = gate_common.stable_context_digest(
+                    [py_base_digest, is_gen, repo_index.rel_to_module(rel_idx)]
+                )
+            elif ext in JS_TS_EXTS or ext == ".vue":
+                file_ctx = gate_common.stable_context_digest(
+                    [lang_ctx_digest["js_ts"], ext, is_gen, repo_index.rel_to_module(rel_idx)]
+                )
+            elif ext in GO_RS_EXTS:
+                gr_lang = repo_index.lang_for_path(p)
+                cur_dir = rel_idx.rsplit("/", 1)[0] if "/" in rel_idx else "."
+                dkey = (cur_dir, ext, gr_lang)
+                ddig = gr_dir_digest_cache.get(dkey)
+                if ddig is None:
+                    ddig = gate_common.stable_context_digest(
+                        [
+                            sorted(defs_by_dir_ext.get((cur_dir, ext), set())),
+                            sorted(authz_by_dir_lang.get((cur_dir, gr_lang), set())),
+                        ]
+                    )
+                    gr_dir_digest_cache[dkey] = ddig
+                file_ctx = gate_common.stable_context_digest(
+                    [lang_ctx_digest[gr_lang], ext, repo_index.rel_to_module(rel_idx), ddig]
+                )
+            elif ext in JAVA_EXTS:
+                file_ctx = gate_common.stable_context_digest(
+                    [lang_ctx_digest["java"], repo_index.rel_to_module(rel_idx)]
+                )
+            else:
+                file_ctx = gate_common.stable_context_digest([locale_digest, ext, low_name])
+            hit = result_cache.get(rel, p, file_ctx, Finding, UnknownItem)
+            if hit is not None:
+                findings.extend(hit[0])
+                unknowns.extend(hit[1])
+                continue
+
+        file_findings: list[Finding] = []
+        file_unknowns: list[UnknownItem] = []
         cached = parsed_cache.get(p)
         if cached is not None:
             text = cached[0]
@@ -1889,16 +2016,17 @@ def check_path_report(
             text, read_err = gate_common.read_source_safely(p)
         if text is None:
             if read_err and read_err.startswith("file_too_large:"):
-                unknowns.append(UnknownItem("SEC_FILE_TOO_LARGE", rel, 1, read_err))
+                file_unknowns.append(UnknownItem("SEC_FILE_TOO_LARGE", rel, 1, read_err))
             else:
-                unknowns.append(
+                file_unknowns.append(
                     UnknownItem(
                         "SEC_DECODE_ERROR", rel, 1, messages.get("SEC_DECODE_ERROR", "Decode error")
                     )
                 )
+            unknowns.extend(file_unknowns)
+            if cacheable:
+                result_cache.put(rel, p, file_ctx, file_findings, file_unknowns)
             continue
-        ext = p.suffix.lower()
-        is_gen = not is_single and gate_common.is_generated_file(p)
         if ext in PY_EXTS:
             preparsed = (cached[1], dict(cached[2])) if cached is not None else None
             f_py, u_py = _scan_python(
@@ -1910,11 +2038,12 @@ def check_path_report(
             )
             if is_gen:
                 f_py = [
-                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail) for f in f_py
+                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail, f.trace)
+                    for f in f_py
                 ]
-            findings.extend(f_py)
-            findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
-            unknowns.extend(u_py)
+            file_findings.extend(f_py)
+            file_findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
+            file_unknowns.extend(u_py)
         elif ext in JS_TS_EXTS or ext == ".vue":
             scan_src = _extract_vue_scripts(text) if ext == ".vue" else text
             js_rel_idx = (
@@ -1931,19 +2060,19 @@ def check_path_report(
             )
             if is_single:
                 f_js_ts = [
-                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail, f.trace)
                     for f in f_js_ts
                 ]
             if is_gen:
                 f_js_ts = [
-                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail)
+                    Finding(f.rule_id, "warning", f.file, f.line, f.message, f.detail, f.trace)
                     for f in f_js_ts
                 ]
-            findings.extend(f_js_ts)
-            unknowns.extend(u_js_ts)
-            findings.extend(_scan_client_bundle_secrets(text, rel, messages))
-        elif p.name.lower().startswith(".env"):
-            findings.extend(_scan_client_bundle_secrets(text, rel, messages))
+            file_findings.extend(f_js_ts)
+            file_unknowns.extend(u_js_ts)
+            file_findings.extend(_scan_client_bundle_secrets(text, rel, messages))
+        elif low_name.startswith(".env"):
+            file_findings.extend(_scan_client_bundle_secrets(text, rel, messages))
         elif ext in GO_RS_EXTS:
             gr_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
@@ -1967,10 +2096,10 @@ def check_path_report(
             )
             if is_single:
                 f_gr = [
-                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail, f.trace)
                     for f in f_gr
                 ]
-            findings.extend(f_gr)
+            file_findings.extend(f_gr)
         elif ext in JAVA_EXTS:
             jv_rel_idx = (
                 p.relative_to(idx_root).as_posix() if p.is_relative_to(idx_root) else rel
@@ -1986,15 +2115,15 @@ def check_path_report(
             )
             if is_single:
                 f_jv = [
-                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail)
+                    Finding(f.rule_id, f.severity, rel, f.line, f.message, f.detail, f.trace)
                     for f in f_jv
                 ]
-            findings.extend(f_jv)
+            file_findings.extend(f_jv)
         elif ext in YAML_EXTS:
-            if p.name.lower() in {"docker-compose.yml", "docker-compose.yaml"}:
+            if low_name in {"docker-compose.yml", "docker-compose.yaml"}:
                 for idx, ln in enumerate(text.splitlines(), start=1):
                     if re.search(r"image\s*:\s*[^:\s]+:latest\b", ln):
-                        findings.append(
+                        file_findings.append(
                             Finding(
                                 "SEC_SUP_NPM_UNSAFE_INSTALL",
                                 "error",
@@ -2008,16 +2137,16 @@ def check_path_report(
                         )
             else:
                 f_ym, u_ym = _scan_workflow_yaml(text, rel, messages, profile=profile)
-                findings.extend(f_ym)
-                unknowns.extend(u_ym)
+                file_findings.extend(f_ym)
+                file_unknowns.extend(u_ym)
         elif ext == ".json":
             f_js, u_js = _scan_json_config(text, rel, messages)
-            findings.extend(f_js)
-            unknowns.extend(u_js)
+            file_findings.extend(f_js)
+            file_unknowns.extend(u_js)
         elif _is_skill_markdown(p, Path(rel)):
-            findings.extend(_scan_skill_markdown(text, rel, messages))
+            file_findings.extend(_scan_skill_markdown(text, rel, messages))
         else:
-            findings.extend(
+            file_findings.extend(
                 _scan_other_text(
                     text,
                     rel,
@@ -2028,8 +2157,17 @@ def check_path_report(
             )
 
         lit_exts = PY_EXTS | JS_TS_EXTS | {".vue", ".json", ".toml"}
-        if p.name.lower().startswith(".env") or ext in lit_exts:
-            findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
+        if ext not in PY_EXTS and (low_name.startswith(".env") or ext in lit_exts):
+            file_findings.extend(_scan_secret_literals(text, rel, messages, is_single=is_single))
+
+        findings.extend(file_findings)
+        unknowns.extend(file_unknowns)
+        if cacheable:
+            result_cache.put(rel, p, file_ctx, file_findings, file_unknowns)
+
+    if not is_single:
+        result_cache.prune(active_rels)
+        result_cache.save()
 
     findings, _ = gate_common.filter_suppressed_findings(
         findings, target, is_single_file=is_single, no_suppress=no_suppress
