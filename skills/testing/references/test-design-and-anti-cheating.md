@@ -10,6 +10,7 @@
 - **Boundary-Only Dirty-Data Stress Testing**: Fuzz/dirty-data stress tests MUST target external system boundaries (HTTP/API inputs, file/stream parsers, webhooks, DB read boundaries) — never inject impossible malformed types into trusted internal domain functions.
 - **Anti-Fake-Fallback Stress Pass Criteria**: Dirty-data tests pass only when the boundary explicitly rejects invalid input (`400`/`422` or typed error) and core state stays uncorrupted — never by swallowing exceptions or returning fake empty defaults in domain/service layers.
 - **Real-Branch & Scale Parity (Anti-False-Green)**: Verify that tests actually execute the production code path (e.g., compiled worker/binary rather than silently hitting a dev-mode main-thread fallback when build artifacts are absent) and include realistic scale/tail-bucket cases for cursor pagination, GC, and DDL lock timeouts that pass silently on empty tables.
+- **Discriminating Sample Check**: Before trusting a green test or fixture, ask *"If the target fix were reverted, would this sample still pass?"* Reject non-discriminating samples (e.g., an oversized media fixture that never enters the small-file branch, a plain identifier missing special delimiters, or a single-action test that cannot expose async response reordering).
 
 ## 2. AI Anti-Reward-Hacking Isolation (Hard Rules)
 Prompts asking agents not to cheat fail; enforce structural barriers:

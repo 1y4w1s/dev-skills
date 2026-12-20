@@ -8,7 +8,7 @@ Present **only** the decision frame — do **not** hint which option is best and
 1. **Verified Situation (`[FACT]`)**: Current state and confirmed facts only.
 2. **Real Problem**: The actual bottleneck or goal to solve (not symptoms).
 3. **Active Constraints**: Technical, hardware, team, cost, and business limits.
-4. **2–4 Viable Options**: Must include **Status Quo** (do nothing) and **Minimal Change** alongside heavier options.
+4. **2–4 Viable Options (Orthogonal Constraints)**: Must include **Status Quo** (do nothing) and **Minimal Change** alongside heavier options. When exploring parallel directions, assign mutually exclusive structural constraints (vary core mechanism, not just surface styling) so parallel proposals do not collapse into near-duplicate variants.
 5. **Option Matrix**: For each option, state mechanism, upside, cost, risks, and exact conditions where it fits.
 6. **ELI5 First**: Explain any unfamiliar concept in plain intuition before diving into jargon.
 7. **Hand Over the Wheel**: Stop and ask the Owner to state their choice and reasoning.

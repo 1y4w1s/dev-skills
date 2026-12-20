@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **L2 reference hardening without L1 footprint growth (`skills/*/references/`)**: Added same-identity re-entry (`A -> B -> A`), lock-held batch barrier deadlock, and temporary mitigation exit contracts in `rigor-audit/references/counterexample-checklist.md`; five-state release ladder and composition effect gate in `release/references/progressive-delivery-and-rollback.md`; discriminating sample check in `testing/references/test-design-and-anti-cheating.md`; and orthogonal diversity constraints in `decision-forge/references/blind-decision-and-critique.md`.
 - **Zero-dependency multi-language lexer & IR dataflow engine (`scripts/lang_lexer.py`, `scripts/code_ir.py`)**: Replaced regex-only comment/string stripping and single-function taint heuristics with a unified lexer and `FileIRSummary` / `analyze_file_dataflow` engine supporting 3-hop intra-file `authz`, `sink`, and `sanitizer` helper propagation.
 - **Cross-file `authz_helpers`, `sink_helpers`, & `sanitizer_helpers` summaries (`scripts/repo_index.py`, `CACHE_SCHEMA = 11`)**: Propagated cross-file authz, sink, and sanitizer helper summaries across JS/TS, Go, Rust, and Java into `sec_gate` (`sec_js_scanner.py`, `sec_lang_scanners.py`) to close the `Source -> Cross-file Authz -> Cross-file Sanitizer -> Cross-file Sink` loop, plus sink-probe fast-path pruning in `scripts/code_ir.py`.
 

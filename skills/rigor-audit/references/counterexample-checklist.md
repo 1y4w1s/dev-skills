@@ -27,3 +27,9 @@ Check these seven non-happy-path surfaces before accepting any "works on my mach
 
 ## 3. Minimal Representative Sample Rule
 Before scaling a fix or refactor across a whole codebase, isolate the **single highest-rework uncertainty** and build the cheapest **representative sample** that exercises the real end-to-end seam (never a toy demo that omits the risky link). Expand scope only after the sample confirms the direction holds.
+
+## 4. High-Frequency Subtle Failure Patterns
+Probe these three patterns explicitly whenever reviewing async state machines, concurrency guards, or incident hotfixes:
+- **Same-Identity Re-Entry (`A -> B -> A`)**: Comparing only `userId`, `entityId`, or `workerId` fails when the same identity re-enters and a late callback (success *or* error) from the first attempt overwrites the second. Fence writes with a monotonic `generation`, `lease_epoch`, or `request_seq` checked before side effects.
+- **Lock-Held Batch Barrier Deadlock**: Entering an early-return/blocked branch while still holding a shared lock or exclusive queue slot and awaiting sibling completion in the same batch causes a silent local hang (process alive, healthcheck green). Release the critical section before awaiting batch aggregation, and re-validate shared state on merge.
+- **Temporary Mitigation Exit Contract**: Emergency resource bumps, feature-flag bypasses, or broadened limits restore headroom without fixing growth or root causes. Record `trigger`, `owner`, and `removal_verification_criteria` alongside every temporary mitigation so it neither calcifies permanently nor gets reverted without load parity verification.
