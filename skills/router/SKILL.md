@@ -10,9 +10,8 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 - **`vibecheck`+gates (Post)**: static/guards (`deliver_gate.py check --with-vibecheck --with-project-guards`); no dup checklists.
 
 ## Routing Rules
-1. Classify **domain**+**act**; load 1-2 `skills/<name>/SKILL.md` (`references/` on demand). **Skip**: lookups, Q&A, decided micro-edits.
-2. **Fast Path**: single-file/`Light` overrides sub-skill rituals—**1** skill, skip Alignment Cards/indexes/re-interviews, inherit decisions.
-3. **Planned-Domain Guard**: emit `PLANNED_DOMAIN_GAP: #<id> <slug>` + `| OQ-xx | <gap> | pending | Owner |`.
+1. Route by **act owner** (not every noun); **Skip** lookups, Q&A, decided micro-edits. Per-phase budget (**incl.** Upper Funnel): **Tight** (1-file/`Light`) `1` skill+`0-1` ref (skip rituals); **Standard** (2-domain/debug) `<=2` skills+`<=2` refs; **Wide** (`>=3` domains) `references/cross-domain-clusters.md`.
+2. **Planned-Domain Guard**: emit `PLANNED_DOMAIN_GAP: #<id> <slug>` + `| OQ-xx | <gap> | pending | Owner |`.
 
 ## Intake
 - **Project-First**: read `AGENTS.md`/`CLAUDE.md`; keep `Reality Ledger`+`Live Topology` in `ss` (`references/reality-and-host-interop.md`).
@@ -25,7 +24,7 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 |`change-impact`|brownfield refactor, shared helper, API/schema callers|`skills/change-impact/SKILL.md`|
 |`legacy-refactor`|spaghetti, god module, high coupling, strangler|`skills/legacy-refactor/SKILL.md`|
 |`rigor-audit`|100x perf, delete half, property test, counterexample|`skills/rigor-audit/SKILL.md`|
-|`decision-forge`|blind decision, critique choice, stop rule, mentor, V0/V1/V2|`skills/decision-forge/SKILL.md`|
+|`decision-forge`|blind decision, critique choice, research stop rule, mentor, V0/V1/V2|`skills/decision-forge/SKILL.md`|
 
 ## Domains (11)
 |#|Domain|Status|Signals|Entry|
@@ -44,6 +43,6 @@ description: "Master router for dev-skills: classifies tasks by domain/signals, 
 
 ## `docs-*` & Closeout Guardrails
 - `docs-*`: `docs-init`, `docs-orchestrator` (`INDEX.md`), `docs-worker` (leaf), `docs-reviewer` (L3c), `docs-audit` (drift).
-- ≥3 domains: `references/cross-domain-clusters.md`. `User+Project ≥ Skill`; `[UNKNOWN]`; reuse host gates once; skip `doc_gate` without `docs/INDEX.md`.
+- `User+Project ≥ Skill`; `[UNKNOWN]`; reuse host gates once; skip `doc_gate` without `docs/INDEX.md`.
 - **Stop & Evidence**: stop after 2 rounds with no decision-changing evidence; prior claims, prose, or static code != runtime proof.
 - Closeout: zero-fabrication; `NOT_RUN`/`FAILED`/`UNKNOWN` (read back before retry); mock/build PASS = `NOT_VERIFIED: bridge/runtime`; run `scripts/deliver_gate.py check <path>`; report **Changed**/**NOT_VERIFIED**/**Tradeoffs**; `Writer != Reviewer` on `Production`/`--review`; swarm: disjoint paths+literal contracts.
