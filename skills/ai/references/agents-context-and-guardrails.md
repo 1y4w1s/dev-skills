@@ -10,6 +10,7 @@
 
 ## 2. Bounded Agent Loops & Tool-Call ACI
 - **Hard Bounds & Circuit Breakers**: Every agent loop MUST enforce `max_iterations` / `recursion_limit`, repeated-call circuit breakers (e.g. LoopGuard), and inline token/dollar budget caps (billing dashboards are too late).
+- **Semantic Progress vs. Research Convergence**: Do not borrow `decision-forge` research convergence rules (e.g., "2 rounds with no new evidence") as a hardcoded runtime tool-loop limit, and do not invent unauthorized global call caps. Detect **no-progress runtime loops** by checking whether the *next turn actually receives* new information, whether the target object/cursor changes, and whether the business stage advances—not by HTTP 200 status alone. Keep legitimate pagination and multi-item batch reads green, and validate loop guards with zero-cost mock replay comparing repeated identical inputs against advancing inputs.
 - **Tool-Call ACI Design**: Consolidate multi-step REST wrappers into single workflow tools, namespace MCP tools (`service_resource_action`), expose `ResponseFormat` (CONCISE vs DETAILED) with a 25k-token cap, and enforce Poka-Yoke inputs (absolute filepaths).
 - **Structured Outputs Only**: Use provider-native Structured Outputs or Pydantic validation (model_validate_json / try-except JSONDecodeError) rather than raw json.loads() on LLM prose.
 
