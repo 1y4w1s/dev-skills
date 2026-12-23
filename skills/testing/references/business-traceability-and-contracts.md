@@ -19,5 +19,7 @@
 ## 3. Production Closed-Loop (Beyond CI Green)
 - **Synthetic Canary Probes**: After deploy, execute at least one authenticated, non-destructive business workflow (read/write-sandbox) rather than static /version checks.
 - **Business Reconciliation**: Schedule and verify parity jobs across replicas, caches, and financial/ledger tables in production.
-- **Intent Consistency (Beyond Ledger Parity)**: Two ledgers matching dollar-for-dollar proves record consistency, not that the user wanted every transaction. Pair reconciliation checks with an **intent-to-side-effect** trace (`intent -> request IDs -> jobs -> charges/refunds`): include a negative case where a single accidental double-trigger sends **two distinct request/idempotency keys** for the same intent, and a positive control where an explicit "run a second version with the same inputs" request MUST succeed (never permanently ban identical payloads).
+- **Intent Consistency (Beyond Ledger Parity)**:
+  - Two ledgers matching dollar-for-dollar proves record consistency, not that the user wanted every transaction; pair reconciliation checks with an **intent-to-side-effect** trace (`intent -> request IDs -> jobs -> charges/refunds`).
+  - Include a negative case where a single accidental double-trigger sends **two distinct request/idempotency keys** for the same intent, and a positive control where an explicit "run a second version with the same inputs" request MUST succeed (never permanently ban identical payloads).
 - **Incident-to-Test Loop (Beyonce Rule)**: Every production postmortem must produce a permanent regression test reproducing the failure mechanism and its killswitch/recovery path.

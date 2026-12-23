@@ -25,4 +25,6 @@
   4. **Completable**: Real dependencies and end-to-end user path execute without hidden mocks or missing assets.
   5. **Acceptable**: Output quality, latency, billing/refund semantics, and failure recovery meet product contract.
   Every handoff or sign-off line must name **as-of timestamp, environment, build SHA, verified path, and unapproved actions** (attach an explicit object to every "PASS").
-- **Composition Effect Gate (Anti-Thundering-Herd Recovery)**: Independently green fixes with zero git conflicts (e.g., unblocking a stuck worker queue + fixing a protocol adapter + enabling billing) can compose into a **new business event** (such as flushing backlogged paid jobs or duplicate user notifications). Before enabling or unblocking interacting fixes, classify pending queue items by state (upstream already accepted / result exists / receipt unknown / still authorized / cancelled) and gate release order explicitly.
+- **Composition Effect Gate (Anti-Thundering-Herd Recovery)**:
+  - Independently green fixes with zero git conflicts (e.g., unblocking a stuck worker queue + fixing a protocol adapter + enabling billing) can compose into a **new business event** (such as flushing backlogged paid jobs or duplicate user notifications).
+  - Before enabling or unblocking interacting fixes, classify pending queue items by state (upstream already accepted / result exists / receipt unknown / still authorized / cancelled) and gate release order explicitly.
