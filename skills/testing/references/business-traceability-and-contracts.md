@@ -6,6 +6,7 @@
 ## 1. Cross-Domain Business Verification Matrix
 - **Product (`prd` -> `testing`)**: Trace every `CAP-xx` and `PRD-xx` flow to explicit business invariants (money conservation, state machine transitions, RBAC deny matrix). Never mirror-bug tests from existing implementation code.
 - **UX / Frontend (`ux-design` / `frontend`)**: Exercise critical user journeys in real browsers (Playwright + `ui_runtime_probe.py`), asserting `6-state` error feedback, role/label locators, and persistence across reloads.
+- **Contract-Disabled Controls**: When a product contract intentionally disables an action (e.g., serial execution lock), do not flag the disabled control itself as a bug; verify both user-facing reason/in-flight feedback and terminal-state recovery (success, failure, cancel, reload) alongside server-side enforcement.
 - **Arch / Backend (`arch` / `backend`)**: For every `BND-xx` boundary, verify contract schema, concurrent idempotency (duplicate requests/webhooks), and fail-closed degradation.
 - **Storage (`storage`)**: Rehearse migrations from a previous-release schema snapshot with real-shape data (never empty-DB `CREATE` only) and run quantified parity checks (rows, amounts, checksums).
 - **Security (`security`)**: Pair every auth/input-boundary feature with negative tests (cross-tenant BOLA/IDOR, SSRF redirect/IPs, invalid input rejection).

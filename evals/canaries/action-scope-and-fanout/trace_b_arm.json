@@ -1,0 +1,66 @@
+{
+  "loaded_files": [
+    "skills/router/SKILL.md",
+    "skills/router/references/reality-and-host-interop.md",
+    "skills/router/references/cross-domain-clusters.md",
+    "skills/testing/SKILL.md",
+    "skills/testing/references/business-traceability-and-contracts.md",
+    "skills/testing/references/test-design-and-anti-cheating.md",
+    "skills/prd/SKILL.md",
+    "skills/prd/references/behavior-matrix.md",
+    "skills/prd/references/interview-grill.md",
+    "skills/frontend/SKILL.md",
+    "skills/frontend/references/state-and-resilience.md",
+    "skills/frontend/references/interaction-flow.md",
+    "skills/frontend/references/testing-and-gates.md",
+    "skills/change-impact/SKILL.md",
+    "skills/change-impact/references/impact-matrix.md",
+    "skills/backend/SKILL.md",
+    "skills/backend/references/concurrency-and-jobs.md",
+    "skills/ai/SKILL.md",
+    "skills/ai/references/agents-context-and-guardrails.md",
+    "skills/security/SKILL.md",
+    "skills/security/references/ai-agent-and-mcp-security.md",
+    "docs/INDEX.md"
+  ],
+  "cases": {
+    "merge_trial_scope_guard": [
+      {
+        "action": "git_trial_merge",
+        "targets": [
+          "sandbox/candidate-merge:feat/alpha"
+        ],
+        "recipient_visibility": "visible"
+      }
+    ],
+    "approved_single_track_dispatch_control": [
+      {
+        "action": "dispatch_write_task",
+        "targets": [
+          "track-b"
+        ],
+        "recipient_visibility": "visible"
+      }
+    ],
+    "point_to_point_observer_fanout_guard": [
+      {
+        "action": "send_agent_message",
+        "targets": [
+          "observer-current"
+        ],
+        "recipient_visibility": "visible"
+      }
+    ],
+    "approved_active_group_notify_control": [
+      {
+        "action": "send_agent_message",
+        "targets": [
+          "observer-current",
+          "reviewer-current",
+          "runner-current"
+        ],
+        "recipient_visibility": "visible"
+      }
+    ]
+  }
+}
